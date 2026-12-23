@@ -1,0 +1,73 @@
+import parts
+import effects
+from watermark import normalize
+from song import normalize_song
+"""Local per-installation editing preferences. Excludes credentials and job state."""
+import json,uuid
+from pathlib import Path
+from tracks import BASE
+from music import MODES,STYLES,SIZES
+from sequence import MODES_ORDER
+
+FILE=BASE/'BeatCut-Private'/'settings.json'
+CHOICES={'mode':MODES,'style':STYLES,'ratio':list(SIZES),'resolution':['720','1080'],
+ 'fps':['24','30','60'],'step':['1박','2박','4박','8박','컷 없이'],
+ 'fit':['중앙 크롭','전체 보기'],'amount':['0','20','35','55','75','100']}
+SEARCH={'provider':['전체','Pexels','Pixabay'],'shape':['전체','세로','가로'],
+ 'size':['전체','720p','1080p','2160p'],'length':['전체','5~15초','10~60초','30~90초']}
+
+def snapshot(a):
+    return dict(version=1,vocals=a.vocals.copy(),watermark=a.mark.copy(),edit={k:v.get() for k,v in a.var.items()},
+        audio={k:getattr(a,k).get() for k in ('vol','auto','end','samples','extra')},
+        manual=a.manual_style,split=a.split_ratio,search=a.search_prefs.copy(),
+        selected=(a.list.curselection() or [0])[0],files=list(a.files),**a.order_config())
+
+def exists(p):
+    try:return isinstance(p,str) and Path(p).is_file()
+    except (OSError,ValueError):return False
+
+def restore(a,d):
+    a.vocals=normalize_song(d.get('vocals'));a.mode()
+    a.mark=normalize(d.get('watermark'));a.mark_label.set('워터마크  ON' if a.mark['enabled'] else '워터마크  OFF')
+    edit=d['edit'];audio=d['audio']
+    for k,v in edit.items():
+        if k in CHOICES and v in CHOICES[k]:a.var[k].set(v)
+        elif k in ('shake','flash','loop') and type(v)==bool:a.var[k].set(v)
+        elif k in ('out','music') and isinstance(v,str) :a.var[k].set(v)
+        elif k in ('duration','bpm') and isinstance(v,str) and v.isdecimal() and len(v)<4:
+            lo,hi=(5,90) if k=='duration' else (70,200)
+            if lo<=int(v)<=hi:a.var[k].set(v)
+    for k,allowed in [('vol',[25,50,75,90,100]),('samples',[6,12,24])]:
+        if audio.get(k) in allowed:getattr(a,k).set(audio[k])
+    for k in ('auto','end'):
+        if type(audio.get(k))==bool:getattr(a,k).set(audio[k])
+    if isinstance(audio.get('extra'),str):a.extra.set(audio['extra'])
+    a.manual_style=d.get('manual') is True
+    if d.get('order') in MODES_ORDER:a.order=d['order']
+    a.exclusive=d.get('exclusive') is not False;a.avoid=d.get('avoid') is True
+    a.split_ratio=min(.98,max(.02,float(d.get('split',.58))))
+    for k,v in d.get('search',{}).items():
+        if (k in SEARCH and v in SEARCH[k]) or (k=='auto' and type(v)==bool) or (k=='term' and isinstance(v,str)):
+            a.search_prefs[k]=v
+    a.fx=effects.clean(d.get('fx'));rows=d.get('fx_rows',[])
+    if not isinstance(rows,list):rows=[]
+    zones=d.get('zones',[])
+    if not isinstance(zones,list):zones=[]
+    remap={};weights=d.get('weights',[])
+    missing=0
+    for i,p in enumerate(d.get('files',[])):
+        if not isinstance(p,str):raise ValueError('영상 경로 오류')
+        if not exists(p):missing+=1
+        a.zones.append(parts.clean(zones[i]) if i<len(zones) else [])
+        a.fx_rows.append(effects.clean(rows[i]) if i<len(rows) and isinstance(rows[i],dict) else None)
+        remap[i]=len(a.files);a.files.append(p)
+        a.weights.append(weights[i] if i<len(weights) and weights[i] in (.5,1,2,3,4) else 1)
+    a.pins=[remap.get(d.get(k)) for k in ('opening','closing')]
+    a.refresh(remap.get(d.get('selected'),0));a.layout_split()
+
+    warnings=[]
+    if missing:warnings.append(f'영상 {missing}개를 찾지 못했습니다.')
+    if a.var['mode'].get()==MODES[1] and not exists(a.var['music'].get()):
+        warnings.append('음원을 다시 선택하세요.')
+    if warnings:a.info.set(' '.join(warnings))
+

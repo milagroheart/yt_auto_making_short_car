@@ -1,0 +1,41 @@
+# 사용자 데이터 및 민감 정보
+BeatCut-Private/
+Projects/
+
+# 빌드 결과물
+dist/
+build/
+*.spec
+
+# 캐시 및 임시 파일
+.cache/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# 대용량 바이너리
+ffmpeg.exe
+*.exe
+*.dll
+
+# Python 환경
+venv/
+.env
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# 출력물
+Exports/
+*.mp4
+*.wav
+*.mp3
+*.json
+!Source/*.json
+
+# OS
+.DS_Store
+Thumbs.db
