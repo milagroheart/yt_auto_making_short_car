@@ -12,7 +12,7 @@ from sequence import MODES_ORDER,estimate
 from engine import *
 from recommend import recommend
 import winsound
-from stock_ui import Browser
+# from stock_ui import Browser  # 모듈 없음
 import tkinter as tk
 from tkinter import ttk,filedialog as fd,messagebox as mb
 import threading,queue,base64,traceback
@@ -40,7 +40,7 @@ class UI:
   tk.Button(top,textvariable=self.mark_label,font=('맑은 고딕',14,'bold'),command=lambda:Editor(self),bg=B,fg=A,bd=0,padx=10,pady=10).pack(side='right',padx=8)
   self.manual_style=False
   self.after_stock=False
-  self.btn(top,'무료 영상 검색',self.stock,True).pack(side='right')
+  # 무료 영상 검색 버튼 제거됨
   self.vocal_btn=tk.StringVar(value='가사 · 보컬')
   tk.Button(top,textvariable=self.vocal_btn,font=('맑은 고딕',14,'bold'),command=self.lyrics,bg=B,fg=A,bd=0,padx=10,pady=10).pack(side='right',padx=8)
   bot=tk.Frame(root,bg=BG);bot.pack(side='bottom',fill='x',padx=24,pady=(12,18))
@@ -100,8 +100,7 @@ class UI:
   self.var['mode'].trace_add('write',self.mode);self.mode()
   section=tk.Frame(right,bg=P);section.pack(fill='x')
   self.txt(section,'03    편집과 출력',12,T,'bold').pack(side='left')
-  import effect_ui
-  tk.Button(section,text='영상 효과  ·  전체 / 개별',command=lambda:effect_ui.show(self),font=('맑은 고딕',12,'bold'),fg=BG,bg=A,relief='flat',padx=10).pack(side='right')
+  # 영상 효과 버튼 제거 - 메인화면에 임베드
   self.row(right,[('길이 (초)','duration',None),('기준 BPM','bpm',None),('컷 간격','step',['1박','2박','4박','8박','컷 없이'])])
   self.row(right,[('비율','ratio',list(SIZES)),('짧은 변 (px)','resolution',[720,1080]),('fps','fps',[24,30,60])])
   self.row(right,[('화면 맞춤','fit',['중앙 크롭','전체 보기']),('비트 줌 강도 (%)','amount',[0,20,35,55,75,100])])
@@ -109,12 +108,214 @@ class UI:
   for label,k in [('흔들림','shake'),('엔딩 플래시','flash'),('반복 연결','loop')]:
    tk.Checkbutton(flags,text=label,variable=self.var[k],bg=P,fg=T,selectcolor=BG,activebackground=P,activeforeground=A,bd=0).pack(side='left',padx=(0,12))
   self.txt(right,'길이 5–90초  ·  BPM 70–200  ·  전체 보기는 여백을 흐리게 채웁니다.',9,M).pack(anchor='w',pady=(8,0))
+  # 영상효과 패널 임베드
+  self.build_effects_panel(right)
   for key in ('ratio','fit','resolution'):self.var[key].trace_add('write',lambda *_:self.schedule_image())
   root.protocol('WM_DELETE_WINDOW',self.close);root.after(120,self.pump)
   if remember:self.session=Projects(self)
  def project_action(self,kind):
   if self.session and not self.r.grab_current():self.session.action(kind)
   return 'break'
+ def build_effects_panel(self,parent):
+  """영상 효과 패널을 메인 화면에 임베드 - effect_ui.py 기능 완전 통합"""
+  import cv2 as cv
+  import car_ai,parts,part_ui,pulse
+  from engine import fit,dims
+  from tkinter import filedialog
+  from music import MODES
+
+  i=(self.list.curselection() or (0,))[0]
+  # 폰트 크기 확대 (메인 UI와 균형 맞춤)
+  bg='#181e24';fg='#eef3ff';green='#97f7b3';font_main=('맑은 고딕',15);font_sub=('맑은 고딕',13)
+
+  # 영상효과 섹션 (역삼각형 제거, 상태 텍스트를 제목 옆에 통합 표시)
+  fx_section=tk.Frame(parent,bg='#2a3139');fx_section.pack(fill='x',pady=(10,0))
+  fx_header=tk.Frame(fx_section,bg='#2a3139');fx_header.pack(fill='x',padx=10,pady=8)
+  self.fx_header_var=tk.StringVar(value='영상 효과  ·  꺼짐')
+  tk.Label(fx_header,textvariable=self.fx_header_var,bg='#2a3139',fg=A,font=('맑은 고딕',16,'bold')).pack(side='left')
+
+  # 효과 내용 영역
+  fx_content=tk.Frame(parent,bg=bg);fx_content.pack(fill='both',expand=True,padx=10,pady=10)
+
+  # 왼쪽: 설정 (폰트 확대에 맞춰 폭 확장)
+  left=tk.Frame(fx_content,bg=bg,width=440);left.pack(side='left',fill='y',padx=(0,18))
+  left.pack_propagate(False)
+
+  def label(p,t):
+   tk.Label(p,text=t,font=font_main,bg=bg,fg=green).pack(anchor='w',pady=4)
+  def btn(p,t,fn):
+   return tk.Button(p,text=t,font=font_main,command=fn,bg='#33404c',fg=fg,relief='flat',padx=10,pady=6)
+
+  # 적용 대상 (드롭다운: 전체 / 개별)
+  label(left,'적용 대상')
+  self.fx_target_cb=ttk.Combobox(left,values=['전체','개별'],state='readonly',font=font_main,width=32)
+  self.fx_target_cb.pack(fill='x',pady=(0,8));self.fx_target_cb.current(0)
+  target=self.fx_target_cb
+
+  def selected_idx():
+   # 왼쪽 영상 목록에서 현재 선택된 인덱스 반환
+   return (self.list.curselection() or (0,))[0]
+
+  self.list.bind('<<ListboxSelect>>',lambda e:(self.preview(e),load()),add='+')
+
+  # 비트 효과
+  names={k:tk.BooleanVar() for k in effects.NAMES}
+  power=tk.IntVar(value=60);interval=tk.IntVar(value=1);mute=tk.BooleanVar()
+  label(left,'비트 효과  ·  여러 개 선택 가능')
+  box=tk.Frame(left,bg=bg);box.pack(anchor='w')
+
+  groups=tk.StringVar();pattern=tk.StringVar()
+  def selected():return groups.get().split(',') if groups.get() else []
+  def config():
+   return dict(car=selected(),pattern=pattern.get(),names=[k for k,v in names.items() if v.get()],
+               power=power.get(),interval=interval.get(),mute=mute.get())
+
+  frame=[None];zones=[parts.clean(z) for z in self.zones]
+
+  def preview(*_):
+   player.stop()
+   if frame[0] is None:return
+   g=effects.apply(frame[0],config(),0,0)
+   pic=tk.PhotoImage(data=cv.imencode('.png',g)[1].tobytes())
+   image.config(image=pic,text='');image.pic=pic
+   active_count=len([k for k,v in names.items() if v.get()])
+   status_text=f"{active_count}개 사용 중" if active_count>0 else '꺼짐'
+   self.fx_header_var.set(f"영상 효과  ·  {status_text}")
+
+  def check(p,k,v):
+   return tk.Checkbutton(p,text=k,variable=v,font=font_main,bg=bg,fg=fg,selectcolor='#303944',
+                         activebackground=bg,activeforeground=green,command=preview)
+
+  for j,(k,v) in enumerate(names.items()):check(box,k,v).grid(row=j//2,column=j%2,sticky='w',padx=6)
+
+  for title,var,vals in [('강도 (%)',power,[20,40,60,80,100]),('간격 (박)',interval,[1,2,4])]:
+   row=tk.Frame(left,bg=bg);row.pack(fill='x',pady=3)
+   cb=ttk.Combobox(row,textvariable=var,values=vals,state='readonly',width=6,font=font_main)
+   cb.pack(side='right');cb.bind('<<ComboboxSelected>>',preview);label(row,title)
+
+  check(left,'기본 비트 줌 · 흔들림 제외',mute).pack(anchor='w')
+
+  # 오른쪽: 미리보기 (왼쪽 정렬로 설정 패널 바로 옆에 배치)
+  right=tk.Frame(fx_content,bg=bg);right.pack(side='left',fill='both',expand=True)
+  label(right,'선택 영상  ·  음악 비트 미리보기')
+  image=tk.Label(right,text='영상 추가 후 미리보기',bg='#101419',fg=fg,font=font_main);image.pack(anchor='w')
+
+  msg=tk.StringVar();player=pulse.Player(fx_content,image,msg)
+  controls=tk.Frame(right,bg=bg);controls.pack(anchor='w',pady=5)
+
+  def index():
+   # 전체/개별 상관없이 미리보기 및 편집은 왼쪽 목록에서 선택된 영상 기준
+   return selected_idx()
+  def update_note():
+   indicator.set(f'{len(selected())}종 · {pattern.get()}' if selected() else '꺼짐')
+   if self.files:msg.set(f'{index()+1}번 영상 · 포인트 {len(zones[index()])}개 · 최대 6초')
+
+  def draw():
+   if not self.files:return
+   player.stop();j=index()
+   def accept(items):
+    zones[j]=items;preview();update_note()
+   part_ui.draw(self.r,self.files[j],zones[j],accept)
+
+  def recognize():
+   player.stop()
+   dlg=tk.Toplevel(self.r);dlg.title('로컬 AI · 차량 부품');dlg.transient(self.r);dlg.configure(bg=bg,padx=18,pady=12)
+   label(dlg,'영상 재생과 출력 중 자동 재인식 · CPU')
+   found=[]
+   if self.files:
+    cap=cv.VideoCapture(str(self.files[index()]));ok,f=cap.read();cap.release()
+    if ok:
+     try:found=car_ai.detect(f,car_ai.GROUPS)
+     except Exception as ex:msg.set(str(ex)[:130]);dlg.destroy();return
+     h,b=f.shape[:2];r=min(500/b,220/h)
+     g=cv.resize(f,(int(b*r),int(h*r)))
+     for _,_,poly in found:cv.polylines(g,[(poly*[g.shape[1],len(g)]).astype('int32')],True,(78,255,170),2)
+     pic=tk.PhotoImage(data=cv.imencode('.png',g)[1].tobytes())
+     tk.Label(dlg,image=pic,bg=bg).pack();dlg.pic=pic
+     tk.Label(dlg,text='첫 장면  ·  '+(' / '.join(dict.fromkeys(x[0] for x in found)) or '미검출 · 이후 장면도 검색합니다'),
+              bg=bg,fg=fg,font=('맑은 고딕',11),wraplength=490).pack()
+   box2=tk.Frame(dlg,bg=bg);box2.pack()
+   opts={k:tk.BooleanVar(value=k in (selected() or list(car_ai.GROUPS)[:5])) for k in car_ai.GROUPS}
+   for n,(k,v) in enumerate(opts.items()):
+    tk.Checkbutton(box2,text=k,variable=v,font=font_main,bg=bg,fg=fg,selectcolor='#303944').grid(row=n//3,column=n%3,sticky='w')
+   choice=ttk.Combobox(dlg,state='readonly',values=car_ai.MODES,font=font_main)
+   choice.set(pattern.get());choice.pack(pady=6)
+   actions=tk.Frame(dlg,bg=bg);actions.pack()
+   def close():dlg.destroy()
+   def accept(off=False,manual=False):
+    keys=[] if off else [k for k,v in opts.items() if v.get()]
+    if manual:
+     items=car_ai.regions([item for item in found if item[0] in keys],choice.get())
+     if not items:return
+     zones[index()].extend(items);keys=[]
+    groups.set(','.join(keys));pattern.set(choice.get());close();preview();update_note()
+    if manual:draw()
+   btn(actions,'자동 켜기',accept).pack(side='left',padx=3)
+   btn(actions,'자동 끄기',lambda:accept(True)).pack(side='left',padx=3)
+   if found:btn(actions,'첫 장면 수동 편집',lambda:accept(manual=True)).pack(side='left',padx=3)
+   btn(actions,'취소',close).pack(side='left',padx=3)
+   center(dlg,self.r);dlg.grab_set()
+
+  cached=['']
+  def play():
+   if not self.files:return
+   player.stop()
+   o={k:v.get() for k,v in self.var.items()}
+   if o['mode']==MODES[3]:
+    if not cached[0]:
+     cached[0]=filedialog.askopenfilename(parent=self.r,title='미리보기용 기존 음원 선택',
+                                          initialdir=o['out'],filetypes=[('음악','*.mp3 *.wav *.m4a *.aac *.flac *.ogg')])
+    if not cached[0]:return
+    o['music']=cached[0]
+   o.update(path=self.files[index()],original=self.files[0],volume=self.vol.get(),breakend=self.end.get(),amount=int(o['amount']))
+   player.start(o,config(),zones[index()])
+
+  btn(controls,'▶ 비트 재생',play).pack(side='left',padx=3)
+  btn(controls,'정지',lambda:(preview(),update_note())).pack(side='left',padx=3)
+  btn(controls,'부위 지정',draw).pack(side='left',padx=3)
+
+  airow=tk.Frame(right,bg=bg);airow.pack(anchor='w',pady=4)
+  btn(airow,'AI 부품 자동 인식',recognize).pack(side='left',padx=3)
+  indicator=tk.StringVar()
+  tk.Label(airow,textvariable=indicator,bg=bg,fg=green,font=('맑은 고딕',13)).pack(side='left')
+  tk.Label(right,textvariable=msg,font=('맑은 고딕',13),bg=bg,fg=green,wraplength=500,justify='left').pack(anchor='w')
+
+  status=tk.StringVar()
+  tk.Label(left,textvariable=status,font=('맑은 고딕',13),bg=bg,fg=green).pack(anchor='w',pady=6)
+  bar=tk.Frame(left,bg=bg);bar.pack(anchor='w')
+
+  def load(*_):
+   j=selected_idx() if target.current()==1 else -1
+   if len(zones)<len(self.files):zones.extend([] for _ in range(len(self.files)-len(zones)))
+   custom=j>=0 and j<len(self.fx_rows) and self.fx_rows[j] is not None
+   c=self.fx_rows[j] if custom else self.fx
+   for k,v in names.items():v.set(k in c['names'])
+   groups.set(','.join(c['car']));pattern.set(c['pattern'])
+   power.set(c['power']);interval.set(c['interval']);mute.set(c['mute'])
+   status.set('전체 적용 시 개별 설정도 교체됩니다.' if j<0 else (f'{j+1}번 영상 · 개별 설정' if custom else f'{j+1}번 영상 · 전체 설정 사용 중'))
+   reset_btn.config(state='normal' if j>=0 else 'disabled')
+   if self.files:
+    idx=index()
+    cap=cv.VideoCapture(str(self.files[idx]));ok,f=cap.read();cap.release()
+    x,y=dims(self.var['ratio'].get(),720);r=min(480/x,400/y)
+    frame[0]=fit(f,int(x*r),int(y*r),self.var['fit'].get()) if ok else None
+    if not ok:image.config(image='',text='읽기 실패')
+   preview();update_note()
+
+  def save(inherit=False):
+   j=selected_idx() if target.current()==1 else -1
+   if j<0:self.fx=config();self.fx_rows=[None]*len(self.files)
+   elif j<len(self.fx_rows):self.fx_rows[j]=None if inherit else config()
+   self.zones=zones
+   self.refresh(selected_idx())
+
+  btn(bar,'적용',save).pack(side='left',padx=3)
+  btn(bar,'전체 설정으로 복귀',lambda:save(True)).pack(side='left',padx=3)
+  reset_btn=bar.winfo_children()[-1]
+
+  self.fx_load=load  # refresh 시 외부에서 미리보기 갱신용으로 보관
+  target.bind('<<ComboboxSelected>>',load)
+  load()
  def txt(self,p,t,size=10,color=T,weight='normal'):
     size = max(size, 15)
     return tk.Label(p,text=t,bg=p['bg'],fg=color,font=('맑은 고딕',size,weight),anchor='w')
@@ -177,9 +378,6 @@ class UI:
    if self.vocals['arrangement']=='기존 반주 + 보컬 파일':self.note.config(text='기존 반주와 보컬 파일을 PC에서 합칩니다. API 비용 없음')
    elif self.vocals['arrangement']=='기존 반주 + 새 보컬':self.note.config(text='기존 반주 유지 · 유료 노래 생성 + 보컬 분리')
    if self.vocals.get('voice_id'):self.note.config(text='유료 음색 변환 · '+self.vocals['voice_name']+' / '+self.vocals['arrangement'])
- def stock(self):
-  if self.running or self.busy:mb.showinfo('영상 검색','현재 작업을 마친 뒤 검색하세요.',parent=self.r);return
-  Browser(self)
  def genre_choices(self,picks,why):
   w=tk.Toplevel(self.r);w.title('영상 분석 · 추천 장르');w.transient(self.r);w.configure(bg=P,padx=18,pady=16)
   self.txt(w,why,12,A,'bold').pack(pady=6)
@@ -354,6 +552,8 @@ class UI:
    self.list.insert('end',f'{n+1:02}  '+mark+Path(p).name)
   if self.files:
    self.list.selection_set(i);self.list.see(i);self.preview()
+   # 영상효과 미리보기 갱신
+   if hasattr(self,'fx_load'):self.fx_load()
   else:self.frame_image=None;self.thumb.config(image='',text='영상을 추가해 주세요.')
  def layout_split(self,event=None):
   free=max(2,self.split_area.winfo_height()-22)
@@ -463,12 +663,6 @@ class UI:
       self.var['style'].set(style);self.apply_style()
       self.info.set(f'{why} / {style} {bpm} BPM')
     else:self.info.set('분석 실패 · 수동 설정 가능')
-    if self.after_stock:
-     self.after_stock=False
-     if self.files==files and res:self.start()
-     else:self.status.config(text='목록 변경 또는 분석 실패 · 확인 후 영상 만들기를 누르세요.')
-   elif k=='listen_error':
-    self.busy=False;self.info.set(x)
    elif k=='listen':
     self.busy=False
     if x is None:self.info.set('음원 또는 API 설정 확인');continue
@@ -542,7 +736,7 @@ if __name__=='__main__':
    lyrics=Lyrics(app);root.update_idletasks();bank=Voices(lyrics);root.update_idletasks();bank.close();lyrics.close()
    probe='offline-test-1234'
    assert protect(protect(probe,True),False)==probe
-   browser=Browser(app);root.update_idletasks();browser.close();app.options();root.update_idletasks()
+   app.options();root.update_idletasks()
    o['style'],o['bpm'],why=recommend(o['files']);o['breakend']=True
    report.write_text(why+' '+str(run(o)),encoding='utf8');root.destroy()
   except Exception:report.write_text(traceback.format_exc(),encoding='utf8')

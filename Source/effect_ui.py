@@ -10,9 +10,17 @@ def show(app):
     from engine import fit,dims
     i=(app.list.curselection() or (0,))[0]
     bg='#181e24';fg='#eef3ff';green='#97f7b3';font=('맑은 고딕',13)
-    w=tk.Toplevel(app.r);w.title('영상 효과');w.configure(bg=bg,padx=18,pady=16);w.transient(app.r)
-    left=tk.Frame(w,bg=bg);left.pack(side='left',padx=(0,18))
-    right=tk.Frame(w,bg=bg);right.pack(side='left')
+
+    # 창 생성 및 중앙 배치 개선
+    w=tk.Toplevel(app.r)
+    w.title('영상 효과')
+    w.configure(bg=bg,padx=18,pady=16)
+    w.transient(app.r)  # 부모 창 위에 표시
+    w.resizable(True, True)  # 크기 조절 가능하도록 변경
+
+    # 레이아웃: 좌우 분할 구조 유지
+    left=tk.Frame(w,bg=bg);left.pack(side='left',padx=(0,18),fill='y')
+    right=tk.Frame(w,bg=bg);right.pack(side='left',fill='both',expand=True)
     def label(p,t):
         tk.Label(p,text=t,font=font,bg=bg,fg=green).pack(anchor='w',pady=4)
     def btn(p,t,fn):
@@ -134,5 +142,11 @@ def show(app):
         app.zones=zones
         app.refresh(i if j<0 else j);w.destroy()
     btn(bar,'적용',save);btn(bar,'전체 설정으로 복귀',lambda:save(True));reset=bar.winfo_children()[-1];btn(bar,'취소',w.destroy)
-    target.bind('<<ComboboxSelected>>',load);load();center(w,app.r);w.grab_set()
+    target.bind('<<ComboboxSelected>>',load)
+    load()
+
+    # 메인 창 중앙에 배치 (창이 완전히 생성된 후)
+    w.update_idletasks()
+    center(w,app.r)
+    w.grab_set()
     return w
