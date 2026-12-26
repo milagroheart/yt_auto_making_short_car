@@ -40,3 +40,9 @@ Exports/
 # OS
 .DS_Store
 Thumbs.db
+
+# AI 업스케일 프로그램과 변환한 영상
+BeatCut-AI/
+
+# 링크 저장에 쓰는 내려받기 도구
+BeatCut-Tools/

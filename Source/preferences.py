@@ -1,5 +1,9 @@
+import copy
 import parts
+import timeline
 import effects
+import tune
+import quality
 from watermark import normalize
 from song import normalize_song
 """Local per-installation editing preferences. Excludes credentials and job state."""
@@ -12,15 +16,15 @@ from sequence import MODES_ORDER
 FILE=BASE/'BeatCut-Private'/'settings.json'
 CHOICES={'mode':MODES,'style':STYLES,'ratio':list(SIZES),'resolution':['720','1080'],
  'fps':['24','30','60'],'step':['1박','2박','4박','8박','컷 없이'],
- 'fit':['중앙 크롭','전체 보기'],'amount':['0','20','35','55','75','100']}
+ 'fit':['중앙 크롭','전체 보기'],'quality':list(quality.MODES),'amount':['0','20','35','55','75','100']}
 SEARCH={'provider':['전체','Pexels','Pixabay'],'shape':['전체','세로','가로'],
  'size':['전체','720p','1080p','2160p'],'length':['전체','5~15초','10~60초','30~90초']}
 
 def snapshot(a):
     return dict(version=1,vocals=a.vocals.copy(),watermark=a.mark.copy(),edit={k:v.get() for k,v in a.var.items()},
-        audio={k:getattr(a,k).get() for k in ('vol','auto','end','samples','extra')},
+        audio={k:getattr(a,k).get() for k in ('vol','auto','end','samples','extra','extra_en')},
         manual=a.manual_style,split=a.split_ratio,search=a.search_prefs.copy(),
-        selected=(a.list.curselection() or [0])[0],files=list(a.files),**a.order_config())
+        selected=(a.list.curselection() or [0])[0],files=list(a.files),timeline=copy.deepcopy(a.timeline),tl_view=dict(a.tl_view),tunes=copy.deepcopy(a.tunes),**a.order_config())
 
 def exists(p):
     try:return isinstance(p,str) and Path(p).is_file()
@@ -30,6 +34,7 @@ def restore(a,d):
     a.vocals=normalize_song(d.get('vocals'));a.mode()
     a.mark=normalize(d.get('watermark'));a.mark_label.set('워터마크  ON' if a.mark['enabled'] else '워터마크  OFF')
     edit=d['edit'];audio=d['audio']
+    a.var['quality'].set('끔')   # older projects do not have this setting
     for k,v in edit.items():
         if k in CHOICES and v in CHOICES[k]:a.var[k].set(v)
         elif k in ('shake','flash','loop') and type(v)==bool:a.var[k].set(v)
@@ -42,6 +47,7 @@ def restore(a,d):
     for k in ('auto','end'):
         if type(audio.get(k))==bool:getattr(a,k).set(audio[k])
     if isinstance(audio.get('extra'),str):a.extra.set(audio['extra'])
+    a.extra_en.set(audio['extra_en'] if isinstance(audio.get('extra_en'),str) else '')
     a.manual_style=d.get('manual') is True
     if d.get('order') in MODES_ORDER:a.order=d['order']
     a.exclusive=d.get('exclusive') is not False;a.avoid=d.get('avoid') is True
@@ -49,6 +55,13 @@ def restore(a,d):
     for k,v in d.get('search',{}).items():
         if (k in SEARCH and v in SEARCH[k]) or (k=='auto' and type(v)==bool) or (k=='term' and isinstance(v,str)):
             a.search_prefs[k]=v
+    a.tunes=tune.clean_all(d.get('tunes'),STYLES);a.show_tune()
+    a.timeline=timeline.clean(d.get('timeline'))
+    view=d.get('tl_view');a.tl_view={}
+    if isinstance(view,dict):
+        for k in ('panel','wide','strip'):
+            if type(view.get(k))==float and 0<view[k]<1:a.tl_view[k]=view[k]
+        if type(view.get('max'))==bool and 'split' not in view:a.tl_view['max']=view['max']
     a.fx=effects.clean(d.get('fx'));rows=d.get('fx_rows',[])
     if not isinstance(rows,list):rows=[]
     zones=d.get('zones',[])

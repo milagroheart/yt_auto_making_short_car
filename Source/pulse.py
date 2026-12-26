@@ -2,6 +2,7 @@ import tkinter as tk
 import queue, threading, winsound, time, tempfile
 from pathlib import Path
 import cv2 as cv, numpy as np
+import effects
 from music import MODES,compose,decode,fit_audio,analyze,RATE,dims,writeaudio,APP
 from engine import motion,fit,read_info
 from parts import Track
@@ -26,10 +27,10 @@ def render(o,cfg,z,check):
     n=min(6,d)*FPS
     track=Track(path,z,min(count-1,int(rate*n/FPS)),check,cfg)
     w,h=dims(o['ratio'],720);r=min(480/w,400/h);w,h=int(w*r),int(h*r)
-    cap=cv.VideoCapture(str(path));last=-1;frames=[]
+    cap=cv.VideoCapture(str(path));last=-1;frames=[];trail=None
     try:
         for i in range(n):
-            check();k=int(i*rate/FPS)%count
+            check();k=int(effects.hold(cfg,i,FPS)*rate/FPS)%count
             if k<last:cap.set(1,0);last=-1
             if k>last:
                 for _ in range(last+1,k):cap.grab()
@@ -39,11 +40,16 @@ def render(o,cfg,z,check):
             beat=max(0,int(np.searchsorted(grid,i,side='right'))-1)
             dt=(i-grid[beat])/FPS
             g=fit(track.light(f,k,cfg,beat,dt,(grid[beat+1]-grid[beat])/FPS if beat+1<len(grid) else 60/o['bpm']),w,h,o['fit'])
-            g=motion(g,cfg,beat,dt,o)
+            g=motion(g,cfg,beat,dt,o,dict(i=i))
+            if effects.trail(cfg):
+                trail=g.astype(np.float32) if i==0 else cv.accumulateWeighted(g,trail,1-np.exp(-1/FPS/effects.trail(cfg)))
+                g=cv.convertScaleAbs(trail)
             frames.append(cv.imencode('.png',g,[cv.IMWRITE_PNG_COMPRESSION,1])[1].tobytes())
     finally:cap.release()
     note=' · 일부 포인트 추적 끊김' if track.lost else ''
     if track.auto and not track.auto.total:note+=' · 선택한 부품 미검출'
+    only=[k for k in effects.CUT_ONLY if k in cfg['names']]
+    if only:note+=' · 타임라인 편집에서만 보이는 효과: '+', '.join(only)
     return frames,x[:n*RATE//FPS]*(o['volume']/100),note
 
 class Player:

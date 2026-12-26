@@ -1,0 +1,709 @@
+"""Timeline window. One lane per source video, one clip per cut, music and beats below."""
+import copy,queue,threading,wave
+import tkinter as tk
+from tkinter import ttk,messagebox as mb
+from pathlib import Path
+import cv2 as cv,numpy as np
+from PIL import Image,ImageTk
+import carzoom,effects,part_ui,quality,timeline,titles
+from effect_picker import Board,Slider
+from range_ui import RangeBox
+from music_ui import MusicLanes
+from grade_ui import GradeBox
+from title_ui import TitleBox,TitleLane
+from timeline_player import Player,FPS,pack,photo
+from engine import Composer,read_info,dims,finish_audio,load_audio
+from music import RATE
+
+BG='#101317';P='#1b2027';T='#f3f5f7';M='#aab5c1';A='#a6f4a1';B='#2c343e'
+F='맑은 고딕'
+LANES=['#3d6f8f','#7a5a94','#8a6a3b','#3f7d62','#94566a','#5a68a0','#7b7b45','#3c7c82']
+RULER=26;GUTTER=150;DIVIDER=6;FRAME=16,16
+PLAY_H=1080   # playback is drawn up to this height and enlarged to fit
+RIGHT=880   # smallest width for the settings and tracks
+LANE_MIN,LANE_MAX=27,100;THUMB=LANE_MAX-14
+HEAD=dict(width=GUTTER,bg=P,highlightthickness=0)
+
+class Timeline:
+ def __init__(self,app):
+  self.app=app;self.i=0;self.undo=[];self.info_cache={};self.thumbs={};self.thumb_pics={}
+  self.cache={};self.warm=None;self.warm_job=None;self.warm_sig=None;self.audio=self.levels=None;self.later=None;self.drag=None;self.scale_px=None;self.lane=52;self.refit=self.glow=None;self.closed=self.started=self.filling=False
+  self.peek=None   # frame of the title shown in the preview instead of the clip
+  self.results=queue.Queue();self.wanted=queue.Queue()
+  w=self.w=tk.Toplevel(app.r);w.withdraw();w.title('BeatCut   /   타임라인 편집');w.configure(bg=BG,padx=14,pady=10)
+  width=min(1480,w.winfo_screenwidth()-60);height=min(960,w.winfo_screenheight()-110)
+  # Centre on the main window without leaving the screen it is on.
+  x=app.r.winfo_rootx()+(app.r.winfo_width()-width)//2;y=max(10,app.r.winfo_rooty()+(app.r.winfo_height()-height)//2)
+  if 0<=app.r.winfo_rootx()<w.winfo_screenwidth():x=max(0,min(x,w.winfo_screenwidth()-width-16));y=min(y,max(10,w.winfo_screenheight()-height-80))
+  w.geometry(f'{width}x{height}+{x}+{y}');w.minsize(1100,700)
+  self.head=tk.StringVar();self.msg=tk.StringVar(value='클립을 끌면 순서가, 오른쪽 끝을 끌면 길이가 바뀝니다.')
+  main=self.main=tk.Frame(w,bg=BG);main.pack(fill='both',expand=True)
+  self.build_preview(main)
+  right=tk.Frame(main,bg=BG);right.pack(side='left',fill='both',expand=True)
+  bar=tk.Frame(right,bg=BG);bar.pack(side='bottom',fill='x',pady=(8,0))
+  self.maxi=self.btn(bar,'',self.toggle_max);self.maxi.pack(side='left',padx=(0,6))
+  tk.Label(right,textvariable=self.head,font=(F,11,'bold'),bg=BG,fg=A).pack(anchor='w',pady=(0,4))
+  area=self.area=tk.Frame(right,bg=BG);area.pack(fill='both',expand=True)
+  self.build_panel(area);self.build_tracks(area)
+  self.grip=self.divider(area,'sb_v_double_arrow',self.drag_split,'panel')
+  area.bind('<Configure>',lambda e:self.layout());main.bind('<Configure>',lambda e:self.layout_side())
+  for text,fn in [('실행 취소  Ctrl+Z',self.undo_last),('다시 자동 배치',self.again)]:self.btn(bar,text,fn).pack(side='left',padx=(0,6))
+  self.btn(bar,'이 타임라인으로 영상 만들기',self.export,True).pack(side='right')
+  self.btn(bar,'닫기',self.close).pack(side='right',padx=6)
+  w.bind('<F11>',lambda e:self.toggle_max());w.bind('<Configure>',self.sized)
+  w.bind('<Control-z>',lambda e:self.undo_last());w.bind('<space>',self.toggle)
+  w.bind('<Left>',lambda e:self.arrow(e,-1));w.bind('<Right>',lambda e:self.arrow(e,1));w.bind('<Delete>',lambda e:self.writing(e) or self.act('delete'))
+  w.protocol('WM_DELETE_WINDOW',self.close)
+  threading.Thread(target=self.load_thumbs,daemon=True).start()
+  w.deiconify()
+  if app.tl_view.get('max',True):self.set_max(True)
+  # Not transient, because Windows hides the maximize button on transient windows. Come forward when the main window is clicked.
+  self.front=app.r.bind('<FocusIn>',lambda e:self.raise_up(),add='+')
+  w.update();self.layout_side();self.layout();w.update_idletasks();self.fit_preview();self.started=True;self.sized()
+  self.load_wave();self.select(0);self.poll();w.grab_set();w.focus_set()
+
+ # ---- widgets
+ def btn(self,p,t,fn,bright=False):
+  return tk.Button(p,text=t,command=fn,font=(F,12,'bold' if bright else 'normal'),bg=A if bright else B,fg=BG if bright else T,activebackground='#c6fac4',activeforeground=BG,disabledforeground='#66717c',relief='flat',bd=0,padx=11,pady=5,takefocus=0)
+ def label(self,p,t='',color=M,**k):
+  return tk.Label(p,text=t,font=(F,11),bg=p['bg'],fg=color,**k)
+ def build_preview(self,body):
+  left=self.left=tk.Frame(body,bg=P,padx=FRAME[0]//2,pady=FRAME[1]//2,width=300);left.pack(side='left',fill='y');left.pack_propagate(False)
+  box=self.screen=tk.Frame(left,bg='#0b0e11',width=440);box.pack(fill='both',expand=True);box.pack_propagate(False)
+  self.pic=None;self.image=tk.Label(box,bg='#0b0e11',fg=M,font=(F,11),bd=0,padx=0,pady=0);self.image.pack(expand=True)
+  box.bind('<Configure>',self.screen_changed)
+  self.image.bind('<ButtonPress-1>',self.grab_title);self.image.bind('<B1-Motion>',self.drag_title);self.image.bind('<ButtonRelease-1>',self.drop_title)
+  self.divider(body,'sb_h_double_arrow',self.drag_side,'wide').pack(side='left',fill='y',padx=3)
+  self.player=Player(self.w,self.show,self.msg,self.moved,lambda:(self.stop(),self.still(),self.warm_soon()))
+ def fit_preview(self):
+  """view fills the box at the video's ratio. size is what playback draws, kept smaller so it starts quickly."""
+  a,b=dims(self.app.var['ratio'].get(),720);r=min(max(90,self.screen.winfo_width())/a,max(90,self.screen.winfo_height())/b)
+  fit=lambda r:(max(2,int(a*r)),max(2,int(b*r)))
+  self.view=fit(r);self.size=fit(min(r,PLAY_H/b))
+ def screen_changed(self,e):
+  if self.refit:self.w.after_cancel(self.refit)
+  self.refit=self.w.after(150,self.refresh_preview)
+ def refresh_preview(self):
+  self.refit=None
+  if not self.started:return   # the window is still opening and fits the preview itself
+  old=self.view;self.fit_preview()
+  if self.view!=old and not self.player.event:self.still_soon()
+  self.warm_soon()
+
+ # ---- window size and split
+ def is_max(self):
+  if self.w.tk.call('tk','windowingsystem')=='x11':return bool(self.w.attributes('-zoomed'))
+  return self.w.state()=='zoomed'
+ def set_max(self,on):
+  if self.w.tk.call('tk','windowingsystem')=='x11':self.w.attributes('-zoomed',on)
+  else:self.w.state('zoomed' if on else 'normal')
+ def toggle_max(self):self.set_max(not self.is_max())
+ def sized(self,e=None):
+  if e is not None and e.widget is not self.w:return
+  if self.w.state()=='iconic':return
+  on=self.is_max();self.maxi.config(text='이전 크기  F11' if on else '최대화  F11')
+  if self.started:self.app.tl_view['max']=on
+ def raise_up(self):
+  if not self.closed and self.w.state()!='iconic' and self.w.grab_current() is self.w:self.w.lift();self.w.focus_set()
+ def layout(self):
+  """Clip settings above, tracks below. By default the settings get just the height they need."""
+  free=self.area.winfo_height()-DIVIDER
+  if free<100:return
+  lowest=self.tracks.winfo_reqheight()-self.lanes.winfo_reqheight()+2*LANE_MIN;share=self.app.tl_view.get('panel')
+  above=share*free+self.strip_height() if share else self.panel.winfo_reqheight()
+  above=round(max(min(170,max(60,free-lowest)),min(free-lowest,above)))
+  self.panel.place(x=0,y=0,relwidth=1,height=above);self.grip.place(x=0,y=above,relwidth=1,height=DIVIDER)
+  if (self.ranged or self.graded or self.titled) and self.panel.winfo_reqheight()-above>40:self.msg.set('창이 작아 아래 설정이 가려집니다. F11로 최대화하세요.')
+  self.tracks.place(x=0,y=above+DIVIDER,relwidth=1,height=free-above)
+ def strip_height(self):return sum(b.winfo_reqheight()+6 for b,on in ((self.ranges,self.ranged),(self.grade,self.graded),(self.words,self.titled)) if on)
+ def divider(self,parent,cursor,drag,name):
+  """Thin bar to drag. Double-click returns to the default size."""
+  d=tk.Frame(parent,bg='#303946',cursor=cursor,width=DIVIDER,height=DIVIDER)
+  d.bind('<Enter>',lambda e:d.config(bg=A));d.bind('<Leave>',lambda e:d.config(bg='#303946'))
+  d.bind('<ButtonPress-1>',lambda e:setattr(self,'grip_at',(e.x,e.y)));d.bind('<B1-Motion>',drag)
+  d.bind('<Double-Button-1>',lambda e:self.reset(name));return d
+ def layout_side(self):
+  """The preview uses the full window height, and its column is as wide as the picture."""
+  a,b=dims(self.app.var['ratio'].get(),720);total=self.main.winfo_width();side=self.app.tl_view.get('wide')
+  full=(self.main.winfo_height()-FRAME[1])*a/b+FRAME[0]
+  self.left.config(width=round(max(180,min(full,total-RIGHT,side*total if side else full))))
+ def drag_side(self,e):
+  self.app.tl_view['wide']=float(max(.05,min(.95,(e.x_root-self.main.winfo_rootx()-self.grip_at[0]-3)/max(1,self.main.winfo_width()))));self.layout_side()
+ def drag_split(self,e):
+  self.app.tl_view['panel']=float(max(.05,min(.95,(e.y_root-self.area.winfo_rooty()-self.grip_at[1]-self.strip_height())/(self.area.winfo_height()-DIVIDER))));self.layout()
+ def reset(self,name):self.app.tl_view.pop(name,None);self.layout();self.layout_side()
+ def check(self,p,t,v,fn):
+  return tk.Checkbutton(p,text=t,variable=v,command=fn,font=(F,12),bg=P,fg=T,selectcolor=BG,activebackground=P,activeforeground=A,bd=0,takefocus=0)
+ def build_panel(self,parent):
+  p=self.panel=tk.Frame(parent,bg=P,padx=12,pady=8)
+  row=tk.Frame(p,bg=P);row.pack(fill='x')
+  self.title=tk.StringVar();tk.Label(row,textvariable=self.title,font=(F,13,'bold'),bg=P,fg=T).pack(side='left')
+  self.source=ttk.Combobox(row,state='readonly',font=(F,12),width=34);self.source.pack(side='right')
+  self.source.bind('<<ComboboxSelected>>',lambda e:self.swap());self.label(row,'영상').pack(side='right',padx=6)
+  row=tk.Frame(p,bg=P);row.pack(fill='x',pady=6)
+  for text,name in [('◀ 앞으로','left'),('뒤로 ▶','right'),('− 1박','shorter'),('+ 1박','longer'),('나누기','split'),('삭제','delete')]:
+   self.btn(row,text,lambda n=name:self.act(n)).pack(side='left',padx=(0,4))
+  self.where=tk.StringVar();tk.Label(row,textvariable=self.where,font=(F,11),bg=P,fg=M).pack(side='right')
+  self.label(row,'사용할 구간').pack(side='left',padx=(8,0))
+  self.pos=tk.Scale(row,orient='horizontal',showvalue=False,bg=B,troughcolor=BG,highlightthickness=0,bd=0,activebackground=A,sliderrelief='flat',command=self.slide,takefocus=0)
+  self.pos.pack(side='left',fill='x',expand=True,padx=8)
+  self.pos.bind('<ButtonPress-1>',lambda e:self.remember());self.pos.bind('<ButtonRelease-1>',lambda e:self.forget())
+  self.names={k:tk.BooleanVar() for k in effects.NAMES};self.powers={k:tk.IntVar(value=60) for k in effects.NAMES}
+  self.power=60;self.interval=tk.IntVar();self.mute=tk.BooleanVar()
+  # The range strip and the speed and colour strip open below the effect boxes.
+  row=tk.Frame(p,bg=P);row.pack(fill='x');self.ranged=self.graded=self.titled=False
+  self.ranges_btn=self.btn(row,'구간별',lambda:self.page(not self.ranged));self.ranges_btn.config(font=(F,11,'bold'),pady=2);self.ranges_btn.pack(side='right')
+  self.grade_btn=self.btn(row,'속도 · 색',self.open_grade);self.grade_btn.config(font=(F,11,'bold'),pady=2);self.grade_btn.pack(side='right',padx=4)
+  self.title_btn=self.btn(row,'제목 글자',self.open_titles);self.title_btn.config(font=(F,11,'bold'),pady=2);self.title_btn.pack(side='right')
+  self.about=tk.StringVar();tk.Label(row,textvariable=self.about,font=(F,12,'bold'),bg=P,fg=A).pack(side='left',padx=8)
+  board=self.board=Board(p,self.names,self.powers,self.changed,self.drag_power,self.drop_power);board.pack(fill='x',pady=(3,6));self.build_parts(board.spare)
+  self.ranges=RangeBox(p,self);self.grade=GradeBox(p,self);self.words=TitleBox(p,self)
+  row=self.common=tk.Frame(p,bg=P);row.pack(fill='x')
+  self.label(row,'간격 (0=항상)').pack(side='left')
+  c=ttk.Combobox(row,textvariable=self.interval,values=[0,1,2,4],state='readonly',width=3,font=(F,12));c.pack(side='left',padx=(4,8));c.bind('<<ComboboxSelected>>',lambda e:self.changed())
+  # Size of the basic zoom and shake. own holds the values set here, None follows the main window.
+  self.own=dict(zoom=None,shake=None);self.moves={};self.moving=tk.BooleanVar(value=True)
+  self.auto=tk.BooleanVar(value=True)
+  self.btn(row,'모든 클립에 적용',self.everywhere).pack(side='right')
+  self.btn(row,'이 영상에 적용',self.whole_video).pack(side='right',padx=(4,4))
+  self.follow=self.btn(row,'기본 효과로',self.inherit);self.follow.pack(side='right')
+  self.check(row,'끄기',self.mute,self.changed).pack(side='right',padx=(4,8))
+  for k,text in (('zoom','기본 줌'),('shake','흔들림')):
+   v=self.moves[k]=tk.IntVar(value=100);self.label(row,text).pack(side='left')
+   Slider(row,v,self.moving,lambda first,k=k:self.drag_move(k,first),self.drop_power,P,low=0,high=200).pack(side='left',fill='x',expand=True,padx=2)
+   tk.Label(row,textvariable=v,font=(F,10),width=3,bg=P,fg=M).pack(side='left',padx=(0,4))
+ def page(self,on):
+  """Open or close the strip for effects on some frames of the clip."""
+  self.ranged=on
+  if on:self.ranges.pack(fill='x',pady=(0,6),before=self.common)
+  else:self.ranges.pack_forget()
+  self.select(self.i);self.layout_later()
+ def open_grade(self):
+  """Open or close the speed and colour strip."""
+  self.graded=not self.graded
+  if self.graded:self.grade.pack(fill='x',pady=(0,6),after=self.board)
+  else:self.grade.pack_forget()
+  self.select(self.i);self.layout_later()
+ def open_titles(self):
+  """Open or close the title strip. While it is open, the text can be dragged in the preview."""
+  self.titled=not self.titled
+  if self.titled:self.words.pack(fill='x',pady=(0,6),after=self.board);self.words.follow(self.i);self.words.look_at()
+  else:self.words.pack_forget();self.peek=None
+  self.select(self.i);self.layout_later()
+ def grab_title(self,e):
+  r=self.words.row
+  if not self.titled or not r or self.peek is None:return
+  self.stop();self.remember();self.held=e.x,e.y,r['x'],r['y']
+ def drag_title(self,e):
+  if not getattr(self,'held',None):return
+  x,y,a,b=self.held;w,h=self.view;r=self.words.row
+  r['x']=max(0,min(100,round(a+100*(e.x-x)/w)));r['y']=max(0,min(100,round(b+100*(e.y-y)/h)))
+  # Snap to the middle.
+  if abs(r['x']-50)<3:r['x']=50
+  if not self.later:self.still_soon()
+ def drop_title(self,e):
+  if getattr(self,'held',None):self.held=None;self.forget();self.select(self.i)
+ def layout_later(self):self.w.after_idle(lambda:self.closed or self.layout())
+ def build_parts(self,box):
+  """Car lights. They belong to the source video, so every clip cut from it shares them."""
+  color=box.cget('highlightbackground');small=(F,10)
+  head=tk.Frame(box,bg=P);head.pack(fill='x')
+  tk.Label(head,text='차량 부위 점등',font=(F,11,'bold'),bg=P,fg=color).pack(side='left')
+  self.lit=tk.BooleanVar();self.light=tk.IntVar(value=60)
+  tk.Label(head,textvariable=self.light,font=(F,9),width=3,bg=P,fg=M,anchor='e').pack(side='right')
+  Slider(head,self.light,self.lit,self.drag_light,self.drop_power,P).pack(side='left',fill='x',expand=True,padx=(4,2))
+  row=tk.Frame(box,bg=P);row.pack(fill='x',pady=2);self.part_btns=[]
+  for n,(text,fn) in enumerate([('부위 지정',self.draw_parts),('AI 자동 인식',self.find_parts)]):
+   b=self.btn(row,text,fn);b.config(font=small,padx=4,pady=2);b.pack(side='left',fill='x',expand=True,padx=(0 if n==0 else 4,0));self.part_btns.append(b)
+  self.part_note=tk.StringVar();note=tk.Label(box,textvariable=self.part_note,font=(F,9),bg=P,fg=M,justify='left',anchor='nw',height=2);note.pack(fill='both',expand=True)
+  box.bind('<Configure>',lambda e:note.config(wraplength=max(60,e.width-16)))
+ def build_tracks(self,parent):
+  box=self.tracks=tk.Frame(parent,bg=BG)
+  tool=tk.Frame(box,bg=BG);tool.pack(fill='x',pady=(6,0))
+  for text,k in [('+',1.4),('맞춤',0),('−',1/1.4)]:self.btn(tool,text,lambda v=k:self.zoom(v)).pack(side='right',padx=(4,0))
+  self.label(tool,'확대').pack(side='right')
+  self.btn(tool,'▶ 전체',lambda:self.play('all'),True).pack(side='left')
+  for text,fn in [('▶ 여기부터',lambda:self.play('onward')),('▶ 이 클립',self.play),('정지',self.stop)]:self.btn(tool,text,fn).pack(side='left',padx=(4,0))
+  auto=self.check(tool,'바꾸면 바로 재생',self.auto,lambda:None);auto.config(bg=BG,activebackground=BG,font=(F,11));auto.pack(side='left',padx=(8,0))
+  tk.Label(tool,textvariable=self.msg,font=(F,11),bg=BG,fg=A,anchor='w').pack(side='left',fill='x',expand=True,padx=12)
+  bar=tk.Frame(box,bg=BG);bar.pack(side='bottom',fill='x',pady=(4,0))
+  area=tk.Frame(box,bg=BG);area.pack(fill='both',expand=True,pady=(4,0));area.columnconfigure(1,weight=1);area.rowconfigure(1,weight=1)
+  # The ruler and music stay in view while the lanes scroll.
+  self.gutter=tk.Canvas(area,height=2*LANE_MIN,**HEAD);self.gutter.grid(row=1,column=0,sticky='ns')
+  self.ruler=tk.Canvas(area,height=RULER,bg='#151a20',highlightthickness=0);self.ruler.grid(row=0,column=1,sticky='ew')
+  self.lanes=tk.Canvas(area,height=2*LANE_MIN,bg='#12161b',highlightthickness=0);self.lanes.grid(row=1,column=1,sticky='nsew')
+  self.bars=TitleLane(self,area)   # also creates self.heads
+  self.lines=MusicLanes(self,area,bar)   # also creates self.music
+  tk.Label(area,text='시간',font=(F,10),bg=P,fg=M,anchor='w',padx=8).grid(row=0,column=0,sticky='nsew')
+  self.vbar=ttk.Scrollbar(area,command=self.yview);self.vbar.grid(row=1,column=2,sticky='ns')
+  self.hbar=ttk.Scrollbar(area,orient='horizontal',command=self.xview);self.hbar.grid(row=4,column=1,sticky='ew')
+  self.lanes.configure(yscrollcommand=lambda a,b:self.scrolled(self.vbar,a,b),xscrollcommand=lambda a,b:self.scrolled(self.hbar,a,b))
+  self.lanes.bind('<Configure>',lambda e:self.draw())
+  self.lanes.bind('<ButtonPress-1>',self.press);self.lanes.bind('<B1-Motion>',self.motion);self.lanes.bind('<ButtonRelease-1>',self.release)
+  self.lanes.bind('<Double-Button-1>',lambda e:self.play());self.lanes.bind('<Motion>',self.hover)
+  self.ruler.bind('<ButtonPress-1>',lambda e:self.select(timeline.at(self.tl,self.frame_at(e.x))))
+  for c in (self.lanes,self.gutter):
+   c.bind('<MouseWheel>',lambda e:self.yview('scroll',-1 if e.delta>0 else 1,'units'))
+  for c in (self.lanes,self.ruler,self.music,self.heads):c.bind('<Shift-MouseWheel>',lambda e:self.xview('scroll',-1 if e.delta>0 else 1,'units'))
+
+ # ---- data
+ @property
+ def tl(self):return self.app.timeline
+ @property
+ def shot(self):return self.tl['shots'][self.i]
+ @property
+ def total(self):return self.tl['marks'][-1]
+ def info(self,path):
+  if path not in self.info_cache:self.info_cache[path]=read_info(path)
+  return self.info_cache[path]
+ def job(self):return self.app.job()
+ def state(self):
+  """Everything this window can change: clips, music, titles, and the effects and car parts of each video."""
+  a=self.app;return copy.deepcopy((self.tl['shots'],a.fx,a.fx_rows,a.zones,{k:self.tl[k] for k in ('layers','base','titles') if k in self.tl}))
+ def restore(self,state):
+  a=self.app;self.tl['shots'],a.fx,a.fx_rows,a.zones,music=copy.deepcopy(state)
+  for k in ('layers','base','titles'):self.tl.pop(k,None)
+  self.tl.update(music)
+ def remember(self):self.undo.append(self.state());del self.undo[:-60]
+ def forget(self):
+  if self.undo and self.undo[-1]==self.state():self.undo.pop()
+ def edit(self,fn):
+  """Run one change as a single undo step. A failed change leaves the timeline as it was."""
+  self.stop();self.remember()
+  try:ok=fn()
+  except (ValueError,cv.error) as ex:
+   self.restore(self.undo.pop());self.msg.set(str(ex)[:120]);return False
+  if ok is False:self.undo.pop()
+  self.select(min(self.i,len(self.tl['shots'])-1));return ok is not False
+ def undo_last(self):
+  if not self.undo:self.msg.set('되돌릴 작업이 없습니다.');return
+  self.stop();self.restore(self.undo.pop());self.select(min(self.i,len(self.tl['shots'])-1))
+ def load_wave(self):
+  """Peak levels for the music lane."""
+  self.levels=None
+  try:
+   with wave.open(self.tl['audio'],'rb') as f:x=np.frombuffer(f.readframes(f.getnframes()),'<i2').reshape(-1,2)
+   parts=np.array_split(np.abs(x[:,0].astype('i4')),1600);v=np.array([q.max() if len(q) else 0 for q in parts],'f')
+   self.levels=v/max(1,v.max())
+  except (OSError,EOFError,wave.Error,ValueError):self.msg.set('타임라인 음원을 찾을 수 없습니다. 다시 자동 배치를 눌러 주세요.')
+
+ # ---- actions
+ def act(self,name):
+  tl=self.tl;i=self.i;last=len(tl['shots'])-1
+  if name in ('left','right'):
+   j=i+(1 if name=='right' else -1)
+   if 0<=j<=last and self.edit(lambda:timeline.move(tl,i,j,self.info)):self.select(j)
+  elif name in ('shorter','longer'):
+   if not self.edit(lambda:timeline.resize(tl,i,1 if name=='longer' else -1,self.info)):
+    self.msg.set('1박보다 짧게 만들 수 없습니다.' if name=='shorter' or not last else '옆 클립이 1박이라 더 늘릴 수 없습니다. 옆 클립을 삭제하면 길어집니다.')
+  elif name=='split':
+   if not self.edit(lambda:timeline.split(tl,i,self.info)):self.msg.set('1박 클립은 나눌 수 없습니다.')
+  elif name=='delete':
+   self.words.n=None   # look again for the title of the selected clip
+   if self.edit(lambda:timeline.delete(tl,i,self.info)):self.msg.set('삭제한 시간은 옆 클립이 채웁니다.')
+   else:self.msg.set('마지막 남은 클립은 삭제할 수 없습니다.')
+ def swap(self):
+  n=self.source.current();files=self.app.files
+  if n<len(files) and str(files[n])!=self.shot['file']:
+   self.edit(lambda:timeline.replace(self.tl,self.i,files[n],n,self.info))
+ def slide(self,value):
+  if self.filling:return
+  self.player.stop()
+  try:timeline.slide(self.tl,self.i,float(value),self.info)
+  except ValueError as ex:self.msg.set(str(ex));return
+  self.times();self.still_soon();self.warm_soon()
+ def settings(self):
+  names=[k for k,v in self.names.items() if v.get()]
+  powers={k:v.get() for k,v in self.powers.items() if k in names or v.get()!=self.power}
+  return timeline.override(dict(names=names,power=self.power,powers=powers,interval=self.interval.get(),mute=self.mute.get(),**self.own,**self.grade.values()))
+ def drag_move(self,k,first):
+  """Zoom or shake slider."""
+  if not first:self.own[k]=self.moves[k].get();self.mute.set(False)
+  self.drag_power(first)
+ def drop_music(self):self.forget();self.select(self.i)
+ def drag_power(self,first):
+  if first:self.stop();self.remember();self.grade.lines.sel=None
+  self.shot['effects']=self.settings();self.still_soon()
+ def drop_power(self):
+  self.forget();self.select(self.i)
+  if self.auto.get():self.play()
+ def changed(self):
+  cfg=self.settings();self.grade.lines.sel=None
+  self.edit(lambda:self.shot.update(effects=cfg))
+  if self.auto.get():self.play()
+ def inherit(self):
+  self.edit(lambda:self.shot.update(effects=None))
+  if self.auto.get():self.play()
+ def video(self):
+  """Row of this clip's video in the main list, or None if it was removed there."""
+  return timeline.row_of(self.app.files,self.shot)
+ def set_video(self,i,**new):
+  a=self.app;base=effects.clean(a.fx_rows[i] or a.fx)
+  # Lights without their own strength follow the shared one, so keep it when that changes.
+  a.fx_rows[i]=effects.clean({**base,'light':base['light'] or base['power'],**new})
+ def spread(self,shots,rows,main):
+  """Make this clip's effects the default of the given videos, so a new arrangement keeps them."""
+  full=timeline.config(self.job(),self.shot);cfg={k:full[k] for k in timeline.KEYS};a=self.app;speed=self.shot.get('speed',100)
+  def fn():
+   for i in rows:self.set_video(i,**copy.deepcopy(cfg))
+   if main:a.fx=effects.clean({**a.fx,'light':a.fx.get('light') or a.fx['power'],**cfg})
+   for s in shots:s['effects']=None if timeline.row_of(a.files,s) is not None or main else copy.deepcopy(cfg)
+   if any(s.get('speed',100)!=speed for s in shots):timeline.set_speed(self.tl,shots,speed,self.info)
+  if self.edit(fn):
+   self.msg.set(f'{len(shots)}개 클립에 적용했습니다.')
+ def everywhere(self):
+  self.spread(self.tl['shots'],[i for i,c in enumerate(self.app.fx_rows) if c],True)
+ def whole_video(self):
+  i=self.video();self.spread([s for s in self.tl['shots'] if s['file']==self.shot['file']],[] if i is None else [i],False)
+
+ # ---- car lights
+ def draw_parts(self):
+  i=self.video()
+  if i is None:return
+  self.stop()
+  def accept(items):
+   def fn():self.app.zones[i]=items
+   self.edit(fn);self.after_parts()
+  part_ui.draw(self.w,self.app.files[i],self.app.zones[i],accept)
+ def find_parts(self):
+  i=self.video()
+  if i is None:return
+  self.stop();self.msg.set('AI가 첫 장면에서 부품을 찾는 중…');self.w.update_idletasks();a=self.app
+  def accept(car,pattern,every,items):
+   def fn():
+    if every:
+     a.fx=effects.clean({**a.fx,'car':car,'pattern':pattern})
+     for n,c in enumerate(a.fx_rows):
+      if c:self.set_video(n,car=car,pattern=pattern)
+    else:self.set_video(i,car=car,pattern=pattern)
+    if items:a.zones[i]=a.zones[i]+items
+   self.edit(fn)
+   if items:self.draw_parts()
+   else:self.after_parts()
+  try:part_ui.recognize(self.w,a.files[i],timeline.config(self.job(),self.shot),accept);self.msg.set('')
+  except Exception as ex:self.msg.set(str(ex)[:130])
+ def after_parts(self):
+  if self.auto.get() and self.lit.get():self.play()
+ def drag_light(self,first):
+  i=self.video()
+  if first:self.stop();self.remember()
+  elif i is not None:self.set_video(i,light=self.light.get());self.still_soon()
+ def show_parts(self,cfg):
+  i=self.video();count=sum(s['file']==self.shot['file'] for s in self.tl['shots']);n=len(self.app.zones[i]) if i is not None else 0
+  self.light.set(cfg['light'] or cfg['power']);self.lit.set(bool(n or cfg['car']))
+  for b in self.part_btns:b.config(state='disabled' if i is None else 'normal')
+  on=([f'직접 지정 {n}곳'] if n else [])+([f"AI {len(cfg['car'])}종 {cfg['pattern']}"] if cfg['car'] else [])
+  self.part_note.set('목록에서 제외된 영상입니다.' if i is None else (' + '.join(on) or '꺼짐')+f'\n이 영상의 클립 {count}개에 함께 적용')
+ def again(self):
+  if mb.askyesno('다시 자동 배치','현재 편집 내용을 버리고 음악과 장면을 새로 배치할까요?\n추가한 음악과 제목은 남습니다.\nElevenLabs 모드에서는 비용 확인 후 새 음악을 만듭니다.',parent=self.w):
+   self.close();self.app.start('plan')
+ def export(self):
+  self.close();self.app.start('timeline')
+ def close(self):
+  self.closed=True;self.wanted.put(None);self.stop()
+  self.cool()
+  for job in (self.later,self.refit,self.warm_job):
+   if job:self.w.after_cancel(job)
+  self.app.r.unbind('<FocusIn>',self.front)
+  self.w.after_cancel(self.polling);self.w.destroy();self.app.relabel()
+ def writing(self,e):
+  """True while typing a title, when keys must not control the timeline."""
+  return type(e.widget) is tk.Entry
+ def toggle(self,e):
+  if self.writing(e):return
+  if self.player.event:self.stop()
+  else:self.play('all')
+  return 'break'
+ def arrow(self,e,d):
+  if not isinstance(e.widget,ttk.Combobox) and not self.writing(e):self.select(max(0,min(len(self.tl['shots'])-1,self.i+d)))
+
+ # ---- selection and preview
+ def select(self,i):
+  other=i!=self.i;self.stop();self.i=i
+  if other:
+   self.peek=None;self.grade.lines.sel=None;self.words.follow(i)
+   if self.titled:self.words.look_at()
+  s=self.shot;o=self.job()
+  self.head.set(f"{self.tl['duration']}초  ·  {len(self.tl['shots'])}개 클립  ·  {self.tl['fps']}fps   |   음악과 길이는 고정되며, 바꾸려면 다시 자동 배치하세요.")
+  self.filling=True
+  files=self.app.files;self.source['values']=[f'{n+1:02}   {Path(f).name}' for n,f in enumerate(files)]
+  row=timeline.row_of(files,s)
+  self.source.set(self.source['values'][row] if row is not None else Path(s['file']).name+'  (목록에서 제외됨)')
+  try:count=self.info(s['file'])[1]
+  except ValueError as ex:count=s['start']+s['frames'];self.msg.set(str(ex)[:120])
+  room=count-s['frames'];self.pos.config(state='normal',from_=0,to=max(1,room));self.pos.set(s['start']);self.pos.config(state='normal' if room>0 else 'disabled')
+  self.w.update_idletasks();self.filling=False
+  cfg=timeline.config(o,s)
+  for k,v in self.names.items():v.set(k in cfg['names'])
+  self.power=cfg['power']
+  for k,v in self.powers.items():v.set(effects.power(cfg,k))
+  self.interval.set(cfg['interval']);self.mute.set(cfg['mute']);self.moving.set(not cfg['mute'])
+  self.own={k:cfg[k] for k in self.moves};usual=dict(zoom=o['amount'],shake=o['amount'] if o['shake'] else 0)
+  for k,v in self.moves.items():v.set(usual[k] if cfg[k] is None else cfg[k])
+  self.about.set('효과  ·  이 클립만 따로 설정' if s['effects'] is not None else '효과  ·  영상의 기본 효과 사용 중');self.show_parts(cfg)
+  n=len(s.get('ranges',[]));self.ranges_btn.config(text=f"구간별{f' {n}' if n else ''}  {'▲' if self.ranged else '▼'}",bg=A if self.ranged else B,fg=BG if self.ranged else T)
+  if self.ranged:self.ranges.refresh()
+  self.grade.fill(cfg);self.grade_btn.config(text=f"속도 · 색{' ●' if self.grade.changed() else ''}  {'▲' if self.graded else '▼'}",bg=A if self.graded else B,fg=BG if self.graded else T)
+  self.lines.fill();self.words.refresh();n=len(self.tl.get('titles',[]))
+  self.title_btn.config(text=f"제목 글자{f' {n}' if n else ''}  {'▲' if self.titled else '▼'}",bg=A if self.titled else B,fg=BG if self.titled else T)
+  self.follow.config(state='normal' if s['effects'] is not None else 'disabled')
+  self.times();self.draw();self.show_selected();self.still_soon();self.warm_soon()
+ def times(self):
+  s=self.shot;a,b=timeline.cuts(self.tl)[self.i:self.i+2];fps=self.tl['fps']
+  self.title.set(f"클립 {self.i+1}   ·   {s['slots']}박   ·   {a/fps:.2f}~{b/fps:.2f}초")
+  try:
+   rate,count=self.info(s['file']);self.where.set(f"{s['start']/rate:.1f}~{(s['start']+s['frames'])/rate:.1f} / {count/rate:.1f}초")
+  except ValueError:self.where.set('읽을 수 없음')
+ def stop(self):
+  if self.player.event:self.msg.set('')
+  self.player.stop();self.unlight()
+  for c in (self.lanes,self.music,self.ruler,self.heads):c.delete('play')
+ def still_soon(self):
+  self.unlight()
+  if self.later:self.w.after_cancel(self.later)
+  self.later=self.w.after(90,self.still)
+ def unlight(self):
+  if self.glow:self.glow.set();self.glow=None
+ def light_up(self,o,spot):
+  """Draw the still again with car lights, in the background because finding the parts takes a while."""
+  self.unlight();ev=self.glow=threading.Event();tl=copy.deepcopy(self.tl);size=self.view
+  def check():
+   if ev.is_set():raise InterruptedError()
+  def work():
+   try:check();out=next(Composer(o,tl,*size,spot,spot+1,check).frames([spot]))
+   except InterruptedError:return
+   except Exception as ex:out=str(ex)[:120] or type(ex).__name__
+   self.results.put((ev,out))
+  threading.Thread(target=work,daemon=True).start()
+ def hit(self,cfg,a,b):
+  """First frame in the clip where its effect is on."""
+  if not cfg['interval']:return a
+  grid=timeline.beat_grid(self.tl['beats'],self.tl['fps'],self.total)
+  return next((int(k) for n,k in enumerate(grid) if a<=k<b and n%cfg['interval']==0),None)
+ def still(self):
+  self.later=None;o=self.job();a,b=timeline.cuts(self.tl)[self.i:self.i+2];cfg=timeline.config(o,self.shot)
+  k=self.hit(cfg,a,b);spot=a if k is None else min(b-1,k+round(effects.peek(cfg)*self.tl['fps']))
+  if self.ranged:spot=a+min(self.ranges.at,b-a-1)
+  # A chosen point of the speed graph shows its moment of the clip.
+  dot=self.grade.lines.sel if self.graded else None
+  if dot is not None:spot=a+round(self.grade.lines.points()[dot][0]*(b-a-1))
+  look=dot is None and self.peek is not None and self.words.row
+  if look:spot=min(self.total-1,self.peek)
+  # Car lights need tracking or detection, which is too slow for every slider step. They follow in light_up.
+  full=dict(o);lit=cfg['car'] or timeline.zones(o,self.shot);o.update(zones=[],fx=dict(o['fx'],car=[]),fx_rows=[c and dict(c,car=[]) for c in o['fx_rows']])
+  try:
+   art=Composer(o,self.tl,*self.view,spot,spot+1);g=next(art.frames([spot]))
+  except (ValueError,OSError,cv.error) as ex:self.image.config(image='',text='미리보기를 만들 수 없습니다.');self.msg.set(str(ex)[:120]);return
+  if look:self.show(self.guide(g) if self.titled else g);return
+  self.show(g)
+  if lit and (k is not None or self.ranged):self.light_up(full,spot)
+  if (lit or effects.on_beat(cfg['names'])) and k is None:self.msg.set(f"이 클립에는 {cfg['interval']}박 간격에 맞는 박자가 없어 효과가 나오지 않습니다. 간격을 줄이세요.")
+ def guide(self,g):
+  """Thin frame around the area that YouTube and TikTok buttons do not cover. Only in the preview."""
+  if self.app.var['ratio'].get()!='9:16':return g
+  h,w=g.shape[:2];l,t,r,b=titles.SAFE;g=g.copy();cv.rectangle(g,(round(l*w),round(t*h)),(round(r*w),round(b*h)),(122,226,255),max(1,w//400));return g
+ def signatures(self,o,tl):
+  """What each clip's picture depends on, so unchanged clips are not drawn again."""
+  c=timeline.cuts(tl);shared=[self.size,[o[k] for k in ('fit','amount','shake','flash','bpm')],o['watermark'],o.get('quality')]
+  sig=[repr((shared,quality.source(s['file'],o.get('quality')),s['start'],s['frames'],a,b,timeline.config(o,s),timeline.zones(o,s))) for s,a,b in zip(tl['shots'],c,c[1:])]
+  # A whip pan or car zoom also changes the clip after it, and the last clip has none. The car zoom shows the next clip too.
+  joins=[[effects.power(c,k) if k in c['names'] else 0 for k in ('휩 팬',carzoom.NAME)] for c in (timeline.config(o,s) for s in tl['shots'])]
+  sig=[q+(sig[n+1] if joins[n][1] and n+1<len(sig) else '') for n,q in enumerate(sig)]
+  text=[[r for r in tl.get('titles',[]) if r['a']<b and r['b']>a] for a,b in zip(c,c[1:])]
+  sig=[q+repr((text[n],joins[n-1] if n else 0,n==len(sig)-1)) for n,q in enumerate(sig)]
+  if tl['loop'] and not tl['closed']:sig[-1]+=sig[0]
+  return sig
+ def frames_for(self,what):
+  """Frames of a clip, onward (from this clip to the end) or all, and how to draw the missing ones."""
+  o=self.job()
+  tl=copy.deepcopy(self.tl);fps=tl['fps'];a,b=timeline.cuts(tl)[self.i:self.i+2]
+  if isinstance(what,tuple):a,b=what
+  elif what!='clip':b=self.total
+  if what=='all':a=0
+  music=repr([tl.get(k) for k in ('audio','layers','base')])
+  spot=lambda j:j*fps//FPS
+  steps=[j for j in range(tl['duration']*FPS) if a<=spot(j)<b]
+  sig=self.signatures(o,tl);key={j:sig[timeline.at(tl,spot(j))] for j in steps};cache=self.cache
+  def frame(j):
+   hit=cache.get(j);return hit[1] if hit and hit[0]==key[j] else None
+  todo=[j for j in steps if frame(j) is None]
+  def sound():
+   # Mix again only after the music changed.
+   if self.audio is None or self.audio[0]!=music:self.audio=music,load_audio(tl,self.lines.cache)
+   return finish_audio(o,tl,self.audio[1])[steps[0]*RATE//FPS:(steps[-1]+1)*RATE//FPS]
+  def render(check):
+   art=Composer(o,tl,*self.size,spot(todo[0]),spot(todo[-1])+1,check)
+   for j,g in zip(todo,art.frames([spot(j) for j in todo])):cache[j]=(key[j],pack(g));yield
+  return steps,frame,len(todo),sound,render,sig
+ def play(self,what='clip'):
+  self.stop();self.cool()
+  try:steps,frame,missing,sound,render,_=self.frames_for(what)
+  except ValueError:self.msg.set('메인 화면의 길이와 BPM을 확인하세요.');return
+  if steps:self.player.start(steps,frame,missing,sound,render)
+ def cool(self):
+  if self.warm:self.warm.set();self.warm=None
+ def warm_soon(self):
+  if self.warm_job:self.w.after_cancel(self.warm_job)
+  self.warm_job=self.w.after(1200,self.warm_up)
+ def warm_up(self):
+  """Draw missing frames in the background while idle, so full playback starts sooner."""
+  self.warm_job=None
+  if self.player.event or self.drag:self.warm_soon();return
+  try:_,_,missing,_,render,sig=self.frames_for('all')
+  except ValueError:return
+  if not missing or self.warm and sig==self.warm_sig:return
+  self.cool();ev=self.warm=threading.Event();self.warm_sig=sig
+  def check():
+   if ev.is_set():raise InterruptedError()
+  def work():
+   # Playback reports any problem to the user, so a failed warm-up stays quiet.
+   try:
+    for _ in render(check):pass
+   except Exception:pass
+  threading.Thread(target=work,daemon=True).start()
+ def show(self,img):
+  # Reusing one picture is several times faster than making a new one for every frame.
+  if img.shape[1::-1]!=self.view:img=cv.resize(img,self.view,interpolation=cv.INTER_LINEAR)
+  if self.pic is None or (self.pic.width(),self.pic.height())!=self.view:self.pic=ImageTk.PhotoImage('RGB',self.view,master=self.w)
+  self.pic.paste(Image.fromarray(cv.cvtColor(img,cv.COLOR_BGR2RGB)));self.image.config(image=self.pic,text='')
+ def moved(self,t):
+  x=t*self.tl['fps']*self.px;view=self.lanes.winfo_width();left=self.lanes.canvasx(0)
+  if not left<=x<=left+view:self.xview('moveto',max(0,x-view*.1)/(self.total*self.px))
+  for c,h in ((self.lanes,9999),(self.music,999),(self.heads,999),(self.ruler,RULER)):
+   c.delete('play');c.create_line(x,0,x,h,fill='#ffffff',width=2,tags='play')
+  a,b=timeline.cuts(self.tl)[self.i:self.i+2];k=int(t*self.tl['fps'])
+  if self.ranged and a<=k<b:self.ranges.mark(k-a)
+
+ # ---- drawing
+ @property
+ def px(self):
+  fit=max(200,self.lanes.winfo_width()-4)/self.total
+  return max(fit,self.scale_px or fit)
+ def rows(self):
+  order=[str(f) for f in self.app.files];used=list(dict.fromkeys(s['file'] for s in self.tl['shots']))
+  return sorted(used,key=lambda f:order.index(f) if f in order else len(order))
+ def draw(self,shift=None):
+  """shift=(clip, dx) draws a clip while it is being dragged."""
+  tl=self.tl;px=self.px;fps=tl['fps'];cuts=timeline.cuts(tl);rows=self.rows();c=self.lanes
+  # Lanes shrink or grow to fill the space, and scroll only below the smallest size.
+  room=c.winfo_height();LANE=max(LANE_MIN,min(LANE_MAX,room//len(rows)))
+  if LANE!=self.lane:self.lane=LANE;self.thumb_pics={}
+  height=max(room,len(rows)*LANE);width=self.total*px;tight=LANE<48
+  for q in (c,self.gutter,self.ruler):q.delete('all')
+  for q,h in ((c,height),(self.gutter,height),(self.ruler,RULER)):q.configure(scrollregion=(0,0,GUTTER if q is self.gutter else width,h))
+  for k in tl['marks']:c.create_line(k*px,0,k*px,height,fill='#1d242c')
+  for n,f in enumerate(rows):
+   y=n*LANE;c.create_line(0,y+LANE,width,y+LANE,fill='#252d36')
+   lost=not Path(f).is_file()
+   name=Path(f).name;self.gutter.create_rectangle(0,y+6,5,y+LANE-6,fill=LANES[n%len(LANES)],width=0)
+   self.gutter.create_text(12,y+LANE/2,anchor='w',width=GUTTER-18,font=(F,10),fill='#ff9d8a' if lost else T,text=('[누락] ' if lost else '')+(name if len(name)<30 else name[:27]+'…'))
+  order=sorted(range(len(tl['shots'])),key=lambda n:n==self.i)
+  for n in order:
+   s=tl['shots'][n];a,b=cuts[n]*px,cuts[n+1]*px
+   if shift and shift[0]==n:a+=shift[1];b+=shift[1]
+   row=rows.index(s['file']);y=row*LANE
+   c.create_rectangle(a+1,y+4,b-1,y+LANE-4,fill=LANES[row%len(LANES)],outline=A if n==self.i else '#0c0f12',width=3 if n==self.i else 1)
+   pic=self.thumb(s)
+   if pic and b-a>pic.width()+34:c.create_image(a+4,y+7,anchor='nw',image=pic)
+   off=pic.width()+8 if pic and b-a>pic.width()+34 else 5
+   if b-a>off+14:c.create_text(a+off,y+(LANE/2 if tight else 15),anchor='w',text=str(n+1),font=(F,10,'bold'),fill='white')
+   # Yellow line: frames with their own effects.
+   for r in s.get('ranges',[]):c.create_line(a+2+r['a']*px,y+LANE-7,max(a+5+r['a']*px,a-2+effects.end(r,cuts[n+1]-cuts[n])*px),y+LANE-7,fill='#ffe27a',width=3)
+   if s['effects'] is not None and b-a>(off+44 if tight else 14):
+    c.create_text(a+off+24 if tight else a+off if b-a>off+14 else a+4,y+(LANE/2 if tight else 34),anchor='w',text='★'+(str(len(s['effects']['names'])) if b-a>off+24 else ''),font=(F,10,'bold'),fill='#ffe27a')
+  step=next((v for v in (.5,1,2,5,10,30) if v*fps*px>=46),30);t=0
+  while t<=tl['duration']:
+   x=t*fps*px;self.ruler.create_line(x,18,x,RULER,fill=M);self.ruler.create_text(x+3,10,anchor='w',text=f'{t:g}초',font=(F,9),fill=M);t+=step
+  self.lines.draw();self.bars.draw()
+ def thumb(self,s):
+  key=(s['file'],s['start']//15)
+  if key in self.thumb_pics:return self.thumb_pics[key]
+  if key not in self.thumbs:self.thumbs[key]=None;self.wanted.put((key,s['start']))
+  g=self.thumbs[key]
+  if g is not None:
+   k=self.lane-14;g=cv.resize(g,(max(1,g.shape[1]*k//len(g)),k),interpolation=cv.INTER_AREA)
+   self.thumb_pics[key]=photo(g,self.w);return self.thumb_pics[key]
+ def load_thumbs(self):
+  cap=None;path=None
+  while True:
+   job=self.wanted.get()
+   if job is None or self.closed:break
+   key,start=job
+   if key[0]!=path:
+    if cap is not None:cap.release()
+    path=key[0];cap=cv.VideoCapture(path)
+   cap.set(cv.CAP_PROP_POS_FRAMES,start);ok,f=cap.read()
+   if ok:
+    h,w=f.shape[:2];self.results.put((key,cv.resize(f,(max(1,min(150,w*THUMB//h)),THUMB),interpolation=cv.INTER_AREA)))
+  if cap is not None:cap.release()
+ def poll(self):
+  fresh=False
+  while not self.results.empty():
+   key,data=self.results.get()
+   if isinstance(key,threading.Event):
+    if key.is_set():continue
+    if isinstance(data,str):self.msg.set(data)
+    elif data.shape[1::-1]==self.view:self.show(data)
+   else:self.thumbs[key]=data;fresh=True
+  if fresh and not self.drag:self.draw()
+  self.polling=self.w.after(200,self.poll)
+ def zoom(self,k):
+  old=self.px;self.scale_px=min(40,old*k) if k else None
+  self.draw();self.show_selected()
+ def show_selected(self):
+  a,b=timeline.cuts(self.tl)[self.i:self.i+2];lo,hi=self.lanes.xview();n=self.total
+  if a/n<lo or b/n>hi:self.xview('moveto',max(0,a/n-.02))
+  rows=self.rows();r=rows.index(self.shot['file']);top,bottom=self.lanes.yview();count=len(rows)
+  if r/count<top-.001 or (r+1)/count>bottom+.001:self.yview('moveto',max(0,(r-1)/count))
+ def scrolled(self,bar,a,b):
+  bar.set(a,b)
+  if float(a)<=0 and float(b)>=1:bar.grid_remove()
+  else:bar.grid()
+ def xview(self,*a):
+  for c in (self.lanes,self.ruler,self.music,self.heads):c.xview(*a)
+ def yview(self,*a):
+  for c in (self.lanes,self.gutter):c.yview(*a)
+
+ # ---- mouse
+ def frame_at(self,x):return max(0,min(self.total-1,int(self.lanes.canvasx(x)/self.px)))
+ def pick(self,e):
+  """Clip under the pointer and whether it is held by its right edge."""
+  x=self.lanes.canvasx(e.x);y=self.lanes.canvasy(e.y);cuts=timeline.cuts(self.tl);rows=self.rows()
+  for n,s in enumerate(self.tl['shots']):
+   if rows.index(s['file'])!=int(y//self.lane):continue
+   a,b=cuts[n]*self.px,cuts[n+1]*self.px
+   if a<=x<=b:return n,b-x<min(9,(b-a)/3) and n<len(cuts)-2
+  return None,False
+ def hover(self,e):
+  if not self.drag:self.lanes.config(cursor='sb_h_double_arrow' if self.pick(e)[1] else '')
+ def press(self,e):
+  self.w.focus_set();n,edge=self.pick(e)
+  if n is None:return
+  if n!=self.i or self.player.event or self.peek is not None:self.peek=None;self.select(n)
+  self.drag=dict(x=self.lanes.canvasx(e.x),edge=edge,moved=False)
+  self.remember()
+ def motion(self,e):
+  d=self.drag
+  if not d:return
+  x=self.lanes.canvasx(e.x)
+  if abs(x-d['x'])>6:d['moved']=True
+  if not d['moved']:return
+  if d['edge']:
+   marks=self.tl['marks'];start=sum(s['slots'] for s in self.tl['shots'][:self.i])
+   target=int(np.argmin([abs(k*self.px-x) for k in marks]))
+   try:
+    if timeline.boundary(self.tl,self.i,target-start-self.shot['slots'],self.info):self.times();self.draw()
+   except ValueError as ex:self.msg.set(str(ex)[:120])
+  else:self.draw((self.i,x-d['x']))
+ def release(self,e):
+  d=self.drag;self.drag=None
+  if not d:return
+  if not d['moved'] or d['edge']:
+   self.forget()
+   if d['moved']:self.select(self.i)
+   return
+  j=timeline.at(self.tl,self.frame_at(e.x))
+  if j!=self.i:
+   try:timeline.move(self.tl,self.i,j,self.info)
+   except ValueError as ex:self.restore(self.undo[-1]);self.msg.set(str(ex)[:120]);j=self.i
+  self.forget();self.select(j)

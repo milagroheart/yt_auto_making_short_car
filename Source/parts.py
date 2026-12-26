@@ -62,17 +62,20 @@ class Track:
             if zones:
                 auto=Track(None,[dict(z,track=False) for z in zones],0,None)
                 img=auto.light(img,0,cfg,beat,dt,period)
-        if not self.z or dt<0 or beat%cfg['interval']:return img
+        # An interval of 0 keeps the lights on. Taking turns still follows the beat.
+        always=not cfg['interval']
+        if not self.z or not always and (dt<0 or beat%cfg['interval']):return img
         j=min(k//self.step,len(self.paths)-1);t=(k%self.step)/self.step
 
         h,w=img.shape[:2]
-        cycle=beat//cfg['interval']
+        cycle=beat//(cfg['interval'] or 1)
         seq=any(z['seq'] for z in self.z)
         # Advance once every half beat, including the second pulse in the interval.
         slot=cycle*2+int(dt>=period*.5)
         if seq and dt>=period*.5:dt-=period*.5
+        if always:dt=0
         if dt>.34:return img
-        power=cfg['power']*.01*math.exp(-max(0,dt-.028)*15)
+        power=(cfg.get('light') or cfg['power'])*.01*math.exp(-max(0,dt-.028)*15)
         alternate=any(z['alt'] for z in self.z) and any(not z['alt'] for z in self.z)
         for n,(z,a,b) in enumerate(zip(self.z,self.paths[j],self.paths[min(j+1,len(self.paths)-1)])):
             if a is None:continue

@@ -2,6 +2,7 @@ import os,sys,math,shutil,subprocess as sp,json,sqlite3,wave,tempfile,urllib.req
 from pathlib import Path
 import numpy as np
 import cv2 as cv
+import cyber,calm,tune as tuning
 cv.setNumThreads(3)
 APP=Path(sys.executable if getattr(sys,'frozen',False) else __file__).resolve().parent
 FF=next((str(p) for p in (APP/'ffmpeg.exe',APP.parent/'ffmpeg.exe',Path('E:/SharedTools/bin/ffmpeg.exe')) if p.is_file()),shutil.which('ffmpeg') or 'ffmpeg')
@@ -19,7 +20,14 @@ PRESETS={
  'EDM':(128,2,75,False,True,'festival EDM, sidechained supersaw chords, bright arpeggios and powerful drops'),
  '록':(136,2,55,True,True,'driving rock, crunchy electric guitar riffs, live drums and bass'),
  '트랩':(140,2,75,True,False,'half time trap, gliding 808 sub bass, rattling hi hat rolls and sparse bells'),
- '드럼앤베이스':(174,1,75,True,True,'drum and bass, syncopated breakbeats, rolling snares and reese bass')
+ '드럼앤베이스':(174,1,75,True,True,'drum and bass, syncopated breakbeats, rolling snares and reese bass'),
+ '사이버펑크':(110,2,75,True,True,'dark cyberpunk midtempo, distorted growling synth bass, cold neon arpeggios, metallic glitch percussion, heavy mechanical drums, futuristic dystopian city mood'),
+ '사이버 트랜스':(138,2,75,False,True,'futuristic cyber trance, rolling sidechained bass, bright gated supersaw chords, fast digital arpeggios, soaring high-tech energy'),
+ '사이버 칠':(84,4,20,False,False,'calm cyber chill, warm electric piano, soft lazy drums, round sub bass, gentle neon night mood, relaxing and pleasant'),
+ '사이버 앰비언트':(72,4,20,False,False,'peaceful cyber ambient, slow glassy bells, wide warm pads, very soft low pulse, floating above a quiet future city'),
+ '사이버 드림':(96,4,20,False,False,'dreamy cyber downtempo, sparkling soft bell arpeggios, warm pads, gentle four-on-the-floor kick, hopeful and soothing'),
+ '사이버 레인':(78,4,20,False,False,'relaxing cyber lo-fi, soft rain, mellow electric piano, slow swinging beat, warm bass, cozy rainy neon street'),
+ '사이버 선셋':(100,4,35,False,False,'mellow synthwave, warm analog pads, soft plucks, easy steady beat, golden sunset drive, feel-good and relaxed')
 }
 STYLES=list(PRESETS)
 MODES=['자동 작곡 · 무료','음악 파일','영상의 원래 음악','ElevenLabs · 크레딧 사용']
@@ -27,13 +35,17 @@ SIZES={'9:16':(9,16),'16:9':(16,9),'1:1':(1,1),'4:5':(4,5)}
 def dims(r,s):
  a,b=SIZES[r];return tuple(round(x*s/min(a,b)/2)*2 for x in [a,b])
 def defaults():
- return dict(files=[],music='',mode=MODES[0],style=STYLES[0],duration=20,bpm=144,ratio='9:16',resolution=1080,fps=60,step=2,amount=75,shake=True,flash=True,loop=True,fit='중앙 크롭',out=str(APP.parent/'Exports'))
+ return dict(files=[],music='',mode=MODES[0],style=STYLES[0],duration=20,bpm=144,ratio='9:16',resolution=1080,fps=60,step=2,amount=75,shake=True,flash=True,loop=True,fit='중앙 크롭',quality='끔',out=str(APP.parent/'Exports'))
 def writeaudio(p,x):
  with wave.open(str(p),'wb') as w:
   w.setparams((2,2,RATE,0,'NONE',''));w.writeframes((np.clip(x,-.99,.99)*32767).astype('<i2').tobytes())
-def compose(duration,bpm,style):
+def compose(duration,bpm,style,tune=None):
+ tune=tuning.clean(tune);punch=.4+tune['power']*.012;sing=tune['melody']/50;dice=tuning.dice(tune,3)
+ shift=0 if dice is None else int(dice.integers(-3,4))
  # 4박 단위로 길이에 맞춰 반복 경계에서도 같은 그루브가 이어지도록 합성
  beats=max(4,round(duration*bpm/240)*4);beat=duration/beats
+ if style in cyber.STYLES:return cyber.compose(duration,beats,style,tune),np.arange(beats)*beat
+ if style in calm.STYLES:return calm.compose(duration,beats,style,tune),np.arange(beats)*beat
  n=duration*RATE
  rng=np.random.default_rng(47);out=np.zeros((n,2),'f')
  t=np.arange(int(1.4*RATE))/RATE
@@ -55,22 +67,29 @@ def compose(duration,bpm,style):
    7:([0,2,6,8,10,15],[4,12],range(0,16,2),[0,2,6,8,10,14],[0,3,5,-2]),
    8:([0,7,10,14],[8],[0,2,4,5,6,7,8,10,12,13,14,15],[0,3,10],[0,-2,-5,-4]),
    9:([0,10],[4,12],[0,2,3,6,8,9,11,14,15],[0,6,10,13],[0,0,3,-2])}
-  kicks,snares,hats,notes,prog=patterns[idx]
+  kicks,snares,hats,notes,prog=patterns[idx];order=[0,7,12,3,10,7,3,7]
+  if dice is not None:
+   # Another tune in the same genre: new chords, new note order and a few moved notes.
+   prog=[[0,0,-2,-5],[0,-4,3,-2],[0,3,-2,-4],[0,-2,-4,-2],[0,5,3,-2],[0,0,3,-2],[0,-5,-4,-2]][dice.integers(7)]
+   order=[0]+[int(v) for v in dice.choice([0,3,7,7,10,12,15],7)]
+   notes=set(notes)
+   for i in dice.choice(np.arange(1,16),3,replace=False):notes^={int(i)}
+   notes=sorted(notes) or [0]
   def decay(rate):return np.exp(-t*rate)*np.minimum(1,t*380)
   kick=sin(48*t+4.3*(1-np.exp(-45*t)))*decay(8 if idx in (3,4) else 14)
   if idx==3:kick=np.tanh(3*kick)*.79
   for bar in range(beats//4):
-   f=55*2**(prog[bar%4]/12)
+   f=55*2**((prog[bar%4]+shift)/12)
    def at(i):return (4*bar+i/4+(.069 if idx==5 and i%4==2 else 0))*beat
    for i in kicks:
-    add(at(i),kick)
+    add(at(i),kick*punch)
     if idx==8:add(at(i),.63*np.tanh(1.6*sin(f*t+1.7*(1-np.exp(-14*t))))*decay(4))
    for i in snares:
-    a=rng.normal(size=len(t));add(at(i),(.28*a+.34*sin(182*t))*decay(14 if idx==4 else 23))
+    a=rng.normal(size=len(t));add(at(i),punch*(.28*a+.34*sin(182*t))*decay(14 if idx==4 else 23))
    for i in hats:
     a=rng.normal(size=len(t));add(at(i),.067*np.diff(a,prepend=0)*decay(40 if i%4==2 else 95),.26*(-1)**(i//2))
    for j,i in enumerate(notes):
-    g=f*4*2**([0,7,12,3,10,7,3,7][j%8]/12)
+    g=f*4*2**(order[j%8]/12)
     if idx==3:lead=np.tanh(2.6*sin(g*t+.23*sin(2*g*t)*decay(12)))*decay(18)
     elif idx==4:lead=(sin(g*t)+sin((g+1)*t)+sin(g*1.5*t))*np.minimum(1,t*4)*np.exp(-1.9*t)
     elif idx==5:lead=(sin(4*f*t)+sin(4.7568*f*t)+sin(6*f*t)+.5*sin(7.13*f*t))*decay(6)
@@ -78,30 +97,33 @@ def compose(duration,bpm,style):
     elif idx==7:lead=np.tanh(3*(sin(2*f*t)+.72*sin(3*f*t)+.4*sin(4.02*f*t)))*decay(6)*1.45
     elif idx==8:lead=(sin(g*2*t)+.35*sin(g*5.01*t))*decay(5)
     else:lead=np.tanh(2*(sin(f*t)+sin((f+2)*t)+.45*sin(3*f*t)))*decay(6)*1.8
-    add(at(i),.21*lead,.12*(-1)**j)
+    add(at(i),sing*.21*lead,.12*(-1)**j)
    if idx not in (8,9):
     for i in range(4):add(at(4*i)+beat*.14,.43*np.tanh(1.5*sin(f*t))*decay(3.5/beat))
-  return np.tanh(out*1.4)*.91,np.arange(beats)*beat
+  return tuning.finish(np.tanh(out*1.4)*.91,tune),np.arange(beats)*beat
  scale=[[0,3,7,10,7,3,-2,0],[0,4,7,11,9,7,4,2],[0,3,7,10,14,10,7,5]][idx]
  roots=[[0,-2,-5,-4],[0,-5,-3,-7],[0,-5,3,-2]][idx]
+ if dice is not None:
+  roots=[0]+[int(v) for v in dice.permutation(roots[1:])];scale=[scale[0]]+[int(v) for v in dice.permutation(scale[1:])]
+  if idx!=1 and dice.integers(2):roots[2]=3
  for b in range(beats):
-  pos=b*beat; root=roots[(b//4)%4]; f=55*2**(root/12)
+  pos=b*beat; root=roots[(b//4)%4]; f=55*2**((root+shift)/12)
   kick=sin(48*t+4*(1-np.exp(-38*t)))*np.exp(-11*t)
-  if idx!=2 or b%2==0:add(pos,.91*kick)
+  if idx!=2 or b%2==0:add(pos,.91*punch*kick)
   noise=rng.normal(size=len(t))
   hi=np.diff(noise,prepend=0)
-  if b%2:add(pos,.32*(hi*.6+sin(187*t))*np.exp(-20*t))
+  if b%2:add(pos,punch*.32*(hi*.6+sin(187*t))*np.exp(-20*t))
   if b%8==7:add(pos+.75*beat,.5*kick)
   for k in ([.25,.5,.75] if idx!=2 else [.56]):
    add(pos+beat*k,.069*hi*np.exp(-t*(34 if k==.5 else 96)),.17*(-1)**b)
   bass=np.tanh(1.45*sin(f*t)+.51*sin(2*f*t)+.18*sin(3*f*t))*np.minimum(1,35*t)*np.clip((beat*.85-t)*55,0,1)
   add(pos+beat*.14,bass*[.48,.38,.32][idx])
   for k in ([0,.5] if b%4 in (0,3) else [.25] if b%4==1 else [0]):
-   g=330*2**((scale[(b+int(4*k))%8]+root)/12)
+   g=330*2**((scale[(b+int(4*k))%8]+root+shift)/12)
    tone=[sin(g*t)+.67*sin(g*1.49*t)+.36*sin(2.004*g*t),sin(g*t)+.48*sin((g+2)*t)+.64*sin(g*1.5*t),sin(g*t)+.57*sin(1.19*g*t)+.43*sin(g*1.498*t)][idx]
-   a=tone*np.exp(-t*[12,8,5][idx])*np.minimum(1,t*260)*.17
+   a=tone*np.exp(-t*[12,8,5][idx])*np.minimum(1,t*260)*.17*sing
    add(pos+k*beat,a,.1);add(pos+(k+.75)*beat,.24*a,-.36)
- return np.tanh(out*1.35)*.91, np.arange(beats)*beat
+ return tuning.finish(np.tanh(out*1.35)*.91,tune), np.arange(beats)*beat
 def legacy_key():
  # 사용자 PC에 등록된 키만 메모리에서 열고 인증 정보는 로그에 기록하지 않는다.
  import contextlib

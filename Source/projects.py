@@ -55,6 +55,10 @@ def paths(state,folder,loading=False):
     d['files']=[path(s) for s in d['files']]
     for group,k in [('edit','music'),('vocals','backing'),('vocals','stem'),('watermark','image')]:
         if d.get(group,{}).get(k):d[group][k]=path(d[group][k])
+    if d.get('timeline'):
+        for shot in d['timeline']['shots']:shot['file']=path(shot['file'])
+        d['timeline']['audio']=path(d['timeline']['audio'])
+        for row in d['timeline'].get('layers',[]):row['file']=path(row['file'])
     d['edit']['out']=str(folder/'Exports') if loading else 'Exports'
     return d
 
@@ -95,7 +99,7 @@ class Projects:
         a=self.app
         winsound.PlaySound(None,0)
         if a.tmp:a.tmp.cleanup();a.tmp=None
-        a.files=[];a.fx_rows=[];a.zones=[];a.weights=[];a.search_prefs={};a.pins=[None,None]
+        a.files=[];a.fx_rows=[];a.zones=[];a.weights=[];a.timeline=None;a.search_prefs={};a.pins=[None,None]
         a.after_stock=False;a.info.set('프로젝트 · '+file.parent.name)
         a.status.config(text='영상 파일을 추가해 주세요.');a.bar['value']=0
         restore(a,state)
@@ -103,6 +107,7 @@ class Projects:
         a.result=max((file.parent/'Exports').glob('BeatCut_*.mp4'),key=lambda p:p.stat().st_mtime_ns,default=None)
         a.open.config(state='normal' if a.result else 'disabled')
         a.r.title('BeatCut   /   '+file.parent.name)
+        a.project_name.set('프로젝트 · '+(file.parent.name if len(file.parent.name)<26 else file.parent.name[:25]+'…')+'  ▾')
         lyric_archive.STORE=file.parent/'Lyrics'
     def load(self,file):
         file=file.resolve()

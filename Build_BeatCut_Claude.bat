@@ -27,6 +27,8 @@ for %%F in ("%PY%" "%FF%" "%PYTHONPATH%\PyInstaller\__main__.py" "%SRC%\BeatCut.
  )
 )
 "%PY%" -c "import cv2,numpy,tkinter,PyInstaller,PIL.ImageFont" || goto fail
+REM BeatCut이 켜져 있으면 PyInstaller가 이전 파일을 일부만 지우고 멈춰 실행 파일이 망가지므로, 지우기 전에 확인하고 중단 (safety check).
+"%PY%" -c "import os;[open(p,'ab').close() for p in (r'dist\BeatCut\BeatCut.exe',r'dist\BeatCut\_internal\cv2\cv2.pyd') if os.path.exists(p)]" 2>nul || goto running
 echo [2/3] Building BeatCut.exe
 "%PY%" -m PyInstaller --noconfirm --onedir --windowed --noupx --log-level WARN ^
  --add-data "%PYTHONPATH%\cv2\config.py:cv2" --add-data "%PYTHONPATH%\cv2\config-3.py:cv2" ^
@@ -52,6 +54,12 @@ if not exist "dist\BeatCut\_internal\codex-rejected-cas.pem" goto fail
 echo Build complete. "%CD%\dist\BeatCut\BeatCut.exe"
 if /i not "%~1"=="--quiet" pause
 exit /b 0
+:running
+echo.
+echo BeatCut is still open. Nothing was changed.
+echo Close every BeatCut window and error message, then run this file again.
+if /i not "%~1"=="--quiet" pause
+exit /b 1
 :fail
 echo Build failed. Check the errors above and close any running dist copy.
 if /i not "%~1"=="--quiet" pause

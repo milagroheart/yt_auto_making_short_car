@@ -46,7 +46,7 @@ def recommend(files,count=12,describe=False,ranked=False):
   return ('자동차 · ' if car else '')+('어두운 장면' if dark else '밝은 장면')+' · '+('빠른 움직임' if speed>15 else '부드러운 움직임' if speed>6 else '차분한 장면')+(' · 객체 추정 '+', '.join(tags) if tags else '')
  if ranked:
   # Preset targets for inter-frame change, luminance and automotive focus.
-  profiles=[(18,70,1),(12,160,0),(3,155,0),(31,70,0),(4,68,.3),(10,82,.1),(25,155,0),(26,140,.8),(17,80,.2),(40,130,.1)]
+  profiles=[(18,70,1),(12,160,0),(3,155,0),(31,70,0),(4,68,.3),(10,82,.1),(25,155,0),(26,140,.8),(17,80,.2),(40,130,.1),(8,60,.7),(17,85,.6)]
   scores=[abs(speed-m)/9+abs(float(np.mean(light))-l)/85+abs(float(car)-focus)*1.45 for m,l,focus in profiles]
   picks=[k]+[int(j) for j in np.argsort(scores) if j!=k][:2]
   return [STYLES[j] for j in picks],reason+(' · 로컬 AI' if hits else ' · 밝기/움직임 기준')

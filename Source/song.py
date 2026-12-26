@@ -57,14 +57,14 @@ def lyric_prompt(song,summary,style,bpm,duration):
     return ('<|im_start|>system\nYou write original catchy short song lyrics. Only output singable lines, no quotes, labels, numbering, translations, explanations or stage directions.<|im_end|>\n'
         f"<|im_start|>user\nWrite exactly {lines} short lines in {LANG[song['language']]} only. Use concrete images and a memorable hook. About {length} seconds, {style} at {bpm} BPM. {VOICE[song['voice']]}, {STYLE[song['sing']]}. Inspiration: {context}. /no_think<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n")
 
-def generate(name,prompt,device,work,stop,status=lambda s:None,seed=None):
+def generate(name,prompt,device,work,stop,status=lambda s:None,seed=None,temp='0.75'):
     if not available(name):raise ValueError(f'Qwen3 {name} 파일 또는 실행기가 없습니다.')
     work=Path(work);work.mkdir(parents=True,exist_ok=True)
     begin=time.perf_counter()
     env=dict(os.environ,LLAMA_CACHE=str(ROOT/'cache/llama'),TEMP=str(work),TMP=str(work),TMPDIR=str(work))
     with tempfile.TemporaryDirectory(dir=work) as td:
         f=Path(td)/'lyrics.txt';f.write_text(prompt,encoding='utf8')
-        args=[str(EXE),'-m',str(model_path(name)),'-f',str(f),'-no-cnv','--no-display-prompt','--simple-io','--offline','--no-escape','--perf','-lv','4','-c','2048','-n','640','--no-warmup','--temp','0.75','--top-p','0.85','--seed',str(seed if seed is not None else random.randrange(1,100000000))]
+        args=[str(EXE),'-m',str(model_path(name)),'-f',str(f),'-no-cnv','--no-display-prompt','--simple-io','--offline','--no-escape','--perf','-lv','4','-c','2048','-n','640','--no-warmup','--temp',temp,'--top-p','0.85','--seed',str(seed if seed is not None else random.randrange(1,100000000))]
         args+=['-ngl','0','--device','none'] if device==DEVICE[1] else ['-ngl','auto','--fit','on']
         proc=sp.Popen(args,cwd=td,env=env,stdin=sp.DEVNULL,stdout=sp.PIPE,stderr=sp.PIPE,creationflags=getattr(sp,'CREATE_NO_WINDOW',0))
         output=[]

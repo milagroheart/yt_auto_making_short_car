@@ -3,6 +3,8 @@ import effects
 from watermark import Mark
 from sequence import arrange
 from mix_voice import soundtrack
+import timeline
+import layers,titles,quality,carzoom
 from music import *
 def read_info(path):
  v=cv.VideoCapture(str(path))
@@ -10,10 +12,10 @@ def read_info(path):
  ok,_=v.read();v.release()
  if not ok or not 0<rate<500 or count<1:raise ValueError('영상 정보를 읽을 수 없습니다. '+Path(path).name)
  return rate,count
-def fit(f,w,h,mode):
+def fit(f,w,h,mode,large=cv.INTER_LINEAR):
  ih,iw=f.shape[:2]
  def scale(r):
-  return cv.resize(f,(max(1,round(iw*r)),max(1,round(ih*r))),interpolation=cv.INTER_AREA if r<1 else cv.INTER_LINEAR)
+  return cv.resize(f,(max(1,round(iw*r)),max(1,round(ih*r))),interpolation=cv.INTER_AREA if r<1 else large)
  def cover():
   u=scale(max(w/iw,h/ih));y=(len(u)-h)//2;x=(u.shape[1]-w)//2
   return u[y:y+h,x:x+w].copy()
@@ -21,124 +23,245 @@ def fit(f,w,h,mode):
  fg=scale(min(w/iw,h/ih));bg=cv.resize(cv.GaussianBlur(cv.resize(cover(),(72,100)),(17,17),6),(w,h))//2
  y=(h-len(fg))//2;x=(w-fg.shape[1])//2;bg[y:y+len(fg),x:x+fg.shape[1]]=fg
  return bg
-def motion(g,cfg,beat,dt,o):
-     h,w=g.shape[:2];amount=o['amount']/100
+def corrected(f,w,h,o,ai):
+ """Fit a picture into the frame with the chosen quality correction. AI copies are already clean."""
+ level=quality.LEVEL.get(o.get('quality'))
+ if level is None or ai:return fit(f,w,h,o['fit'])
+ ih,iw=f.shape[:2];ratio=(max if o['fit']=='중앙 크롭' else min)(w/iw,h/ih)
+ if iw*ih<2.3e6:f=quality.soften(f,level)   # large videos lose their noise when they are made smaller
+ return quality.crisp(fit(f,w,h,o['fit'],cv.INTER_CUBIC),ratio,level)
+def motion(g,cfg,beat,dt,o,ctx=None):
+     if cfg.get('color'):g=effects.grade(g,cfg['color'])
+     h,w=g.shape[:2];amount=o['amount']/100;zoom,shake=cfg.get('zoom'),cfg.get('shake')
+     zoom=amount if zoom is None else zoom/100
+     shake=(amount if o['shake'] else 0) if shake is None else shake/100
      env=math.exp(-max(0,dt)*12) if dt>=0 else 0
-     scale=1 if cfg['mute'] else 1+amount*(.10*env+(.045 if o['shake'] else 0))
-     tilt=amount*env*1.6*(-1)**beat if o['shake'] else 0
+     scale=1 if cfg['mute'] else 1+(zoom*(.10*env+.045) if shake==zoom else zoom*(.10*env)+shake*.045)
+     tilt=shake*env*1.6*(-1)**beat if shake else 0
      if scale>1.0001:
       m=cv.getRotationMatrix2D((w/2,h/2),tilt,scale)
-      if o['shake']:m[:,2]+=[tilt*w*.009,math.sin(56*dt)*env*amount*h*.018]
+      if shake:m[:,2]+=[tilt*w*.009,math.sin(56*dt)*env*shake*h*.018]
       g=cv.warpAffine(g,m,(w,h),borderMode=cv.BORDER_REFLECT_101)
-     g=effects.apply(g,cfg,beat,dt)
+     g=effects.apply(g,cfg,beat,dt,ctx)
      return g
 
-def run(o,log=print,progress=lambda p:None,cancel=lambda:False):
+def check_output(o):
+ if not o['out'].strip():raise ValueError('저장 위치를 선택하세요.')
+ out=Path(o['out']);out.mkdir(exist_ok=True,parents=True)
+ if shutil.disk_usage(out).free<350*1024**2:raise ValueError('저장 공간이 부족합니다.')
+ sp.run([FF,'-version'],stdout=sp.DEVNULL,stderr=sp.DEVNULL,check=True,creationflags=HIDE)
+ return out
+def new_label():return 'BeatCut_'+time.strftime('%Y%m%d_%H%M%S')+'_'+uuid.uuid4().hex[:4]
+
+def plan(o,log=print,progress=lambda p:None,cancel=lambda:False,label=None):
+ """Prepare the music and choose the cuts. Returns an editable timeline and its audio."""
  files=o['files'];fps=o['fps'];duration=o['duration'];mode=MODES.index(o['mode'])
  if not files:raise ValueError('영상을 추가하세요.')
  if not 5<=duration<=90 or not 70<=o['bpm']<=200:raise ValueError('길이는 5~90초, BPM은 70~200으로 설정하세요.')
- if not o['out'].strip():raise ValueError('저장 위치를 선택하세요.')
  if mode==1 and not Path(o['music']).is_file():raise ValueError('음악 파일을 선택하세요.')
- w,h=dims(o['ratio'],o['resolution']);n=fps*duration
- mark=Mark(o['watermark'],w,h) if o.get('watermark',{}).get('enabled') else None
- out=Path(o['out']);out.mkdir(exist_ok=True,parents=True)
- if shutil.disk_usage(out).free<350*1024**2:raise ValueError('저장 공간이 부족합니다.')
- if any(isinstance(c,dict) and c.get('car') for c in [o.get('fx'),*o.get('fx_rows',[])]):
-  from car_ai import session
-  session()
+ out=check_output(o);n=fps*duration
  info=[read_info(p) for p in files]
- sp.run([FF,'-version'],stdout=sp.DEVNULL,stderr=sp.DEVNULL,check=True,creationflags=HIDE)
- label='BeatCut_'+time.strftime('%Y%m%d_%H%M%S')+'_'+uuid.uuid4().hex[:4]
- target=out/(label+'.mp4')
  def check():
   if cancel():raise InterruptedError('취소했습니다.')
  check()
+ if mode==0:
+  log('음악 작곡 중');x,beats=compose(duration,o['bpm'],o['style'],o.get('tune'))
+ else:
+  if mode==3:
+   log('음원 준비 중');path=soundtrack(out/((label or new_label())+'_ElevenLabs.mp3'),o)
+  else:path=o['music'] if mode==1 else files[0]
+  log('음악 분석 중');x=fit_audio(decode(path,duration),RATE*duration,o['loop']);beats=analyze(x,o['bpm'])
+ check()
+ if mode==0 and not o['loop']:x[-12000:]*=np.linspace(1,0,12000)[:,None]
+ if len(beats)<2:beats=np.arange(0,duration,60/o['bpm'])
+ step=o['step'];grid=timeline.beat_grid(beats,fps,n)
+ cuts=[0]+([int(k) for k in grid[step::step] if .15*fps<k<n-.15*fps] if step else [])+[n]
+ progress(4)
+ shots=arrange(o,info,cuts,finish_audio(o,dict(duration=duration,beats=beats),x),RATE,log,check)
+ tl=timeline.create(o,beats,cuts,shots)
+ if o.get('track_dir'):
+  folder=Path(o['track_dir']);folder.mkdir(parents=True,exist_ok=True)
+  track=folder/('track_'+uuid.uuid4().hex[:10]+'.wav');writeaudio(track,x);tl['audio']=str(track)
+ return tl,x
+
+def load_audio(tl,cache=None):
+ """All music of the timeline together. cache keeps decoded files between calls."""
+ cache={} if cache is None else cache
+ if not Path(tl['audio']).is_file():raise ValueError('타임라인의 음원을 찾을 수 없습니다. 다시 자동 배치를 눌러 주세요.')
+ x=layers.load(tl['audio'],tl['duration'],cache)[:RATE*tl['duration']].copy()
+ return layers.mix(tl,np.pad(x,((0,RATE*tl['duration']-len(x)),(0,0))),cache)
+
+def finish_audio(o,tl,x):
+ """Apply the current volume and ending pause."""
+ x=x*(o.get('volume',100)/100);d=tl['duration']
+ if o.get('breakend') and len(tl['beats']):
+  b=next((b for b in reversed(tl['beats']) if b<d-.19),d-.4)
+  x=x*np.clip(1-(np.arange(len(x))/RATE-b-.07)/.12,0,1)[:,None]
+ return x
+
+class Composer:
+ """Draw output frames. The final render and the timeline preview both use this."""
+ def __init__(self,o,tl,w,h,a=0,b=None,check=lambda:None,log=lambda s:None):
+  self.o=o;self.tl=tl;self.w=w;self.h=h;self.check=check;self.log=log;self.first=None;self.next=None
+  self.fps=tl['fps'];self.n=self.fps*tl['duration'];b=self.n if b is None else b
+  self.cuts=timeline.cuts(tl);self.grid=timeline.beat_grid(tl['beats'],self.fps,self.n)
+  used=self.grid[self.grid<self.n-.19*self.fps];self.lastbeat=used[-1] if len(used) else self.n-1
+  self.mark=Mark(o['watermark'],w,h) if o.get('watermark',{}).get('enabled') else None
+  self.configs=[timeline.config(o,s) for s in tl['shots']]
+  self.tracks={};self.names={}
+  need={}
+  for s,c,p,q in zip(tl['shots'],self.configs,self.cuts,self.cuts[1:]):
+   if q<=a or p>=b:continue
+   z=timeline.zones(o,s);key=self.key(s)
+   if z or c['car']:need[key]=(z,c,max(s['start']+s['frames']-1,need[key][2] if key in need else 0))
+  if any(c['car'] for _,c,_ in need.values()):
+   from car_ai import session
+   session()
+  for key,(z,c,end) in need.items():
+   self.names[key]=Path(key[0]).name;log(self.names[key]+' · 포인트 추적 중')
+   self.tracks[key]=parts.Track(key[0],z,end,check,c)
+   if self.tracks[key].lost:log(self.names[key]+' · 추적이 끊긴 포인트는 이후 숨깁니다.')
+ def key(self,shot):return shot['file'],timeline.row_of(self.o['files'],shot)
+ def with_lead_in(self,positions):
+  """Motion blur needs earlier frames. When drawing starts inside such a clip, draw a few first."""
+  current=None
+  for i in positions:
+   ci=timeline.at(self.tl,i)
+   if ci!=current and effects.trail(self.now(ci,i)):
+    step=max(1,round(self.fps/24))
+    for k in range(max(self.cuts[ci],i-5*step),i,step):yield k,False
+   current=ci;yield i,True
+ def now(self,ci,i):
+  """Settings of clip ci at output frame i, with the effect ranges active there."""
+  a,b=self.cuts[ci:ci+2];return effects.at_frame(self.configs[ci],i-a,b-a)
+ def whip(self,ci,i):
+  """Whip pan progress. It belongs to the clip before the cut and also moves the next clip in."""
+  a,b=self.cuts[ci],self.cuts[ci+1];edge=min(round(effects.WHIP*self.fps),(b-a)//2)
+  if edge<1:return {}
+  if ci+1<len(self.configs) and '휩 팬' in self.configs[ci]['names'] and i>=b-edge:return dict(out=(i-(b-edge)+1)/edge)
+  if ci and '휩 팬' in self.configs[ci-1]['names'] and i<a+edge:return dict(inn=1-(i-a)/edge,whip_power=effects.power(self.configs[ci-1],'휩 팬'))
+  return {}
+ def zoom_car(self,g,ci,i):
+  """Car zoom around a cut. Like a whip pan it belongs to the clip before the cut, and also moves the next clip in."""
+  name=carzoom.NAME;a,b=self.cuts[ci],self.cuts[ci+1];half=(b-a)//2
+  if ci+1<len(self.configs) and name in self.configs[ci]['names']:
+   edge=min(round(carzoom.OUT*self.fps),half)
+   if edge and i>=b-edge:
+    if self.next is None or self.next[0]!=ci+1:
+     new=self.opening(ci+1);mask,found=carzoom.cutout(new,self.check);self.next=ci+1,new,mask
+     if not found:self.log(f'클립 {ci+2} · 차를 오려 내지 못해 화면 가운데를 확대합니다.')
+    return carzoom.grow(g,*self.next[1:],(i-(b-edge)+1)/(edge+1),effects.power(self.configs[ci],name))
+  if ci and name in self.configs[ci-1]['names']:
+   edge=min(round(carzoom.INN*self.fps),half)
+   if edge and i<a+edge:return carzoom.settle(g,1-(i-a)/edge,effects.power(self.configs[ci-1],name))
+  return g
+ def opening(self,ci):
+  """First picture of clip ci with its colours and beat zoom, but without its other effects."""
+  s=self.tl['shots'][ci];i=self.cuts[ci];file,ai=quality.source(s['file'],self.o.get('quality'));cap=cv.VideoCapture(file)
+  try:
+   cap.set(cv.CAP_PROP_POS_FRAMES,s['start']);ok,f=cap.read()
+  finally:cap.release()
+  if not ok:raise ValueError('프레임을 읽을 수 없습니다. '+Path(s['file']).name)
+  beat=max(0,int(np.searchsorted(self.grid,i,side='right'))-1)
+  return motion(corrected(f,self.w,self.h,self.o,ai),dict(self.configs[ci],names=[]),beat,(i-self.grid[beat])/self.fps,self.o)
+ def frames(self,positions):
+  o=self.o;fps=self.fps;n=self.n;grid=self.grid;w=self.w;h=self.h
+  cap=None;source=None;current=-1;last=-1;f=frame=None
+  trail=None;before=0
+  try:
+   for i,emit in self.with_lead_in(positions):
+    self.check()
+    ci=timeline.at(self.tl,i)
+    if ci!=current:
+     shot=self.tl['shots'][ci];cfg=self.configs[ci];key=self.key(shot);current=ci;trail=None
+     a,b=self.cuts[ci],self.cuts[ci+1];start,span=shot['start'],shot['frames']
+     if key!=source:
+      if cap is not None:cap.release()
+      file,ai=quality.source(shot['file'],o.get('quality'));cap=cv.VideoCapture(file);source=key;last=-1
+     if start<last or start>last+max(1,cap.get(cv.CAP_PROP_FPS))*2:
+      cap.set(cv.CAP_PROP_POS_FRAMES,start);last=start-1
+    held=a+effects.hold(cfg,i-a,fps,b-a);now=self.now(ci,i)
+    if effects.warped(cfg):k=start+min(span-1,int(effects.ramp(cfg,(held-a)/(b-a))*span))
+    else:k=start+min(span-1,int((held-a)*span/(b-a)))
+    if k>last:
+     for _ in range(last+1,k):cap.grab()
+     ok,f=cap.read()
+     if not ok:raise ValueError('프레임을 읽을 수 없습니다. '+Path(shot['file']).name)
+     frame=None if key in self.tracks else corrected(f,w,h,o,ai);last=k
+    g=frame
+    beat=max(0,int(np.searchsorted(grid,i,side='right'))-1)
+    dt=(i-grid[beat])/fps
+    if key in self.tracks:
+     period=(grid[beat+1]-grid[beat])/fps if beat+1<len(grid) else 60/o['bpm']
+     g=corrected(self.tracks[key].light(f,k,cfg,beat,dt,period),w,h,o,ai)
+    g=motion(g,now,beat,dt,o,dict(i=i,t=i/fps,fps=fps,**self.whip(ci,i)))
+    if effects.trail(now):
+     if trail is None:trail=g.astype(np.float32)
+     else:cv.accumulateWeighted(g,trail,1-math.exp(-(i-before)/fps/effects.trail(now)))
+     before=i;g=cv.convertScaleAbs(trail) if emit else g
+    else:trail=None
+    if not emit:continue
+    g=self.zoom_car(g,ci,i)
+    if o['flash']:
+     alpha=.93*math.exp(-((i-self.lastbeat)/(.067*fps))**2)
+     if alpha>.001:g=cv.convertScaleAbs(g,alpha=1-alpha,beta=255*alpha)
+    if i==0:self.first=g.copy()
+    if self.tl['loop'] and not self.tl['closed'] and n-i<=.14*fps:
+     if self.first is None:
+      opening=Composer(o,self.tl,w,h,0,1,self.check)
+      for _ in opening.frames([0]):pass
+      self.first=opening.first
+     v=(n-1-i)/(.14*fps);v=v*v*(3-2*v)
+     g=cv.addWeighted(g,v,self.first,1-v,0)
+    # Text stays on top of every effect. The logo is drawn last.
+    if self.tl.get('titles'):g=titles.draw(g,self.tl['titles'],i,fps,dt if dt>=0 else 9)
+    if self.mark:g=self.mark.apply(g.copy() if g is frame else g,i/n)
+    yield g
+  finally:
+   if cap is not None:cap.release()
+
+def run(o,log=print,progress=lambda p:None,cancel=lambda:False,planned=lambda tl:None):
+ """Export one MP4. Uses o['timeline'] as edited, or plans a new one and reports it to planned."""
+ out=check_output(o);label=new_label();target=out/(label+'.mp4')
+ def check():
+  if cancel():raise InterruptedError('취소했습니다.')
+ tl=o.get('timeline')
+ if tl:
+  lost=sorted({Path(s['file']).name for s in tl['shots'] if not Path(s['file']).is_file()})
+  if lost:raise ValueError('타임라인의 원본 영상을 찾을 수 없습니다. '+', '.join(lost)[:200])
+  log('타임라인 음원 준비 중');x=load_audio(tl)
+ else:
+  tl,x=plan(o,log,progress,cancel,label);planned(tl)
+ check()
+ fps=tl['fps'];n=fps*tl['duration'];w,h=dims(o['ratio'],o['resolution']);cuts=timeline.cuts(tl)
  with tempfile.TemporaryDirectory(prefix='.beatcut-',dir=out) as td:
   tmp=Path(td);wav=tmp/'track.wav';mp4=tmp/'edit.mp4'
-  if mode==0:
-   log('음악 작곡 중');x,beats=compose(duration,o['bpm'],o['style'])
-  else:
-   if mode==3:
-    log('음원 준비 중');path=soundtrack(out/(label+'_ElevenLabs.mp3'),o)
-   else:path=o['music'] if mode==1 else files[0]
-   log('음악 분석 중');x=fit_audio(decode(path,duration),RATE*duration,o['loop']);beats=analyze(x,o['bpm'])
-  check()
-  if mode==0 and not o['loop']:x[-12000:]*=np.linspace(1,0,12000)[:,None]
-  if len(beats)<2:beats=np.arange(0,duration,60/o['bpm'])
-  x=x*(o.get('volume',100)/100)
-  if o.get('breakend') and len(beats):
-   b=next((b for b in reversed(beats) if b<duration-.19),duration-.4)
-   x=x*np.clip(1-(np.arange(len(x))/RATE-b-.07)/.12,0,1)[:,None]
-  writeaudio(wav,x);progress(6)
-  step=o['step'];grid=np.unique(np.clip(np.rint(beats*fps).astype(int),0,n-1))
-  if grid[0]>.20*fps:grid=np.r_[0,grid]
-  cuts=[0]+([int(k) for k in grid[step::step] if .15*fps<k<n-.15*fps] if step else [])+[n]
-  tempo=round(60/np.median(np.diff(beats)),1)
+  writeaudio(wav,finish_audio(o,tl,x));progress(6)
+  tempo=round(60/np.median(np.diff(tl['beats'])),1)
   log(f'{tempo} BPM · {len(cuts)-1}컷 · {w}×{h} · {fps}fps')
-  plan=arrange(o,info,cuts,x,RATE,log,check)
-  rows=o.get('fx_rows',[])
-  configs=[effects.clean((rows[j] if j<len(rows) else None) or o.get('fx')) for j in range(len(files))]
-  regions=o.get('zones',[]);tracks={}
-  for j,c in enumerate(configs):
-   z=regions[j] if j<len(regions) else []
-   used=[q['start']+q['frames']-1 for q in plan if q['index']==j]
-   if (z or c['car']) and used:
-    log(f'{j+1}번 영상 · 포인트 추적 중')
-    tracks[j]=parts.Track(files[j],z,max(used),check,c)
-    if tracks[j].lost:log(f'{j+1}번 영상 · 추적이 끊긴 포인트는 이후 숨깁니다.')
-  for shot in plan:shot['effects']=configs[shot['index']]
-  log(f"{o.get('order','순차')} · {len(plan)}컷 · 영상 출력 중")
-  (tmp/'beats.json').write_text(json.dumps(dict(zones=regions,order=o.get('order','순차'),shots=plan,estimated_bpm=tempo,beats=beats.tolist(),cuts=cuts,fps=fps),indent=2))
+  art=Composer(o,tl,w,h,check=check,log=log)
+  plain=sum(not quality.source(f,quality.AI)[1] for f in {s['file'] for s in tl['shots']}) if o.get('quality')==quality.AI else 0
+  log(f"{'타임라인' if o.get('timeline') else o.get('order','순차')} · {len(cuts)-1}컷 · 영상 출력 중{f' · 기본 보정 {plain}개' if plain else ''}")
+  shots=[dict(index=s['index'],file=Path(s['file']).name,start=s['start'],frames=s['frames'],effects=c) for s,c in zip(tl['shots'],art.configs)]
+  (tmp/'beats.json').write_text(json.dumps(dict(zones=o.get('zones',[]),order=o.get('order','순차'),shots=shots,estimated_bpm=tempo,beats=tl['beats'],cuts=cuts,fps=fps),indent=2))
   args=[FF,'-loglevel','error','-nostdin','-y','-f','rawvideo','-pix_fmt','bgr24','-s',f'{w}x{h}','-r',str(fps),'-i','pipe:0','-i',str(wav),'-map','0:v:0','-map','1:a:0','-vf','scale=out_color_matrix=bt709:out_range=tv,format=yuv420p','-c:v','libx264','-preset','veryfast','-threads','5','-crf','17','-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709','-c:a','aac','-b:a','192k','-movflags','+faststart',str(mp4)]
   proc=sp.Popen(args,stdin=sp.PIPE,stderr=sp.PIPE,creationflags=HIDE)
-  amount=o['amount']/100;first=None;lastbeat=grid[grid<n-.19*fps][-1] if np.any(grid<n-.19*fps) else n-1
-  cap=None;current=-1;last=-1
   try:
-   for ci,(a,b) in enumerate(zip(cuts,cuts[1:])):
-    cfg=plan[ci]['effects']
-    idx=plan[ci]['index'];rate,count=info[idx]
-    if idx!=current:
-     if cap is not None:cap.release()
-     cap=cv.VideoCapture(str(files[idx]));current=idx;last=-1
-    span=plan[ci]['frames'];start=plan[ci]['start']
-    if start<last or start>last+rate*2:
-     cap.set(cv.CAP_PROP_POS_FRAMES,start);last=start-1
-    for i in range(a,b):
-     check()
-     k=start+min(span-1,int((i-a)*span/(b-a)))
-     if k>last:
-      for _ in range(last+1,k):cap.grab()
-      ok,f=cap.read()
-      if not ok:raise ValueError('프레임을 읽을 수 없습니다. '+Path(files[idx]).name)
-      frame=None if idx in tracks else fit(f,w,h,o['fit']);last=k
-     g=frame
-     beat=max(0,int(np.searchsorted(grid,i,side='right'))-1)
-     dt=(i-grid[beat])/fps
-     if idx in tracks:g=fit(tracks[idx].light(f,k,cfg,beat,dt,(grid[beat+1]-grid[beat])/fps if beat+1<len(grid) else 60/o['bpm']),w,h,o['fit'])
-     g=motion(g,cfg,beat,dt,o)
-     if o['flash']:
-      alpha=.93*math.exp(-((i-lastbeat)/(.067*fps))**2)
-      if alpha>.001:g=cv.convertScaleAbs(g,alpha=1-alpha,beta=255*alpha)
-     if i==0:first=g.copy()
-     if o['loop'] and o.get('closing') is None and n-i<=.14*fps:
-      v=(n-1-i)/(.14*fps);v=v*v*(3-2*v)
-      g=cv.addWeighted(g,v,first,1-v,0)
-     if mark:g=mark.apply(g.copy() if g is frame else g,i/n)
-     proc.stdin.write(g.tobytes())
-     if i%max(1,fps//4)==0:progress(6+92*(i+1)/n)
+   for i,g in enumerate(art.frames(range(n))):
+    proc.stdin.write(g.tobytes())
+    if i%max(1,fps//4)==0:progress(6+92*(i+1)/n)
    proc.stdin.close()
    if proc.wait()!=0:raise RuntimeError(proc.stderr.read().decode(errors='replace')[-400:])
   finally:
-   if cap is not None:cap.release()
    if proc.poll() is None:proc.kill();proc.wait()
   check();verify=cv.VideoCapture(str(mp4))
   ok=verify.isOpened() and int(verify.get(7))==n and abs(verify.get(5)-fps)<.01
   verify.release()
   if not ok:raise ValueError('완성본 프레임 수 확인에 실패했습니다.')
-  for j,tr in tracks.items():
-   if tr.auto and not tr.auto.total:log(f'{j+1}번 영상에서 선택한 부품을 찾지 못했습니다.')
+  for key,tr in art.tracks.items():
+   if tr.auto and not tr.auto.total:log(art.names[key]+'에서 선택한 부품을 찾지 못했습니다.')
   os.replace(mp4,target)
-  if mode==0:
+  if tl['mode']==MODES[0]:
    os.replace(wav,out/(label+'.wav'))
    from tracks import remember
    try:remember(out)

@@ -1,14 +1,14 @@
 import tkinter as tk
 from tkinter import ttk
 from library_ui import center
-import cv2 as cv, numpy as np, parts
+import cv2 as cv, numpy as np, parts, car_ai
 
 def draw(parent,path,zones,done):
     cap=cv.VideoCapture(str(path));ok,f=cap.read();cap.release()
     if not ok:return
     w=tk.Toplevel(parent);w.title('부위 지정 · 원본 첫 장면');w.transient(parent);w.configure(bg='#171e25')
     font=('맑은 고딕',12);bg='#171e25';fg='#ecf5ff'
-    h,b=f.shape[:2];scale=min(980/b,(w.winfo_screenheight()-300)/h,570/h)
+    h,b=f.shape[:2];scale=min(max(980,w.winfo_screenwidth()*.6)/b,(w.winfo_screenheight()-320)/h)
     b,h=int(b*scale),int(h*scale)
     image=tk.PhotoImage(data=cv.imencode('.png',cv.resize(f,(b,h)))[1].tobytes())
     top=tk.Frame(w,bg=bg);top.pack(pady=6)
@@ -72,4 +72,37 @@ def draw(parent,path,zones,done):
     render();w.protocol('WM_DELETE_WINDOW',close);center(w,parent);w.grab_set()
     return w
 
-
+def recognize(parent,path,cfg,done):
+    """Choose car parts to light up. done(groups, pattern, all_videos, regions): regions is None
+    for automatic lights, or a list to edit by hand. Raises ValueError when the model is missing."""
+    cap=cv.VideoCapture(str(path));ok,f=cap.read();cap.release()
+    if not ok:raise ValueError('영상을 읽을 수 없습니다.')
+    found=car_ai.detect(f,car_ai.GROUPS)
+    bg='#171e25';fg='#ecf5ff';green='#97f7b3';font=('맑은 고딕',13)
+    w=tk.Toplevel(parent);w.title('AI 부품 자동 인식');w.transient(parent);w.configure(bg=bg,padx=18,pady=12)
+    h,b=f.shape[:2];r=min(760/b,w.winfo_screenheight()*.42/h)
+    g=cv.resize(f,(int(b*r),int(h*r)))
+    for _,_,poly in found:cv.polylines(g,[(poly*[g.shape[1],len(g)]).astype('int32')],True,(78,255,170),2)
+    w.pic=tk.PhotoImage(data=cv.imencode('.png',g)[1].tobytes(),master=w);tk.Label(w,image=w.pic,bg=bg).pack()
+    tk.Label(w,text='첫 장면  ·  '+(' / '.join(dict.fromkeys(x[0] for x in found)) or '미검출 · 이후 장면도 검색합니다'),bg=bg,fg=green,font=('맑은 고딕',11),wraplength=600).pack(pady=(4,6))
+    box=tk.Frame(w,bg=bg);box.pack()
+    opts={k:tk.BooleanVar(value=k in (cfg['car'] or list(car_ai.GROUPS)[:5])) for k in car_ai.GROUPS}
+    def check(p,kind=tk.Checkbutton,**k):return kind(p,font=font,bg=bg,fg=fg,selectcolor='#303944',activebackground=bg,activeforeground=green,**k)
+    for n,(k,v) in enumerate(opts.items()):check(box,text=k,variable=v).grid(row=n//4,column=n%4,sticky='w',padx=6)
+    row=tk.Frame(w,bg=bg);row.pack(pady=8)
+    choice=ttk.Combobox(row,state='readonly',values=car_ai.MODES,font=font,width=12);choice.set(cfg['pattern']);choice.pack(side='left',padx=(0,16))
+    wide=tk.BooleanVar()
+    for t,v in (('이 영상만',False),('모든 영상',True)):check(row,tk.Radiobutton,text=t,variable=wide,value=v).pack(side='left',padx=4)
+    actions=tk.Frame(w,bg=bg);actions.pack()
+    def close():w.destroy();parent.grab_set()
+    def accept(off=False,manual=False):
+        keys=[] if off else [k for k,v in opts.items() if v.get()]
+        items=car_ai.regions([x for x in found if x[0] in keys],choice.get()) if manual else None
+        if manual and not items:return
+        result=[] if manual else keys,choice.get(),wide.get() and not manual,items
+        close();done(*result)
+    def btn(t,fn):tk.Button(actions,text=t,font=font,command=fn,bg='#324353',fg=fg,relief='flat',padx=8).pack(side='left',padx=4)
+    btn('자동 켜기',accept);btn('자동 끄기',lambda:accept(True))
+    if found:btn('첫 장면 수동 편집',lambda:accept(manual=True))
+    btn('취소',close)
+    w.protocol('WM_DELETE_WINDOW',close);center(w,parent);w.grab_set();return w

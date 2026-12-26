@@ -1,58 +1,421 @@
 import cv2 as cv
 import numpy as np
-import math, car_ai
+import math, time, car_ai
 from functools import lru_cache
 
-NAMES=('물결','RGB 분리','줌 블러','좌우 스윙','회전','빛 번짐','흑백 펄스','네온 컬러','반전 플래시','좌우 반전')
+GROUPS_UI={
+ '비트':('카메라 흔들림','글리치','RGB 분리','충격파','반전 플래시','좌우 스윙','회전'),
+ '전환':('모션 블러','줌 블러','방사형 블러','휩 팬','차 확대 전환','속도 램프','어안 렌즈','물결','좌우 반전'),
+ '색감':('비네팅','필름 그레인','할레이션','듀오톤 블루·레드','듀오톤 퍼플·옐로','네온 컬러','빛 번짐','흑백 펄스'),
+ '레트로 · 그림':('VHS','스톱모션','그림 느낌','실루엣')}
+# Saved files keep this order, and effects are drawn in it.
+NAMES=('물결','RGB 분리','줌 블러','방사형 블러','좌우 스윙','회전','빛 번짐','흑백 펄스','네온 컬러','반전 플래시','좌우 반전',
+ '카메라 흔들림','글리치','충격파','어안 렌즈','모션 블러','휩 팬','차 확대 전환','속도 램프','스톱모션',
+ '할레이션','듀오톤 블루·레드','듀오톤 퍼플·옐로','비네팅','필름 그레인','VHS','그림 느낌','실루엣')
+ALWAYS=('비네팅','필름 그레인','할레이션','듀오톤 블루·레드','듀오톤 퍼플·옐로','VHS','스톱모션','모션 블러','휩 팬','차 확대 전환','속도 램프','그림 느낌','실루엣')
+NO_POWER=('좌우 반전',)
+CUT_ONLY=('휩 팬','차 확대 전환','속도 램프')
+RANGED=tuple(k for k in NAMES if k not in CUT_ONLY)   # effects that can cover part of a clip
+MOST=24   # ranges in one clip
+COLORS=('light','contrast','rich','warm','sharp')   # colour sliders, -100 to 100
+# Playing speed along the clip as (position, speed). The average is evened out, so the clip keeps its source part.
+CURVES={'일정':None,
+ '몽타주 (빠름·느림 반복)':((0,3),(.2,3),(.3,.4),(.45,.4),(.55,3),(.7,3),(.8,.4),(1,.4)),
+ '히어로 (가운데 느리게)':((0,3),(.28,3),(.4,.35),(.65,.35),(.77,3),(1,3)),
+ '총알 (급히 느려짐)':((0,5),(.38,5),(.42,.25),(.72,.25),(.76,5),(1,5)),
+ '점프 컷 (가운데 빠르게)':((0,.6),(.4,.6),(.47,5),(.55,5),(.62,.6),(1,.6)),
+ '플래시 인 (빠르게 시작)':((0,5),(.25,5),(.45,.6),(1,.6)),
+ '플래시 아웃 (빠르게 끝)':((0,.6),(.55,.6),(.75,5),(1,5))}
+CUSTOM='사용자 지정';POINTS=12   # own speed curve: rows of [position 0 to 1, speed in percent]
+WHIP=.16   # seconds on each side of a cut
+def clean_points(rows):
+    """Checked points of an own speed curve, or None when they cannot be used."""
+    try:
+        out=[[round(float(x),3),int(v)] for x,v in rows]
+        ok=2<=len(out)<=POINTS and out[0][0]==0 and out[-1][0]==1 and all(a[0]<b[0] for a,b in zip(out,out[1:])) and all(10<=v<=1000 for _,v in out)
+        return out if ok else None
+    except (TypeError,ValueError,OverflowError):return None
+
 def clean(x):
     if not isinstance(x,dict):x={}
+    points=clean_points(x.get('points')) if x.get('curve')==CUSTOM else None
     names=x.get('names',[])
     groups=x.get('car',[])
+    powers=x.get('powers') if isinstance(x.get('powers'),dict) else {}
     return dict(car=[k for k in car_ai.GROUPS if isinstance(groups,list) and k in groups],
                 pattern=x.get('pattern') if x.get('pattern') in car_ai.MODES else car_ai.MODES[0],names=[k for k in NAMES if isinstance(names,list) and k in names],
                 power=x.get('power') if x.get('power') in (20,40,60,80,100) else 60,
-                interval=x.get('interval') if x.get('interval') in (1,2,4) else 1,
+                powers={k:v for k,v in powers.items() if k in NAMES and type(v)==int and 5<=v<=100},
+                light=x['light'] if type(x.get('light'))==int and 5<=x['light']<=100 else None,
+                interval=x.get('interval') if x.get('interval') in (0,1,2,4) else 1,
+                # Size of the basic zoom and shake, 0 to 200 %. None follows the main window.
+                **{k:x[k] if type(x.get(k))==int and 0<=x[k]<=200 else None for k in ('zoom','shake')},
+                curve=CUSTOM if points else x['curve'] if x.get('curve') in CURVES else '일정',points=points,
+                color={k:v for k in COLORS if isinstance(x.get('color'),dict) and type(v:=x['color'].get(k))==int and v and -100<=v<=100},
                 mute=x.get('mute') is True)
+
+def clean_ranges(rows):
+    """Effects for part of a clip: frames a to b (None = clip end), strength from p to q, only on beats or steady."""
+    out=[]
+    for r in rows if isinstance(rows,list) else []:
+        if not isinstance(r,dict) or r.get('name') not in RANGED:continue
+        a,b,p,q=(r.get(k) for k in 'abpq')
+        if any(type(v)!=int for v in (a,p,q)) or a<0 or not (0<=p<=100 and 0<=q<=100):continue
+        if b is not None and (type(b)!=int or b<=a):continue
+        out.append(dict(name=r['name'],a=a,b=b,p=p,q=q,beat=r.get('beat') is True))
+    return out[:MOST]
+
+def end(r,size):
+    return size if r['b'] is None else min(r['b'],size)
+
+def level_at(r,j,size):
+    """Strength of a range at frame j of the clip. It changes evenly from p to q."""
+    return round(r['p']+(r['q']-r['p'])*(j-r['a'])/max(1,end(r,size)-1-r['a']))
+
+def at_frame(cfg,j,size):
+    """Settings for frame j of a clip. An active range replaces the same effect of the whole clip."""
+    now={r['name']:r for r in cfg.get('ranges',()) if r['a']<=j<end(r,size)}
+    if not now:return cfg
+    names=[k for k in cfg['names'] if k not in now];powers=dict(cfg['powers']);steady=[]
+    for k,r in now.items():
+        powers[k]=100 if k in NO_POWER else level_at(r,j,size)
+        if powers[k]<1:continue
+        (names if k in ALWAYS or r['beat'] else steady).append(k)
+    out=dict(cfg,names=names,powers=powers)
+    if steady:out['steady']=dict(cfg,names=steady,powers=powers,interval=0,frames=j-now['충격파']['a'] if '충격파' in now else 0)
+    return out
 
 @lru_cache(2)
 def grid(w,h):
     return np.indices((h,w),dtype=np.float32)
 
-def apply(img,cfg,beat,dt):
+def power(cfg,name):
+    """Strength of one effect, 5 to 100. Without its own value it follows the shared one."""
+    return cfg.get('powers',{}).get(name,cfg['power'])
+
+def on_beat(names):
+    """Effects that show only when a beat falls inside the clip."""
+    return [k for k in names if k not in ALWAYS]
+
+def apply(img,cfg,beat,dt,ctx=None):
+    """ctx: i = output frame number, out / inn = progress of a whip pan leaving or entering a clip,
+    t = seconds from the start. An interval of 0 keeps beat effects on all the time."""
     names=cfg['names']
-    if not names or dt<0 or beat%cfg['interval']:return img
-    if '좌우 반전' in names and (beat//cfg['interval'])%2:img=cv.flip(img,1)
-    a=cfg['power']*.01*math.exp(-10*dt)
-    if a<.025:return img
+    ctx=ctx or {}
+    if not names and 'steady' not in cfg:return whip(img,cfg,ctx)
+    if not cfg['interval']:
+        t=ctx.get('t',ctx.get('i',0)/30)
+        img=hit(classic(img,cfg,0,0,t),cfg,0,0,t)
+    elif dt>=0 and beat%cfg['interval']==0:
+        img=classic(img,cfg,beat,dt)
+        img=hit(img,cfg,beat,dt)
+    if 'steady' in cfg:
+        # Ranges run on every frame, not only on beats.
+        t=ctx.get('t',ctx.get('i',0)/30);on=cfg['steady'];on['age']=on['frames']/ctx.get('fps',30)
+        img=hit(classic(img,on,0,0,t),on,0,0,t)
+    return look(whip(img,cfg,ctx),cfg,ctx.get('i',0))
+
+def warp(img,amount):
+    """Bulge the centre. The map is built small and enlarged, because it is smooth."""
+    h,w=img.shape[:2];x,y=small_grid(w,h);cx,cy=w/2,h/2
+    r=((x-cx)**2+(y-cy)**2)/(cx*cx+cy*cy)
+    k=1-amount*.62*np.exp(-r*3.2)
+    return remap(img,cx+(x-cx)*k,cy+(y-cy)*k)
+
+@lru_cache(4)
+def small_grid(w,h):
+    y,x=np.mgrid[0:h:complex(max(2,h//8)),0:w:complex(max(2,w//8))].astype(np.float32)
+    return x,y
+
+def remap(img,x,y):
+    h,w=img.shape[:2]
+    # Align the first and last samples with the picture edges when enlarging.
+    m=np.float32([[(x.shape[1]-1)/(w-1),0,0],[0,(x.shape[0]-1)/(h-1),0]])
+    big=[cv.warpAffine(v.astype(np.float32),m,(w,h),flags=cv.INTER_LINEAR|cv.WARP_INVERSE_MAP,borderMode=cv.BORDER_REPLICATE) for v in (x,y)]
+    return cv.remap(img,big[0],big[1],cv.INTER_LINEAR,borderMode=cv.BORDER_REFLECT_101)
+
+def hit(img,cfg,beat,dt,t=None):
+    """Newer beat effects. Each has its own length. With t they keep going instead of fading."""
+    names=cfg['names'];h,w=img.shape[:2];s=min(h,w)
+    def level(name):return power(cfg,name)*.01
+    if '카메라 흔들림' in names:
+        a=level('카메라 흔들림')*math.exp(-6.5*dt)
+        if a>.02:
+            # Without a beat this is a loose handheld sway, because constant hard shaking is unpleasant.
+            if t is None:sx,sy,turn=math.cos(61*dt+beat),math.cos(47*dt+beat*2.1),math.sin(39*dt+beat)
+            else:sx,sy,turn=[.6*(math.sin(u*t)+math.sin(v*t+1))/2 for u,v in ((7.3,17.9),(9.1,14.3),(5.7,11.9))]
+            dx=a*s*.045*sx;dy=a*s*.055*sy
+            m=cv.getRotationMatrix2D((w/2,h/2),a*2.2*turn,1+.09*a);m[:,2]+=[dx,dy]
+            img=cv.warpAffine(img,m,(w,h),borderMode=cv.BORDER_REFLECT_101)
+    if '어안 렌즈' in names:
+        a=level('어안 렌즈')*math.exp(-5*dt)
+        if a>.02:img=warp(img,a)
+    if t is not None:dt=cfg.get('age',t)%.8   # a new wave every 0.8 s, counted from the start of a range
+    if '충격파' in names and dt<.5:
+        x,y=small_grid(w,h);cx,cy=w/2,h/2
+        r=np.sqrt((x-cx)**2+(y-cy)**2)+1e-3
+        far=math.hypot(cx,cy);front=far*(dt/.5)**.8*1.1;width=s*.13
+        push=level('충격파')*s*.085*(1-dt/.5)*np.exp(-((r-front)/width)**2)*np.sin((r-front)/width*2.2+1.57)
+        img=remap(img,x-(x-cx)/r*push,y-(y-cy)/r*push)
+    if t is not None:dt=.12
+    if '글리치' in names and dt<.24:
+        rng=np.random.default_rng([beat,int(dt*22)] if t is None else [int(t*12)]);a=level('글리치')*(1-dt/.3);img=img.copy()
+        for _ in range(4+int(9*a)):
+            y=int(rng.integers(0,h));t=int(rng.integers(max(2,h//160),max(3,h//14)))
+            img[y:y+t]=np.roll(img[y:y+t],int(rng.normal()*a*w*.11),axis=1)
+        k=max(1,round(w*.022*a))
+        img[:,k:,2]=img[:,:-k,2].copy();img[:,:-k,0]=img[:,k:,0].copy()
+        for _ in range(int(3*a)+1):
+            y=int(rng.integers(0,h));t=max(1,h//320);row=img[y:y+t]
+            if len(row):img[y:y+t]=cv.addWeighted(row,.45,np.repeat(rng.integers(0,256,(len(row),w,1),dtype=np.uint8),3,axis=2),.55,0)
+    return img
+
+def whip(img,cfg,ctx):
+    """Slide and smear sideways around a cut. Leaving speeds up, arriving slows down."""
+    out,inn=ctx.get('out',0),ctx.get('inn',0);v=max(out,inn)
+    if v<=0:return img
+    h,w=img.shape[:2];p=.5+.005*ctx.get('whip_power',power(cfg,'휩 팬'))
+    shift=round(w*.62*v*v)*(-1 if out>=inn else 1);k=max(1,round(w*.42*p*v))
+    # Work at half size: the smear hides the detail anyway.
+    small=cv.resize(img,(w//2,h//2),interpolation=cv.INTER_AREA)
+    small=cv.warpAffine(small,np.float32([[1,0,shift/2],[0,1,0]]),(w//2,h//2),borderMode=cv.BORDER_REFLECT_101)
+    k=max(1,k//2)
+    if k>1:small=cv.blur(small,(k,1),borderType=cv.BORDER_REFLECT_101)
+    smear=cv.resize(small,(w,h),interpolation=cv.INTER_LINEAR);mix=min(1,v*5)
+    return smear if mix>=1 else cv.addWeighted(img,1-mix,smear,mix,0)
+
+@lru_cache(6)
+def shade(w,h,amount):
+    x,y=small_grid(w,h);r=((x/w*2-1)**2+(y/h*2-1)**2)/2
+    m=1-amount*.95*np.clip((r-.16)/.84,0,1)**1.15
+    return cv.merge([cv.resize((m*255).astype(np.uint8),(w,h),interpolation=cv.INTER_CUBIC)]*3)
+
+@lru_cache(4)
+def noise(w,h):
+    k=max(1,min(w,h)/720)
+    n=np.random.default_rng(7).normal(128,42,(int((h+96)/k)+1,int((w+96)/k)+1)).clip(0,255).astype(np.uint8)
+    return cv.merge([cv.resize(n,(w+96,h+96),interpolation=cv.INTER_LINEAR)]*3)
+
+@lru_cache(4)
+def palette(name):
+    # Dark tone, middle, light tone in BGR.
+    stops={'듀오톤 블루·레드':[(120,24,10),(92,34,215),(170,196,255)],'듀오톤 퍼플·옐로':[(88,10,48),(130,70,214),(90,232,255)]}[name]
+    x=np.linspace(0,1,256);lut=np.stack([np.interp(x,[0,.5,1],[c[i] for c in stops]) for i in range(3)],axis=1)
+    return lut.astype(np.uint8).reshape(256,1,3)
+
+@lru_cache(4)
+def scanlines(w,h):
+    step=max(2,round(min(w,h)/270));m=np.full((h,w,3),255,np.uint8)
+    for k in range(max(1,step//2)):m[k::step]=196
+    return m
+
+def add_noise(img,i,amount):
+    h,w=img.shape[:2];x,y=np.random.default_rng(i).integers(0,96,2);n=noise(w,h)
+    return cv.addWeighted(img,1,n[y:y+h,x:x+w],amount,-128*amount)
+
+def paint(img,p):
+    """Flat areas of colour with dark outlines, like an illustration."""
+    p=1-(1-p)**2   # already clear at middle strength
+    h,w=img.shape[:2];r=min(1,400/min(h,w));size=max(2,round(w*r)),max(2,round(h*r))
+    small=cv.resize(img,size,interpolation=cv.INTER_AREA)
+    flat=small
+    for _ in range(3):flat=cv.bilateralFilter(flat,7,38,7)
+    hsv=cv.cvtColor(flat,cv.COLOR_BGR2HSV);hsv[:,:,1]=cv.convertScaleAbs(hsv[:,:,1],alpha=1.35);hsv[:,:,2]=cv.LUT(hsv[:,:,2],bands())
+    flat=cv.resize(cv.cvtColor(hsv,cv.COLOR_HSV2BGR),(w,h),interpolation=cv.INTER_CUBIC)
+    return cv.addWeighted(img,1-p,cv.multiply(flat,outline(small,w,h),scale=1/255),p,0)
+
+@lru_cache(1)
+def bands():
+    # Seven brightness steps with soft edges, so noise does not flicker between them.
+    x=np.linspace(0,1,256)**.85*7;k=np.floor(x);f=np.clip((x-k-.5)*3+.5,0,1)
+    return ((k+f)/7*255).clip(0,255).astype(np.uint8)
+
+def outline(small,w,h):
+    """White picture with dark lines along edges."""
+    g=cv.GaussianBlur(cv.cvtColor(small,cv.COLOR_BGR2GRAY),(0,0),1.1).astype(np.float32)
+    d=cv.GaussianBlur(g,(0,0),2.6)-g
+    m=(255-np.clip((d-2.2)*34,0,215)).astype(np.uint8)
+    return cv.cvtColor(cv.resize(m,(w,h),interpolation=cv.INTER_CUBIC),cv.COLOR_GRAY2BGR)
+
+def silhouette(img,p):
+    """Dark shapes in black against a glowing background. The split follows each picture's brightness."""
+    p=1-(1-p)**2   # already clear at middle strength
+    h,w=img.shape[:2];r=min(1,540/min(h,w));size=max(2,round(w*r)),max(2,round(h*r))
+    small=cv.resize(img,size,interpolation=cv.INTER_AREA)
+    g=cv.GaussianBlur(cv.cvtColor(small,cv.COLOR_BGR2GRAY),(0,0),1.6).astype(np.float32)
+    split=.55*float(g.mean())+.45*float(np.median(g))
+    m=np.clip((g-split)/max(6,float(g.std())*.3)+.5,0,1);m=(m*255).astype(np.uint8)
+    back=cv.resize(sunset(),(w,h),interpolation=cv.INTER_LINEAR)
+    m=cv.cvtColor(cv.resize(m,(w,h),interpolation=cv.INTER_CUBIC),cv.COLOR_GRAY2BGR)
+    return cv.addWeighted(img,1-p,cv.multiply(back,m,scale=1/255),p,0)
+
+@lru_cache(1)
+def sunset():
+    stops=[(120,60,96),(96,92,238),(96,176,255),(170,226,255)]
+    return np.stack([np.interp(np.linspace(0,3,64),range(4),[c[i] for c in stops]) for i in range(3)],axis=1).round().astype(np.uint8)[:,None]
+
+def look(img,cfg,i):
+    """Constant colour and texture looks."""
+    names=cfg['names'];h,w=img.shape[:2];s=min(h,w)
+    if '그림 느낌' in names:img=paint(img,power(cfg,'그림 느낌')*.01)
+    if '실루엣' in names:img=silhouette(img,power(cfg,'실루엣')*.01)
+    if '할레이션' in names:
+        p=power(cfg,'할레이션')*.01
+        small=cv.resize(img,(max(1,w//6),max(1,h//6)),interpolation=cv.INTER_AREA)
+        light=cv.subtract(cv.cvtColor(small,cv.COLOR_BGR2GRAY),188)
+        glow=cv.GaussianBlur(light,(0,0),max(1,s/170))
+        tint=cv.merge([cv.convertScaleAbs(glow,alpha=v) for v in (.4,1.0,3.4)])
+        img=cv.addWeighted(img,1,cv.resize(tint,(w,h)),p*1.25,0)
+    for name in ('듀오톤 블루·레드','듀오톤 퍼플·옐로'):
+        if name in names:
+            p=power(cfg,name)*.01
+            tone=cv.applyColorMap(cv.cvtColor(img,cv.COLOR_BGR2GRAY),palette(name))
+            img=cv.addWeighted(img,1-p,tone,p,0)
+    if 'VHS' in names:
+        p=power(cfg,'VHS')*.01
+        ycc=cv.cvtColor(cv.resize(img,(max(2,w//3),max(2,h//2)),interpolation=cv.INTER_AREA),cv.COLOR_BGR2YCrCb)
+        ycc=cv.resize(ycc,(w,h),interpolation=cv.INTER_LINEAR);k=max(1,round(w*.012*p))
+        chroma=cv.blur(ycc,(4*k+1,1));y=cv.cvtColor(img,cv.COLOR_BGR2YCrCb)[:,:,0]
+        soft=cv.addWeighted(y,1-.7*p,ycc[:,:,0],.7*p,4)
+        img=cv.cvtColor(cv.merge([soft,np.roll(chroma[:,:,1],k,axis=1),np.roll(chroma[:,:,2],-k,axis=1)]),cv.COLOR_YCrCb2BGR)
+        img=cv.addWeighted(img,1-p,cv.multiply(img,scanlines(w,h),scale=1/255),p,0)
+        # A noisy tracking band drifts down the picture.
+        t=max(4,h//26);top=(i*max(1,h//170))%(h+t*4)-t;a,b=max(0,top),min(h,top+t)
+        if b>a:img[a:b]=add_noise(np.roll(img[a:b],round(w*.02*p),axis=1),i,.8*p)
+        img=stamp(add_noise(img,i+5,.16*p),s)
+    if '비네팅' in names:img=cv.multiply(img,shade(w,h,power(cfg,'비네팅')*.01),scale=1/255)
+    if '필름 그레인' in names:img=add_noise(img,i,.0042*power(cfg,'필름 그레인'))
+    return img
+
+def stamp(img,s):
+    h,w=img.shape[:2];d=time.localtime();scale=s/620;thick=max(1,round(s/300))
+    for n,text in enumerate(['PLAY >',f'{d.tm_year}. {d.tm_mon:02}. {d.tm_mday:02}']):
+        at=(round(w*.06),round(h*.075+n*s*.062))
+        cv.putText(img,text,(at[0]+thick,at[1]+thick),cv.FONT_HERSHEY_DUPLEX,scale,(30,30,30),thick,cv.LINE_AA)
+        cv.putText(img,text,at,cv.FONT_HERSHEY_DUPLEX,scale,(235,240,240),thick,cv.LINE_AA)
+    return img
+
+def hold(cfg,k,fps,size=0):
+    """Stop motion: number of the output frame whose picture is held at frame k."""
+    r=next((r for r in reversed(cfg.get('ranges',())) if r['name']=='스톱모션' and r['a']<=k<end(r,size)),None)
+    if r:
+        # The rate can change inside a range, so count the pictures from its start.
+        kept=r['a'];phase=0
+        for j in range(r['a']+1,k+1):
+            v=level_at(r,j,size);old=int(phase);phase+=hold_rate(v)/fps if v else 1
+            if int(phase)>old:kept=j
+        return kept
+    if '스톱모션' not in cfg['names']:return k
+    rate=hold_rate(power(cfg,'스톱모션'));return int(int(k*rate/fps+1e-6)*fps/rate+.999)
+
+def hold_rate(v):
+    """Pictures per second of stop motion at this strength."""
+    return float(np.interp(v,[20,40,60,80,100],[15,12,10,8,6]))
+
+def ramp(cfg,u):
+    """Position in the source part at position u of the clip, both 0 to 1.
+    Speed ramp: fast at the start, slow at the end, same source part in the same time."""
+    if '속도 램프' in cfg['names']:
+        p=.35+.006*power(cfg,'속도 램프');u=(1-p)*u+p*(1-(1-u)**3)
+    if cfg.get('curve','일정')!='일정':u=float(np.interp(u,np.linspace(0,1,1001),travel(tuple(map(tuple,cfg['points'])) if cfg['curve']==CUSTOM else cfg['curve'])))
+    return u
+
+def speeds(key):
+    """Speed at 1001 places of a curve. key = preset name, or the points of an own curve as tuples."""
+    u=np.linspace(0,1,1001)
+    if isinstance(key,str):x,v=zip(*CURVES[key]);return np.interp(u,x,v)
+    # Own curves run smoothly from point to point, on a scale where 0.1x and 10x are equally far from 1x.
+    x,v=zip(*key);n=np.clip(np.searchsorted(x,u,side='right')-1,0,len(x)-2);x=np.array(x);v=np.log(v)
+    t=(u-x[n])/(x[n+1]-x[n]);t=t*t*(3-2*t);return np.exp(v[n]+(v[n+1]-v[n])*t)
+
+@lru_cache(64)
+def travel(key):
+    """Distance covered along a speed curve, 0 to 1."""
+    v=speeds(key);d=np.r_[0,np.cumsum((v[1:]+v[:-1])/2)];return d/d[-1]
+
+def warped(cfg):
+    """True when the clip does not play at an even speed."""
+    return '속도 램프' in cfg['names'] or cfg.get('curve','일정')!='일정'
+
+@lru_cache(8)
+def tones(light,contrast,warm):
+    """Brightness curve per colour channel. Brightness bends the middle, so black and white stay."""
+    x=np.linspace(0,1,256)**(2**(-light*.009));x=(x-.5)*(1+contrast*(.007 if contrast>0 else .005))+.5
+    return np.stack([x*(1-warm*.0022),x,x*(1+warm*.0018)],axis=1).clip(0,1).__mul__(255).round().astype(np.uint8)[:,None]
+
+def grade(img,color):
+    """Colour correction of the plain picture, before zoom and effects."""
+    v={k:color.get(k,0) for k in COLORS};h,w=img.shape[:2]
+    if v['light'] or v['contrast'] or v['warm']:img=cv.LUT(img,tones(v['light'],v['contrast'],v['warm']))
+    if v['rich']:
+        k=1+v['rich']*.01;gray=np.float32([.114,.587,.299])*(1-k);img=cv.transform(img,np.tile(gray,(3,1))+np.eye(3,dtype=np.float32)*k)
+    if v['sharp']:
+        soft=cv.GaussianBlur(img,(0,0),max(.8,min(h,w)/(700 if v['sharp']>0 else 300)));a=v['sharp']*(.012 if v['sharp']>0 else .01);img=cv.addWeighted(img,1+a,soft,-a,0)
+    return img
+
+def trail(cfg):
+    """Motion blur length in seconds."""
+    return .025+.0007*power(cfg,'모션 블러') if '모션 블러' in cfg['names'] else 0
+
+def peek(cfg):
+    """Seconds after a beat where a still picture shows the effect best."""
+    return .1 if '충격파' in cfg['names'] else 0
+
+def spin(img,angle):
+    """Smear in circles around the centre, over this many degrees. The centre stays sharp."""
+    h,w=img.shape[:2]
+    # Mixing the picture with a turned copy of itself doubles the number of copies each time: 32 after 5 rounds.
+    for k in range(5):
+        turn=[cv.warpAffine(img,cv.getRotationMatrix2D((w/2,h/2),d*angle/2**(k+2),1),(w,h),borderMode=cv.BORDER_REFLECT_101) for d in (-1,1)]
+        img=cv.addWeighted(turn[0],.5,turn[1],.5,0)
+    return img
+
+def classic(img,cfg,beat,dt,t=None):
+    names=cfg['names'];step=1 if t is not None else beat//cfg['interval']
+    if '좌우 반전' in names and step%2:img=cv.flip(img,1)
+    # Strength now, or 0 once the effect has faded out.
+    now={k:power(cfg,k)*.01*math.exp(-10*dt) for k in names}
+    now={k:v for k,v in now.items() if v>=.025}
+    if not now:return img
     h,w=img.shape[:2];s=min(h,w)
-    sign=(-1)**(int(beat)//cfg['interval'])
+    # On a beat they jump to one side and settle. With t they swing slowly from side to side.
+    sign=(-1)**int(step);turn=slide=sign;wave=dt*26
+    if t is not None:sign=1;turn=math.sin(t*3.9);slide=math.sin(t*5.3);wave=t*9
     border=cv.BORDER_REFLECT_101
-    if '회전' in names or '좌우 스윙' in names:
-        angle=sign*a*5 if '회전' in names else 0
-        shift=sign*a*.055 if '좌우 스윙' in names else 0
+    if '회전' in now or '좌우 스윙' in now:
+        angle=turn*now.get('회전',0)*5
+        shift=slide*now.get('좌우 스윙',0)*.055
         m=cv.getRotationMatrix2D((w/2,h/2),angle,1+abs(shift)*2+abs(angle)*.03)
         m[0,2]+=shift*w
         img=cv.warpAffine(img,m,(w,h),borderMode=border)
-    if '물결' in names:
+    if '물결' in now:
+        a=now['물결']
         y,x=grid(w,h)
-        img=cv.remap(img,x+(a*s*.025*np.sin(y[:,0:1]*(19/h)-dt*26)*sign).astype('f'),y,cv.INTER_LINEAR,borderMode=border)
-    if '줌 블러' in names:
+        img=cv.remap(img,x+(a*s*.025*np.sin(y[:,0:1]*(19/h)-wave)*sign).astype('f'),y,cv.INTER_LINEAR,borderMode=border)
+    if '줌 블러' in now:
+        a=now['줌 블러']
         src=img
         for j in range(1,5):
             z=cv.getRotationMatrix2D((w/2,h/2),0,1+.023*j*a)
             img=cv.addWeighted(img,.8,cv.warpAffine(src,z,(w,h)),.2,0)
-    if '빛 번짐' in names:
+    if '방사형 블러' in now:img=spin(img,now['방사형 블러']*11)
+    if '빛 번짐' in now:
+        a=now['빛 번짐']
         small=cv.resize(img,(max(1,w//5),max(1,h//5)))
         glow=cv.GaussianBlur(cv.subtract(small,(120,120,120)),(0,0),max(1,s/180))
         img=cv.addWeighted(img,1,cv.resize(glow,(w,h)),a*1.5,0)
-    if '네온 컬러' in names:
+    if '네온 컬러' in now:
+        a=now['네온 컬러']
         img=cv.transform(img,np.array([[1+.3*a,0,.12*a],[0,1-.27*a,0],[.12*a,0,1+.16*a]],np.float32))
-    if '흑백 펄스' in names:
+    if '흑백 펄스' in now:
+        a=now['흑백 펄스']
         img=cv.addWeighted(img,1-a,cv.cvtColor(cv.cvtColor(img,cv.COLOR_BGR2GRAY),cv.COLOR_GRAY2BGR),a,0)
-    if 'RGB 분리' in names:
+    if 'RGB 분리' in now:
+        a=now['RGB 분리']
         k=max(1,round(s*.018*a))
         pad=cv.copyMakeBorder(img,0,0,k,k,border)
         img=cv.merge([pad[:,:w,0],img[:,:,1],pad[:,2*k:,2]])
-    if '반전 플래시' in names:
+    if '반전 플래시' in now:
+        a=now['반전 플래시']
         img=cv.addWeighted(img,1-a,cv.bitwise_not(img),a,50*a)
     return img
