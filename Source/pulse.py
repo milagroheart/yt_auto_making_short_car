@@ -48,7 +48,7 @@ def render(o,cfg,z,check):
     finally:cap.release()
     note=' · 일부 포인트 추적 끊김' if track.lost else ''
     if track.auto and not track.auto.total:note+=' · 선택한 부품 미검출'
-    only=[k for k in effects.CUT_ONLY if k in cfg['names']]
+    only=[k for k in effects.TIMELINE if k in cfg['names']]
     if only:note+=' · 타임라인 편집에서만 보이는 효과: '+', '.join(only)
     return frames,x[:n*RATE//FPS]*(o['volume']/100),note
 

@@ -1,6 +1,6 @@
 import parts
 import tune as tuning
-import layers,titles,quality,translate
+import layers,titles,quality,sfx,translate
 from effect_picker import Slider
 import effects
 from main_ui import Choice,Length,Fold,ClipList,WEIGHTS,shape,shares,small
@@ -113,7 +113,7 @@ class UI:
   Choice(music,self.var['mode'],[(m,*t) for m,t in zip(MODES,[('자동 작곡','무료'),('내 음악','파일 · 보관함'),('영상 소리','첫 영상 사용'),('ElevenLabs','유료 · 보컬')])],True).pack(fill='x',pady=(10,9))
   line=tk.Frame(music,bg=P);line.pack(fill='x')
   self.txt(line,'장르',14,M).pack(side='left',padx=(0,8))
-  self.genre_box=ttk.Combobox(line,textvariable=self.var['style'],values=STYLES,state='readonly',width=15,font=('맑은 고딕',15));self.genre_box.pack(side='left')
+  self.genre_box=ttk.Combobox(line,textvariable=self.var['style'],values=STYLES,state='readonly',width=20,font=('맑은 고딕',15));self.genre_box.pack(side='left')
   self.genre_box.bind('<<ComboboxSelected>>',lambda event:self.apply_style(True))
   self.hear=small(line,'▶ 듣기',self.audition,A,14,True);self.hear.config(width=7);self.hear.pack(side='left',padx=8)
   self.songs=tk.Frame(line,bg=P)
@@ -660,7 +660,9 @@ class UI:
  def keep_timeline(self,tl):
   # 직전 음원까지만 남기고 사용하지 않는 타임라인 음원을 정리
   old=self.timeline['audio'] if self.timeline else ''
-  layers.carry(self.timeline,tl);titles.carry(self.timeline,tl);self.timeline=tl
+  layers.carry(self.timeline,tl);titles.carry(self.timeline,tl);sfx.carry(self.timeline,tl)
+  if self.timeline and self.timeline.get('gauge'):tl['gauge']=self.timeline['gauge']
+  self.timeline=tl
   for f in Path(tl['audio']).parent.glob('track_*.wav'):
    if str(f) not in (tl['audio'],old):
     try:f.unlink()

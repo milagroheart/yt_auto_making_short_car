@@ -2,7 +2,7 @@ import os,sys,math,shutil,subprocess as sp,json,sqlite3,wave,tempfile,urllib.req
 from pathlib import Path
 import numpy as np
 import cv2 as cv
-import cyber,calm,tune as tuning
+import cyber,calm,classic,tune as tuning
 cv.setNumThreads(3)
 APP=Path(sys.executable if getattr(sys,'frozen',False) else __file__).resolve().parent
 FF=next((str(p) for p in (APP/'ffmpeg.exe',APP.parent/'ffmpeg.exe',Path('E:/SharedTools/bin/ffmpeg.exe')) if p.is_file()),shutil.which('ffmpeg') or 'ffmpeg')
@@ -27,7 +27,18 @@ PRESETS={
  '사이버 앰비언트':(72,4,20,False,False,'peaceful cyber ambient, slow glassy bells, wide warm pads, very soft low pulse, floating above a quiet future city'),
  '사이버 드림':(96,4,20,False,False,'dreamy cyber downtempo, sparkling soft bell arpeggios, warm pads, gentle four-on-the-floor kick, hopeful and soothing'),
  '사이버 레인':(78,4,20,False,False,'relaxing cyber lo-fi, soft rain, mellow electric piano, slow swinging beat, warm bass, cozy rainy neon street'),
- '사이버 선셋':(100,4,35,False,False,'mellow synthwave, warm analog pads, soft plucks, easy steady beat, golden sunset drive, feel-good and relaxed')
+ '사이버 선셋':(100,4,35,False,False,'mellow synthwave, warm analog pads, soft plucks, easy steady beat, golden sunset drive, feel-good and relaxed'),
+ # Famous melodies in the public domain, see classic.py
+ '운명 (베토벤)':(140,2,75,True,True,'dark orchestral trap, heavy brass, deep 808 bass, dramatic classical mood'),
+ '산왕의 궁전 (그리그)':(144,2,75,True,True,'sneaky classical phonk, plucked strings, growing tension, hard bass and cowbells'),
+ '토카타와 푸가 (바흐)':(136,2,75,True,True,'gothic church organ trance, fast baroque runs, driving bass'),
+ '사계 · 봄 (비발디)':(122,4,35,False,False,'bright baroque strings over an uplifting house beat'),
+ '투우사의 노래 (비제)':(124,4,35,False,False,'proud brass march over a bouncing house beat, Spanish mood'),
+ '윌리엄 텔 (로시니)':(148,2,75,True,True,'galloping brass fanfare over fast techno, racing energy'),
+ '캐논 (파헬벨)':(104,4,20,False,False,'warm baroque strings over a gentle four-on-the-floor beat, hopeful'),
+ '엘리제를 위하여 (베토벤)':(140,2,55,False,True,'melancholic solo piano over trap drums and 808 bass'),
+ '백조의 호수 (차이콥스키)':(104,4,35,False,False,'dramatic romantic strings over a slow heavy electronic beat'),
+ '터키 행진곡 (모차르트)':(136,2,75,True,True,'playful fast plucked melody over hard phonk drums')
 }
 STYLES=list(PRESETS)
 MODES=['자동 작곡 · 무료','음악 파일','영상의 원래 음악','ElevenLabs · 크레딧 사용']
@@ -45,6 +56,7 @@ def compose(duration,bpm,style,tune=None):
  # 4박 단위로 길이에 맞춰 반복 경계에서도 같은 그루브가 이어지도록 합성
  beats=max(4,round(duration*bpm/240)*4);beat=duration/beats
  if style in cyber.STYLES:return cyber.compose(duration,beats,style,tune),np.arange(beats)*beat
+ if style in classic.STYLES:return classic.compose(duration,beats,style,tune),np.arange(beats)*beat
  if style in calm.STYLES:return calm.compose(duration,beats,style,tune),np.arange(beats)*beat
  n=duration*RATE
  rng=np.random.default_rng(47);out=np.zeros((n,2),'f')

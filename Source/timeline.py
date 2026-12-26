@@ -6,12 +6,15 @@ effects: None follows the per-video setting, a dict replaces it for this clip on
 ranges : optional. Effects for some frames of the clip, see effects.clean_ranges
 speed  : optional. Average playing speed in percent, 10 to 1000
 layers, base : optional. Added music and changes to the first music, see layers.py
+spot   : optional. Place of the tail light or wheel drawn by hand, see partcut.py
+sounds : optional. Sound effects, see sfx.py
+gauge  : optional. Place and size of the rpm gauge, see drive.py
 titles : optional. Animated text, see titles.py
 """
 import copy
 from bisect import bisect_right
 import numpy as np
-import effects,layers,titles
+import drive,effects,layers,partcut,sfx,titles
 
 KEYS=('names','power','powers','interval','mute','zoom','shake','curve','points','color')
 
@@ -54,11 +57,13 @@ def clean(d):
                               slots=slots,effects=override(s['effects']) if isinstance(s.get('effects'),dict) else None))
             ranges=effects.clean_ranges(s.get('ranges'))
             if ranges:shots[-1]['ranges']=ranges
+            spot=partcut.clean(s.get('spot'))
+            if spot:shots[-1]['spot']=spot
             if type(s.get('speed'))==int and 10<=s['speed']<=1000 and s['speed']!=100:shots[-1]['speed']=s['speed']
         if sum(s['slots'] for s in shots)!=len(marks)-1:return None
         text=titles.clean(d.get('titles'),marks[-1])
         return dict(version=1,fps=fps,duration=duration,loop=bool(d['loop']),closed=bool(d['closed']),mode=str(d['mode']),
-                    beats=beats,marks=marks,audio=str(d['audio']),shots=shots,**layers.clean(d,marks[-1]),**(dict(titles=text) if text else {}))
+                    beats=beats,marks=marks,audio=str(d['audio']),shots=shots,**layers.clean(d,marks[-1]),**{k:v for k,v in (('titles',text),('sounds',sfx.clean(d.get('sounds'),marks[-1])),('gauge',drive.clean(d.get('gauge')))) if v})
     except (KeyError,TypeError,ValueError,IndexError,AttributeError):return None
 
 def override(cfg):
@@ -185,7 +190,7 @@ def split(tl,i,info):
     refit(tl,info);return True
 
 def replace(tl,i,path,index,info):
-    s=tl['shots'][i];rate,count=info(path);c=cuts(tl)
+    s=tl['shots'][i];rate,count=info(path);c=cuts(tl);s.pop('spot',None)
     size=span_of((rate,count),c[i+1]-c[i],tl['fps'],s.get('speed',100))
     s.update(file=str(path),index=index,frames=size,start=(count-size)//2)
 

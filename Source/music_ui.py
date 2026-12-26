@@ -19,6 +19,7 @@ class MusicLanes:
   c.bind('<ButtonPress-1>',self.press);c.bind('<B1-Motion>',self.motion);c.bind('<ButtonRelease-1>',self.release)
   # Controls of the selected music.
   self.button(bar,'+ 음악 추가',self.add,True).pack(side='left')
+  q=self.button(bar,'+ 효과음',win.add_sounds,True);q.config(bg='#ff9f6b');q.pack(side='left',padx=(4,0))
   self.title=tk.StringVar();tk.Label(bar,textvariable=self.title,font=(F,11,'bold'),bg=BG,fg=A).pack(side='left',padx=8)
   self.gain=tk.IntVar(value=100);self.on=tk.BooleanVar(value=True)
   tk.Label(bar,text='음량',font=(F,10),bg=BG,fg=M).pack(side='left')

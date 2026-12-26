@@ -4,7 +4,7 @@ from watermark import Mark
 from sequence import arrange
 from mix_voice import soundtrack
 import timeline
-import layers,titles,quality,carzoom
+import layers,titles,quality,carzoom,partcut,reveal,drive,warps,sfx
 from music import *
 def read_info(path):
  v=cv.VideoCapture(str(path))
@@ -32,6 +32,7 @@ def corrected(f,w,h,o,ai):
  return quality.crisp(fit(f,w,h,o['fit'],cv.INTER_CUBIC),ratio,level)
 def motion(g,cfg,beat,dt,o,ctx=None):
      if cfg.get('color'):g=effects.grade(g,cfg['color'])
+     g=reveal.apply(g,cfg,effects.power,ctx or {})
      h,w=g.shape[:2];amount=o['amount']/100;zoom,shake=cfg.get('zoom'),cfg.get('shake')
      zoom=amount if zoom is None else zoom/100
      shake=(amount if o['shake'] else 0) if shake is None else shake/100
@@ -89,7 +90,7 @@ def load_audio(tl,cache=None):
  cache={} if cache is None else cache
  if not Path(tl['audio']).is_file():raise ValueError('타임라인의 음원을 찾을 수 없습니다. 다시 자동 배치를 눌러 주세요.')
  x=layers.load(tl['audio'],tl['duration'],cache)[:RATE*tl['duration']].copy()
- return layers.mix(tl,np.pad(x,((0,RATE*tl['duration']-len(x)),(0,0))),cache)
+ return sfx.mix(tl,layers.mix(tl,np.pad(x,((0,RATE*tl['duration']-len(x)),(0,0))),cache),cache)
 
 def finish_audio(o,tl,x):
  """Apply the current volume and ending pause."""
@@ -102,7 +103,7 @@ def finish_audio(o,tl,x):
 class Composer:
  """Draw output frames. The final render and the timeline preview both use this."""
  def __init__(self,o,tl,w,h,a=0,b=None,check=lambda:None,log=lambda s:None):
-  self.o=o;self.tl=tl;self.w=w;self.h=h;self.check=check;self.log=log;self.first=None;self.next=None
+  self.o=o;self.tl=tl;self.w=w;self.h=h;self.check=check;self.log=log;self.first=None;self.next=None;self.car=None
   self.fps=tl['fps'];self.n=self.fps*tl['duration'];b=self.n if b is None else b
   self.cuts=timeline.cuts(tl);self.grid=timeline.beat_grid(tl['beats'],self.fps,self.n)
   used=self.grid[self.grid<self.n-.19*self.fps];self.lastbeat=used[-1] if len(used) else self.n-1
@@ -147,23 +148,71 @@ class Composer:
   if ci+1<len(self.configs) and name in self.configs[ci]['names']:
    edge=min(round(carzoom.OUT*self.fps),half)
    if edge and i>=b-edge:
-    if self.next is None or self.next[0]!=ci+1:
-     new=self.opening(ci+1);mask,found=carzoom.cutout(new,self.check);self.next=ci+1,new,mask
+    if self.next is None or self.next[0]!=(ci+1,name):
+     new,clear=self.opening(ci+1);mask,found=carzoom.cutout(clear,self.check);self.next=(ci+1,name),new,mask
      if not found:self.log(f'클립 {ci+2} · 차를 오려 내지 못해 화면 가운데를 확대합니다.')
     return carzoom.grow(g,*self.next[1:],(i-(b-edge)+1)/(edge+1),effects.power(self.configs[ci],name))
   if ci and name in self.configs[ci-1]['names']:
    edge=min(round(carzoom.INN*self.fps),half)
    if edge and i<a+edge:return carzoom.settle(g,1-(i-a)/edge,effects.power(self.configs[ci-1],name))
   return g
- def opening(self,ci):
-  """First picture of clip ci with its colours and beat zoom, but without its other effects."""
+ def through_part(self,g,ci,i):
+  """Tail light or wheel transition. It also belongs to the clip before the cut."""
+  a,b=self.cuts[ci],self.cuts[ci+1];half=(b-a)//2
+  def chosen(n):return next((k for k in partcut.NAMES if k in self.configs[n]['names']),None)
+  if ci+1<len(self.configs) and (name:=chosen(ci)):
+   edge=min(round(partcut.OUT*self.fps),half)
+   if edge and i>=b-edge:
+    if self.next is None or self.next[0]!=(ci+1,name):
+     new,_,mask=self.opening(ci+1,name);self.next=(ci+1,name),new,mask
+    return partcut.draw(g,*self.next[1:],name,(i-(b-edge)+1)/(edge+1),effects.power(self.configs[ci],name))
+  if ci and (name:=chosen(ci-1)):
+   edge=min(round(partcut.INN*self.fps),half)
+   if edge and i<a+edge:return partcut.settle(g,.5*(1-(i-a)/edge),effects.power(self.configs[ci-1],name))
+  return g
+ def jump(self,g,ci,i):
+  """Warp jump. It belongs to the clip before the cut and also moves the next clip in."""
+  a,b=self.cuts[ci],self.cuts[ci+1];half=(b-a)//2;name=warps.JUMP
+  edge=min(round(warps.OUT*self.fps),half)
+  if edge and ci+1<len(self.configs) and name in self.configs[ci]['names'] and i>=b-edge:return warps.jump(g,(i-(b-edge)+1)/edge,effects.power(self.configs[ci],name)*.01,False)
+  edge=min(round(warps.INN*self.fps),half)
+  if edge and ci and name in self.configs[ci-1]['names'] and i<a+edge:return warps.jump(g,1-(i-a)/edge,effects.power(self.configs[ci-1],name)*.01,True)
+  return g
+ def rushing(self,g,now,ci,i,beat,dt):
+  """Streaks behind the car. The car is looked for a few times per second, because that is the slow part."""
+  v=drive.level(now,beat,dt)*effects.power(now,drive.RUSH)*.01
+  if v<.02:return g
+  step=max(1,round(self.fps/12));key=ci,i//step
+  if self.car is None or self.car[0]!=key:
+   mask,found=carzoom.cutout(g,self.check)
+   if self.car and self.car[0][0]==ci:
+    # Within a clip the outline changes softly, and a picture where the car is missed keeps the last outline.
+    if found or not self.car[2]:mask=cv.addWeighted(self.car[1],.4,mask,.6,0)
+    else:mask,found=self.car[1:]
+   self.car=key,mask,found
+  return drive.rush(g,self.car[1],v)
+ def opening(self,ci,part=None):
+  """First picture of clip ci with its colours and beat zoom, but without its other effects.
+  Also the same picture before a change of colour, or with part the place of the car part as a mask."""
   s=self.tl['shots'][ci];i=self.cuts[ci];file,ai=quality.source(s['file'],self.o.get('quality'));cap=cv.VideoCapture(file)
   try:
    cap.set(cv.CAP_PROP_POS_FRAMES,s['start']);ok,f=cap.read()
   finally:cap.release()
   if not ok:raise ValueError('프레임을 읽을 수 없습니다. '+Path(s['file']).name)
   beat=max(0,int(np.searchsorted(self.grid,i,side='right'))-1)
-  return motion(corrected(f,self.w,self.h,self.o,ai),dict(self.configs[ci],names=[]),beat,(i-self.grid[beat])/self.fps,self.o)
+  g=corrected(f,self.w,self.h,self.o,ai);cfg=self.configs[ci];plain=dict(cfg,names=[]);dt=(i-self.grid[beat])/self.fps
+  first=[k for k in reveal.NAMES if k in cfg['names']];clear=motion(g,plain,beat,dt,self.o)
+  new=motion(g,dict(plain,names=first),beat,dt,self.o,self.age(ci,i)) if first else clear
+  if not part:return new,clear
+  # Move the mask with the same zoom and tilt as the picture.
+  def shape(m):return motion(m,dict(plain,color={}),beat,dt,self.o)
+  p,how=partcut.outline(s,part,None if ai else f);m=shape(partcut.place(p,f.shape[1],f.shape[0],self.w,self.h,self.o['fit'])) if how else None
+  if m is None or not partcut.usable(m):
+   m=partcut.middle(part,self.w,self.h);self.log(f'클립 {ci+1} · {part}의 위치를 찾지 못해 화면 가운데를 사용합니다. 타임라인 편집의 위치 지정으로 정할 수 있습니다.')
+  return new,clear,m[:,:,0].astype(np.float32)/255
+ def age(self,ci,i):
+  """Seconds since the clip began, and its length."""
+  a,b=self.cuts[ci:ci+2];return dict(age=(i-a)/self.fps,length=(b-a)/self.fps)
  def frames(self,positions):
   o=self.o;fps=self.fps;n=self.n;grid=self.grid;w=self.w;h=self.h
   cap=None;source=None;current=-1;last=-1;f=frame=None
@@ -194,14 +243,18 @@ class Composer:
     if key in self.tracks:
      period=(grid[beat+1]-grid[beat])/fps if beat+1<len(grid) else 60/o['bpm']
      g=corrected(self.tracks[key].light(f,k,cfg,beat,dt,period),w,h,o,ai)
-    g=motion(g,now,beat,dt,o,dict(i=i,t=i/fps,fps=fps,**self.whip(ci,i)))
+    g=self.rushing(g,now,ci,i,beat,dt)
+    g=motion(g,now,beat,dt,o,dict(i=i,t=i/fps,fps=fps,**self.whip(ci,i),**self.age(ci,i)))
     if effects.trail(now):
      if trail is None:trail=g.astype(np.float32)
      else:cv.accumulateWeighted(g,trail,1-math.exp(-(i-before)/fps/effects.trail(now)))
      before=i;g=cv.convertScaleAbs(trail) if emit else g
     else:trail=None
     if not emit:continue
-    g=self.zoom_car(g,ci,i)
+    if drive.GAUGE in now['names']:
+     period=(grid[beat]-grid[beat-1])/fps if beat else 60/o['bpm']
+     g=drive.gauge(g,drive.rpm(beat,dt,period),ci%drive.GEARS+1,effects.power(now,drive.GAUGE)*.01,self.tl.get('gauge'))
+    g=self.jump(self.through_part(self.zoom_car(g,ci,i),ci,i),ci,i)
     if o['flash']:
      alpha=.93*math.exp(-((i-self.lastbeat)/(.067*fps))**2)
      if alpha>.001:g=cv.convertScaleAbs(g,alpha=1-alpha,beta=255*alpha)
