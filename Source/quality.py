@@ -152,7 +152,14 @@ def test(check=lambda:None):
     """Try the AI on a tiny picture, so a missing graphics driver shows up right after installing."""
     model=next(m for m in MODELS.values() if has(m))
     with tempfile.TemporaryDirectory(prefix='work-',dir=HOME,ignore_cleanup_errors=True) as td:
-        a=Path(td)/'in';a.mkdir();cv.imwrite(str(a/'0000.png'),np.full((32,32,3),128,np.uint8));upscale(a,Path(td)/'out',model,check)
+        a=Path(td)/'in';a.mkdir();save(a/'0000.png',np.full((32,32,3),128,np.uint8));upscale(a,Path(td)/'out',model,check)
+
+# OpenCV's own imwrite and imread fail on Windows without a word when a folder name is Korean. So Python handles the file itself.
+def save(path,img):Path(path).write_bytes(cv.imencode('.png',img,[cv.IMWRITE_PNG_COMPRESSION,1])[1].tobytes())
+def load(path):
+    img=cv.imdecode(np.frombuffer(Path(path).read_bytes(),np.uint8),cv.IMREAD_COLOR)
+    if img is None:raise ValueError('AI가 만든 그림을 읽지 못했습니다.')
+    return img
 
 def upscale(folder,out,model,check):
     """Run the AI program on a folder of pictures."""
@@ -187,14 +194,14 @@ def convert(path,model,progress=lambda done,total,left:None,check=lambda:None):
                     if not ok:break
                     size=size or target(f.shape[1],f.shape[0])
                     if size is None:raise ValueError('이미 충분히 큰 영상입니다.')
-                    cv.imwrite(str(a/f'{k:04}.png'),f,[cv.IMWRITE_PNG_COMPRESSION,1]);got+=1
+                    save(a/f'{k:04}.png',f);got+=1
                 if not got:break
                 if enc is None:
                     # Many key frames keep jumping between scenes fast.
                     enc=sp.Popen([FF,'-loglevel','error','-nostdin','-y','-f','rawvideo','-pix_fmt','bgr24','-s',f'{size[0]}x{size[1]}','-r',f'{rate:.6f}','-i','pipe:0','-an',
                         '-vf','scale=out_color_matrix=bt709:out_range=tv,format=yuv420p','-c:v','libx264','-preset','veryfast','-crf','15','-g','15','-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709',str(part)],stdin=sp.PIPE,creationflags=HIDE)
                 for p in upscale(a,b,model,check):
-                    g=cv.resize(cv.imread(str(p)),size,interpolation=cv.INTER_AREA);enc.stdin.write(g.tobytes());done+=1
+                    g=cv.resize(load(p),size,interpolation=cv.INTER_AREA);enc.stdin.write(g.tobytes());done+=1
                 shutil.rmtree(a,ignore_errors=True);shutil.rmtree(b,ignore_errors=True)
                 progress(done,total,(time.time()-start)/done*(total-done))
             if not done:raise ValueError('영상을 읽을 수 없습니다. '+Path(path).name)

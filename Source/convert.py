@@ -1,9 +1,9 @@
-"""Convert one video into a new file: larger picture, more frames per second (up to 120), or both.
+"""Convert one video into a new file: larger picture, more frames per second (up to 120), a clearer picture, or all of them.
 
 This is separate from the editing. The original is never changed. New frames are drawn by RIFE, an AI program that runs on
 the graphics card of this PC. It is stored in BeatCut-AI/rife and only the needed 12 MB of its large package are downloaded.
 """
-import hashlib,math,shutil,subprocess as sp,tempfile,threading,time,uuid,zlib
+import hashlib,math,re,shutil,subprocess as sp,tempfile,threading,time,uuid,zlib
 from fractions import Fraction
 from pathlib import Path
 import cv2 as cv
@@ -16,6 +16,9 @@ SIZES={'크기 그대로':0,'1080p':1080,'1440p (2K)':1440,'2160p (4K)':2160}   
 RATES={'프레임 그대로':0,'60fps':60,'120fps':120}
 BASIC='기본 (빠름)'
 METHODS={BASIC:None,**{'AI · '+k:m for k,m in quality.MODELS.items()}}
+# Clearer picture at the same size. A poor 4K video holds far less detail than its size. It is made smaller first, to this
+# shorter side, which removes noise and blur without losing real detail, and the AI then draws it large again.
+CLEAR={'끄기':0,'보통':1080,'강하게 (많이 흐릴 때)':720}
 HOME=quality.HOME/'rife'
 MODEL='rife-v4.6'
 PACK='https://github.com/nihui/rife-ncnn-vulkan/releases/download/20221029/rife-ncnn-vulkan-20221029-windows.zip'
@@ -26,6 +29,8 @@ PARTS={'rife-ncnn-vulkan.exe':(131127515,2201831,'4b970319db2814c82b15fceed81931
  'rife-v4.6/flownet.param':(431436603,2461,'28df14d57a225725ee5386f52eba422488450d37c9f40800ed4f62e8ba846692'),
  'LICENSE':(135,641,'de18cbedb0c3b0d1eeb9ccac3988cdf69c21fa89039cd97dd8846cb68f661f81')}
 BATCH=24
+LARGE=4_000_000   # pixels. Larger pictures (4K) are drawn fewer at a time
+STRIPS=(1,2,4,8)   # a graphics card that cannot draw a whole picture gets it in this many overlapping strips
 
 # ---- the program that draws new frames
 def tool():return next((p for p in (HOME/'rife-ncnn-vulkan.exe',HOME/'rife-ncnn-vulkan') if p.is_file()),None)
@@ -82,20 +87,25 @@ def read(path,rate,w,h,check):
         if p.poll() is None:p.kill()
         p.stdout.close();p.wait()
 
+def shrink(frames,side):
+    """Smaller pictures for the AI to draw again, see CLEAR."""
+    for f in frames:
+        h,w=f.shape[:2];k=side/min(w,h);yield cv.resize(f,(round(w*k),round(h*k)),interpolation=cv.INTER_AREA) if k<1 else f
+
 def larger(frames,size,model,tmp,check):
     """Frames in the new size."""
     if model is None:
         for f in frames:
             ratio=size[0]/f.shape[1];yield quality.crisp(cv.resize(quality.soften(f,1),size,interpolation=cv.INTER_CUBIC),ratio,1)
         return
-    n=0
+    n=0;batch=BATCH//3 if size[0]*size[1]>LARGE else BATCH   # the AI's pictures are 4 times larger, so a few at a time
     while True:
         a=tmp/f'small{n}';b=tmp/f'large{n}';a.mkdir();got=0;n+=1
         for f in frames:
-            cv.imwrite(str(a/f'{got:04}.png'),f,[cv.IMWRITE_PNG_COMPRESSION,1]);got+=1
-            if got==BATCH:break
+            quality.save(a/f'{got:04}.png',f);got+=1
+            if got==batch:break
         if not got:return
-        for p in quality.upscale(a,b,model,check):yield cv.resize(cv.imread(str(p)),size,interpolation=cv.INTER_AREA)
+        for p in quality.upscale(a,b,model,check):yield cv.resize(quality.load(p),size,interpolation=cv.INTER_AREA)
         shutil.rmtree(a,ignore_errors=True);shutil.rmtree(b,ignore_errors=True)
 
 def cuts(frames):
@@ -104,46 +114,82 @@ def cuts(frames):
     d=[float(cv.absdiff(a,b).mean()) for a,b in zip(small,small[1:])]
     return [x>18 and x>3*float(np.median(d[max(0,k-4):k]+d[k+1:k+5] or [0])) for k,x in enumerate(d)]
 
+def parts(length,n,align=32):
+    """Start and end of n overlapping strips along the longer side."""
+    if n==1:return [(0,length)]
+    over=max(64,length//16);edge=[round(length*k/n) for k in range(n+1)]
+    return [(max(0,(a-over)//align*align),min(length,b+over)) for a,b in zip(edge,edge[1:])]
+
+def join(pieces,spots,shape,tall):
+    """One picture from overlapping strips. The overlap fades from one strip to the next so that no seam is seen."""
+    if len(pieces)==1:return pieces[0]
+    out=np.zeros(shape,np.uint8);turn=(lambda x:x) if tall else (lambda x:x.swapaxes(0,1));o=turn(out);end=0
+    for g,(a,b) in zip(pieces,spots):
+        g=turn(g);same=end-a
+        if same>0:
+            k=((np.arange(same,dtype=np.float32)+.5)/same)[:,None,None]
+            o[a:end]=np.rint(o[a:end]*(1-k)+g[:same]*k).astype(np.uint8);o[end:b]=g[same:]
+        else:o[a:b]=g
+        end=b
+    return out
+
+def draw(row,total,tmp,n,check):
+    """Let the AI spread the pictures of row over total pictures, n strips each. Returns a reader, or the program's message as text."""
+    h,w=row[0].shape[:2];tall=h>=w;spots=parts(max(h,w),n);dirs=[]
+    for s,(x,y) in enumerate(spots):
+        a=tmp/f'few{s}';b=tmp/f'many{s}'
+        for d in (a,b):shutil.rmtree(d,ignore_errors=True);d.mkdir()
+        for k,f in enumerate(row):check();quality.save(a/f'{k:05}.png',np.ascontiguousarray(f[x:y] if tall else f[:,x:y]))
+        # One picture at a time on the card when it is large: two at once need twice the graphics memory.
+        lines=[];code=call([tool(),'-i',a,'-o',b,'-m',HOME/MODEL,'-n',total,*(['-j','1:1:2'] if h*w>LARGE else [])],lines.append,check)
+        text=' '.join(lines);made=len(list(b.glob('*.png')));shutil.rmtree(a,ignore_errors=True)
+        if 'vkCreateInstance' in text or 'invalid gpu' in text:raise ValueError('이 PC의 그래픽카드에서 AI를 실행할 수 없습니다. 그래픽 드라이버를 업데이트해 보세요.')
+        # When graphics memory runs out the program may still write (broken) pictures, so its messages count too.
+        if code or made!=total or re.search(r'vk\w+ failed',text):return f'코드 {code}, 그림 {made}/{total}  {text[-200:]}'
+        dirs.append(b)
+    return lambda j:join([quality.load(b/f'{j+1:08}.png') for b in dirs],spots,row[0].shape,tall)
+
 def smoother(frames,factor,tmp,check):
     """More frames per second. factor = new rate / old rate, for example 4 or 24/5."""
-    p,q=factor.numerator,factor.denominator;step=q*math.ceil(BATCH/q);frames=iter(frames);buf=[];n=0;end=False
+    p,q=factor.numerator,factor.denominator;frames=iter(frames);buf=[];end=False;ways=list(STRIPS);step=0
     while True:
-        while not end and len(buf)<step+q:
+        while not end and (not step or len(buf)<step+q):
             f=next(frames,None)
             if f is None:end=True
-            else:buf.append(f)
+            else:
+                buf.append(f)
+                if not step:step=q*math.ceil((BATCH//2 if f.shape[0]*f.shape[1]>LARGE else BATCH)/q)
         if not buf:return
         # The program spreads its pictures evenly, so the number of inputs is a multiple of q.
         real=len(buf);take=step if not end else real;count=take*p//q if not end else round(real*factor)
         row=buf+[buf[-1]]*((-real)%q+q if end else 0)
-        a=tmp/f'few{n}';b=tmp/f'many{n}';a.mkdir();b.mkdir();n+=1
-        for k,f in enumerate(row):cv.imwrite(str(a/f'{k:05}.png'),f,[cv.IMWRITE_PNG_COMPRESSION,1])
-        lines=[];code=call([tool(),'-i',a,'-o',b,'-m',HOME/MODEL,'-n',len(row)*p//q],lines.append,check)
-        if code or len(list(b.glob('*.png')))!=len(row)*p//q:
-            text=' '.join(lines)
-            if 'vkCreateInstance' in text or 'invalid gpu' in text:raise ValueError('이 PC의 그래픽카드에서 AI를 실행할 수 없습니다. 그래픽 드라이버를 업데이트해 보세요.')
-            raise ValueError('새 프레임을 만들지 못했습니다. 그래픽 드라이버를 업데이트하거나 더 작은 크기로 해 보세요.\n'+text[-200:])
+        # Whole pictures first. If the card fails, smaller strips, which are then kept for the rest of the video.
+        while True:
+            made=draw(row,len(row)*p//q,tmp,ways[0],check)
+            if callable(made):break
+            ways.pop(0)
+            if not ways:raise ValueError('새 프레임을 만들지 못했습니다. 그래픽 드라이버를 업데이트하거나 더 작은 크기로 해 보세요.\n'+made)
         cut=cuts(row)
         for j in range(count):
             at=Fraction(j*q,p);k=int(at);part=at-k
             if part==0:yield row[k]
             elif cut[k]:yield row[k+(part>=Fraction(1,2))]
-            else:yield cv.imread(str(b/f'{j+1:08}.png'))
-        shutil.rmtree(a,ignore_errors=True);shutil.rmtree(b,ignore_errors=True)
+            else:yield made(j)
         if end:return
         buf=buf[take:]
 
-def convert(path,size,fps,method,folder,progress=lambda done,total,left:None,check=lambda:None):
+def convert(path,size,fps,method,clear,folder,progress=lambda done,total,left:None,check=lambda:None):
     """Make the new file and return its path. It appears only when complete."""
-    w,h,rate,n=info(path);big,factor=target(w,h,rate,size,fps)
-    if not big and factor==1:raise ValueError('이미 고른 크기와 프레임 이상인 영상입니다.')
+    w,h,rate,n=info(path);big,factor=target(w,h,rate,size,fps);side=CLEAR[clear]
+    if not big and factor==1 and not side:raise ValueError('이미 고른 크기와 프레임 이상인 영상입니다.')
     base=steady(rate);new=base*factor;W,H=big or (w//2*2,h//2*2);total=max(1,round(n*factor))
     folder=Path(folder);folder.mkdir(parents=True,exist_ok=True)
     if shutil.disk_usage(folder).free<3*1024**3:raise ValueError('저장 공간이 3GB보다 적습니다. 공간을 비운 뒤 다시 시도하세요.')
     enc=None;start=time.time();done=0
     with tempfile.TemporaryDirectory(prefix='.convert-',dir=folder,ignore_cleanup_errors=True) as td:
         tmp=Path(td);silent=tmp/'picture.mp4';ready=tmp/'ready.mp4';source=read(path,base,w,h,check);frames=source
-        if big:frames=larger(frames,big,METHODS[method],tmp,check)
+        if side:frames=larger(shrink(frames,side),(W,H),METHODS[method] or quality.MODELS['빠름'],tmp,check)
+        elif big:frames=larger(frames,big,METHODS[method],tmp,check)
         elif (W,H)!=(w,h):frames=(f[:H,:W] for f in frames)
         if factor!=1:frames=smoother(frames,factor,tmp,check)
         try:
@@ -165,7 +211,7 @@ def convert(path,size,fps,method,folder,progress=lambda done,total,left:None,che
         if call([FF,'-loglevel','error','-nostdin','-y','-i',silent,'-i',path,'-map','0:v:0','-map','1:a:0?','-c:v','copy','-c:a',*sound,'-movflags','+faststart',ready],lambda s:None,check):raise ValueError('소리를 합치지 못했습니다.')
         v=cv.VideoCapture(str(ready));count=int(v.get(cv.CAP_PROP_FRAME_COUNT));v.release()
         if count!=done:raise ValueError('만든 영상의 프레임 수가 맞지 않습니다.')
-        name=f'{Path(path).stem}_{min(W,H)}p_{round(new)}fps';dest=folder/(name+'.mp4');k=2
+        name=f'{Path(path).stem}_{min(W,H)}p_{round(new)}fps'+('_화질개선' if side else '');dest=folder/(name+'.mp4');k=2
         while dest.exists():dest=folder/f'{name} ({k}).mp4';k+=1
         quality.move(ready,dest,check)
     progress(done,done,0);return dest

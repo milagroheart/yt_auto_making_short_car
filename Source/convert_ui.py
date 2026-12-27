@@ -1,4 +1,4 @@
-"""Window for converting single videos: larger picture and more frames per second. Separate from the editing."""
+"""Window for converting single videos: larger picture, more frames per second and a clearer picture. Separate from the editing."""
 import os,queue,threading
 import tkinter as tk
 from pathlib import Path
@@ -11,23 +11,23 @@ class Convert:
  def __init__(self,app):
   self.app=app;self.stop=threading.Event();self.q=queue.Queue();self.running=False;self.infos={};self.made=[];self.state={};self.files=list(dict.fromkeys(map(str,app.files)))
   w=self.w=tk.Toplevel(app.r);w.title('BeatCut   /   영상 변환');w.configure(bg=P,padx=20,pady=16);w.transient(app.r)
-  self.text('고른 영상을 더 크게, 더 부드럽게 만들어 새 파일로 저장합니다. 원본과 타임라인은 바뀌지 않습니다.',13,T)
+  self.text('고른 영상을 더 크게, 더 부드럽게, 더 또렷하게 만들어 새 파일로 저장합니다. 원본과 타임라인은 바뀌지 않습니다.',13,T)
   s=ttk.Style(w);s.configure('Conv.Treeview',font=(F,12),rowheight=30,background=BG,fieldbackground=BG,foreground=T);s.configure('Conv.Treeview.Heading',font=(F,11));s.map('Conv.Treeview',background=[('selected','#385444')],foreground=[('selected',T)])
   box=tk.Frame(w,bg=BG);box.pack(fill='both',expand=True,pady=(10,4));self.table=ttk.Treeview(box,columns=('now','to','state'),height=7,selectmode='extended',style='Conv.Treeview');bar=ttk.Scrollbar(box,command=self.table.yview);self.table.config(yscrollcommand=bar.set)
   bar.pack(side='right',fill='y');self.table.pack(side='left',fill='both',expand=True)
-  for c,t,n in (('#0','영상 (Ctrl이나 Shift로 여러 개 선택)',360),('now','지금',190),('to','변환 뒤',190),('state','상태',150)):self.table.heading(c,text=t,anchor='w');self.table.column(c,width=n,anchor='w')
+  for c,t,n in (('#0','영상 (Ctrl이나 Shift로 여러 개 선택)',320),('now','지금',190),('to','변환 뒤',265),('state','상태',115)):self.table.heading(c,text=t,anchor='w');self.table.column(c,width=n,anchor='w')
   row=self.row();self.open_btn=small(row,'다른 파일 열기',self.more);self.open_btn.pack(side='left');small(row,'모두 선택',lambda:self.table.selection_set(self.table.get_children())).pack(side='left',padx=6)
-  self.size=tk.StringVar(value='1080p');self.fps=tk.StringVar(value='60fps');self.method=tk.StringVar(value=list(convert.METHODS)[1])
+  self.size=tk.StringVar(value='1080p');self.fps=tk.StringVar(value='60fps');self.clear=tk.StringVar(value='끄기');self.method=tk.StringVar(value=list(convert.METHODS)[1])
   self.choices=[]
-  for title,var,items in (('크기',self.size,convert.SIZES),('프레임',self.fps,convert.RATES),('크기 방식',self.method,convert.METHODS)):
+  for title,var,items in (('크기',self.size,convert.SIZES),('프레임',self.fps,convert.RATES),('화질 개선',self.clear,convert.CLEAR),('AI 방식',self.method,convert.METHODS)):
    row=self.row();tk.Label(row,text=title,font=(F,13),width=8,anchor='w',bg=P,fg=M).pack(side='left');c=Choice(row,var,[(k,k) for k in items],size=13);c.pack(side='left');self.choices.append(c)
-   var.trace_add('write',lambda *_:self.fill())
+   var.trace_add('write',lambda *_:self.picked())
   self.bar=ttk.Progressbar(w,maximum=100);self.bar.pack(fill='x',pady=(12,4))
   self.note=tk.StringVar();tk.Label(w,textvariable=self.note,font=(F,12),bg=P,fg=A,anchor='w',justify='left',wraplength=880,height=3).pack(fill='x')
   row=self.row();self.leave=small(row,'닫기',self.close);self.leave.pack(side='right')
   self.go=small(row,'선택한 영상 변환',self.start,BG,13,True);self.go.config(bg=A);self.go.pack(side='right',padx=6)
   self.use=small(row,'만든 영상을 목록에 추가',self.add);self.use.pack(side='right');self.show=small(row,'저장 폴더 열기',self.folder);self.show.pack(side='right',padx=6)
-  self.text('AI는 그래픽카드를 사용하며 오래 걸릴 수 있습니다. 빠르게 움직이거나 가려지는 부분은 새 프레임이 조금 뭉개질 수 있습니다.  ·  RIFE, Real-ESRGAN',10,M)
+  self.text('AI는 그래픽카드를 사용하며 오래 걸릴 수 있습니다. 빠르게 움직이거나 가려지는 부분은 새 프레임이 조금 뭉개질 수 있습니다. 화질 개선은 AI가 세부를 추측해 그립니다.  ·  RIFE, Real-ESRGAN',10,M)
   w.protocol('WM_DELETE_WINDOW',self.close);self.fill()
   if self.files:self.table.selection_set('0')
   center(w,app.r);w.grab_set();self.poll()
@@ -46,8 +46,12 @@ class Convert:
   i=self.info(f)
   if not i:return ''
   big,factor=convert.target(*i[:3],self.size.get(),self.fps.get())
-  if not big and factor==1:return ''
-  w,h=big or i[:2];return f'{w}×{h}  ·  {float(i[2]*factor):.4g}fps'
+  if not big and factor==1 and not self.better():return ''
+  w,h=big or i[:2];return f'{w}×{h}  ·  {float(i[2]*factor):.4g}fps'+('  ·  개선' if self.better() else '')
+ def better(self):return convert.CLEAR[self.clear.get()]>0
+ def picked(self):
+  if self.better() and self.method.get()==convert.BASIC:self.method.set(list(convert.METHODS)[1])   # comes back here
+  else:self.fill()
  def fill(self):
   for n,f in enumerate(self.files):
    i=self.info(f);to=self.plan(f);row=dict(text=f'{n+1:02}   {Path(f).name}',values=(f'{i[0]}×{i[1]}  ·  {i[2]:.4g}fps' if i else '읽을 수 없음',to or ('이미 충분함' if i else ''),self.state.get(f,'')))
@@ -56,8 +60,8 @@ class Convert:
   busy=self.running
   for b,on in ((self.go,not busy and self.files),(self.open_btn,not busy),(self.use,not busy and self.made),(self.show,not busy and self.made)):b.config(state='normal' if on else 'disabled')
   for n,c in enumerate(self.choices):
-   # The method matters only when the picture gets larger.
-   for b in c.items.values():b.config(state='disabled' if busy or n==2 and not convert.SIZES[self.size.get()] else 'normal')
+   # The method matters only when the picture gets larger or clearer, and only the AI makes it clearer.
+   for k,b in c.items.items():b.config(state='disabled' if busy or n==3 and (not convert.SIZES[self.size.get()] and not self.better() or k==convert.BASIC and self.better()) else 'normal')
   self.leave.config(text='취소' if busy else '닫기')
  def more(self):
   p=fd.askopenfilenames(parent=self.w,title='변환할 영상',filetypes=[('영상','*.mp4 *.mov *.mkv *.avi *.webm *.m4v'),('전체','*.*')])
@@ -70,9 +74,9 @@ class Convert:
  def start(self):
   if self.running:return
   rows=[f for f in (self.files[int(k)] for k in self.table.selection()) if self.plan(f)]
-  if not rows:self.note.set('변환할 영상을 목록에서 선택하세요. "이미 충분함"인 영상은 더 큰 크기나 프레임을 골라야 합니다.');return
-  size,fps,method,folder=self.size.get(),self.fps.get(),self.method.get(),self.out()
-  need=[];model=convert.METHODS[method];grow=any(convert.target(*self.info(f)[:3],size,fps)[0] for f in rows);faster=any(convert.target(*self.info(f)[:3],size,fps)[1]!=1 for f in rows)
+  if not rows:self.note.set('변환할 영상을 목록에서 선택하세요. "이미 충분함"인 영상은 더 큰 크기나 프레임, 화질 개선을 골라야 합니다.');return
+  size,fps,method,folder=self.size.get(),self.fps.get(),self.method.get(),self.out();clear=self.clear.get()
+  need=[];model=convert.METHODS[method];grow=self.better() or any(convert.target(*self.info(f)[:3],size,fps)[0] for f in rows);faster=any(convert.target(*self.info(f)[:3],size,fps)[1]!=1 for f in rows)
   if grow and model and not (quality.tool() and quality.has(model)):need.append((quality.install,'업스케일 AI (약 48MB)'))
   if faster and not convert.installed():need.append((convert.install,'프레임 AI (약 12MB)'))
   self.stop.clear();self.running=self.app.busy=True;self.bar['value']=0
@@ -90,7 +94,7 @@ class Convert:
      now=f;check();self.q.put(('state',(f,'변환 중')));say(f'{n}/{len(rows)}   {Path(f).name}   준비 중')
      def progress(done,total,left,n=n,f=f):
       self.q.put(('bar',100*done/total));say(f'{n}/{len(rows)}   {Path(f).name}   {done}/{total} 프레임   ·   '+(f'약 {round(left/60)}분 남음' if left>90 else f'약 {round(left)}초 남음'))
-     try:self.q.put(('made',(f,convert.convert(f,size,fps,method,folder,progress,check))))
+     try:self.q.put(('made',(f,convert.convert(f,size,fps,method,clear,folder,progress,check))))
      except InterruptedError:raise
      except Exception as ex:
       bad+=1;self.q.put(('state',(f,'실패')));last=str(ex)[:500] or type(ex).__name__
