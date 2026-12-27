@@ -60,6 +60,7 @@ class CurveBox(tk.Frame):
   def fn():
    self.box.points=rows;self.box.curve.set(effects.CUSTOM);mean=round(float(effects.speeds(self.key()).mean()));self.box.apply_speed(mean)
    self.win.shot['effects']=self.win.settings()
+   if undo:self.win.share()   # while dragging, the other selected clips follow in release
   if undo:self.win.edit(fn)
   else:fn()
  def finish(self):
@@ -138,6 +139,8 @@ class CurveBox(tk.Frame):
  def release(self,e):
   h=self.held;self.held=None
   if not h:return
+  try:self.win.share()
+  except ValueError as ex:self.win.restore(self.win.undo[-1]);self.win.msg.set(str(ex)[:120])
   self.win.forget();self.win.select(self.win.i)
   if h['moved']:self.finish()
  def double(self,e):

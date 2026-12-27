@@ -29,6 +29,7 @@ KEPT=('layers','base','titles','sounds','gauge')   # what the timeline holds bes
 
 class Timeline:
  def __init__(self,app):
+  self.many={0}   # numbers of all selected clips. self.i is the main one, shown in the panel
   self.app=app;self.i=0;self.undo=[];self.info_cache={};self.thumbs={};self.thumb_pics={}
   self.cache={};self.warm=None;self.warm_job=None;self.warm_sig=None;self.audio=self.levels=None;self.later=None;self.drag=None;self.scale_px=None;self.lane=52;self.refit=self.glow=None;self.closed=self.started=self.filling=False
   self.peek=None   # frame of the title shown in the preview instead of the clip
@@ -39,7 +40,7 @@ class Timeline:
   x=app.r.winfo_rootx()+(app.r.winfo_width()-width)//2;y=max(10,app.r.winfo_rooty()+(app.r.winfo_height()-height)//2)
   if 0<=app.r.winfo_rootx()<w.winfo_screenwidth():x=max(0,min(x,w.winfo_screenwidth()-width-16));y=min(y,max(10,w.winfo_screenheight()-height-80))
   w.geometry(f'{width}x{height}+{x}+{y}');w.minsize(1100,700)
-  self.head=tk.StringVar();self.msg=tk.StringVar(value='클립을 끌면 순서가, 오른쪽 끝을 끌면 길이가 바뀝니다.')
+  self.head=tk.StringVar();self.msg=tk.StringVar(value='클립을 끌면 순서가, 오른쪽 끝을 끌면 길이가 바뀝니다. 여러 개는 Ctrl+클릭이나 빈 곳을 끌어 선택하세요.')
   main=self.main=tk.Frame(w,bg=BG);main.pack(fill='both',expand=True)
   self.build_preview(main)
   right=tk.Frame(main,bg=BG);right.pack(side='left',fill='both',expand=True)
@@ -56,6 +57,7 @@ class Timeline:
   w.bind('<F11>',lambda e:self.toggle_max());w.bind('<Configure>',self.sized)
   w.bind('<Control-z>',lambda e:self.undo_last());w.bind('<space>',self.toggle)
   w.bind('<Left>',lambda e:self.arrow(e,-1));w.bind('<Right>',lambda e:self.arrow(e,1));w.bind('<Delete>',lambda e:self.writing(e) or self.act('delete'))
+  w.bind('<Control-a>',self.pick_all);w.bind('<Escape>',lambda e:self.writing(e) or self.only(self.i))
   w.protocol('WM_DELETE_WINDOW',self.close)
   threading.Thread(target=self.load_thumbs,daemon=True).start()
   w.deiconify()
@@ -172,7 +174,8 @@ class Timeline:
   self.own=dict(zoom=None,shake=None);self.moves={};self.moving=tk.BooleanVar(value=True)
   self.auto=tk.BooleanVar(value=True)
   self.btn(row,'모든 클립에 적용',self.everywhere).pack(side='right')
-  self.btn(row,'이 영상에 적용',self.whole_video).pack(side='right',padx=(4,4))
+  # With several clips selected this button copies the main clip's settings to them, see select.
+  self.same=self.btn(row,'이 영상에 적용',lambda:self.copy_to_many() if len(self.many)>1 else self.whole_video());self.same.pack(side='right',padx=(4,4))
   self.follow=self.btn(row,'기본 효과로',self.inherit);self.follow.pack(side='right')
   self.check(row,'끄기',self.mute,self.changed).pack(side='right',padx=(4,8))
   for k,text in (('zoom','기본 줌'),('shake','흔들림')):
@@ -295,8 +298,10 @@ class Timeline:
   self.lanes.configure(yscrollcommand=lambda a,b:self.scrolled(self.vbar,a,b),xscrollcommand=lambda a,b:self.scrolled(self.hbar,a,b))
   self.lanes.bind('<Configure>',lambda e:self.draw())
   self.lanes.bind('<ButtonPress-1>',self.press);self.lanes.bind('<B1-Motion>',self.motion);self.lanes.bind('<ButtonRelease-1>',self.release)
+  # A quick second Ctrl or Shift click selects like the first one instead of playing.
+  for k in ('Control','Shift'):self.lanes.bind(f'<{k}-Double-Button-1>',self.press)
   self.lanes.bind('<Double-Button-1>',lambda e:self.play());self.lanes.bind('<Motion>',self.hover)
-  self.ruler.bind('<ButtonPress-1>',lambda e:self.select(timeline.at(self.tl,self.frame_at(e.x))))
+  self.ruler.bind('<ButtonPress-1>',lambda e:self.only(timeline.at(self.tl,self.frame_at(e.x))))
   for c in (self.lanes,self.gutter):
    c.bind('<MouseWheel>',lambda e:self.yview('scroll',-1 if e.delta>0 else 1,'units'))
   for c in (self.lanes,self.ruler,self.music,self.heads,self.noises):c.bind('<Shift-MouseWheel>',lambda e:self.xview('scroll',-1 if e.delta>0 else 1,'units'))
@@ -332,7 +337,11 @@ class Timeline:
   self.select(min(self.i,len(self.tl['shots'])-1));return ok is not False
  def undo_last(self):
   if not self.undo:self.msg.set('되돌릴 작업이 없습니다.');return
-  self.stop();self.restore(self.undo.pop());self.select(min(self.i,len(self.tl['shots'])-1))
+  # Keep the selection only while its numbers still mean the same clips.
+  order=lambda:[(s['file'],s['slots']) for s in self.tl['shots']]
+  old=order();self.stop();self.restore(self.undo.pop());i=min(self.i,len(self.tl['shots'])-1)
+  if order()==old:self.select(i)
+  else:self.only(i)
  def load_wave(self):
   """Peak levels for the music lane."""
   self.levels=None
@@ -345,18 +354,63 @@ class Timeline:
  # ---- actions
  def act(self,name):
   tl=self.tl;i=self.i;last=len(tl['shots'])-1
+  if name=='delete' and len(self.many)>1:self.delete_many();return
   if name in ('left','right'):
    j=i+(1 if name=='right' else -1)
-   if 0<=j<=last and self.edit(lambda:timeline.move(tl,i,j,self.info)):self.select(j)
+   if 0<=j<=last and self.edit(lambda:timeline.move(tl,i,j,self.info)):self.only(j)
   elif name in ('shorter','longer'):
    if not self.edit(lambda:timeline.resize(tl,i,1 if name=='longer' else -1,self.info)):
     self.msg.set('1박보다 짧게 만들 수 없습니다.' if name=='shorter' or not last else '옆 클립이 1박이라 더 늘릴 수 없습니다. 옆 클립을 삭제하면 길어집니다.')
   elif name=='split':
-   if not self.edit(lambda:timeline.split(tl,i,self.info)):self.msg.set('1박 클립은 나눌 수 없습니다.')
+   if self.edit(lambda:timeline.split(tl,i,self.info)):self.only(i)
+   else:self.msg.set('1박 클립은 나눌 수 없습니다.')
   elif name=='delete':
    self.words.n=None   # look again for the title of the selected clip
    if self.edit(lambda:timeline.delete(tl,i,self.info)):self.msg.set('삭제한 시간은 옆 클립이 채웁니다.')
    else:self.msg.set('마지막 남은 클립은 삭제할 수 없습니다.')
+ # ---- several clips at once
+ def only(self,i):
+  """Select a single clip."""
+  self.many={i};self.select(i)
+ def pick_all(self,e):
+  if self.writing(e):return
+  self.many=set(range(len(self.tl['shots'])));self.select(self.i);return 'break'
+ def others(self):
+  """Selected clips besides the main one."""
+  return [self.tl['shots'][n] for n in sorted(self.many) if n!=self.i]
+ def share(self,force=()):
+  """Give the other selected clips what was just changed on the main clip, and leave the rest of their settings alone.
+  The last undo step holds the main clip as it was before. force = settings to copy even when the main clip already had them."""
+  if len(self.many)<2 or not self.undo:return
+  o=self.job();before=self.undo[-1][0][self.i];s=self.shot;old=timeline.config(o,before);new=timeline.config(o,s);rows=self.others()
+  on=[k for k in new['names'] if k not in old['names']];off=[k for k in old['names'] if k not in new['names']]
+  # An effect that was just switched on brings its strength along.
+  power={k:effects.power(new,k) for k in effects.NAMES if k in on or effects.power(new,k)!=effects.power(old,k)}
+  plain={k:new[k] for k in ('interval','mute','zoom','shake') if new[k]!=old[k]}
+  curve=(new['curve'],new['points'])!=(old['curve'],old['points']) or 'curve' in force
+  if curve:plain.update(curve=new['curve'],points=new['points'])
+  color={k:new['color'].get(k,0) for k in effects.COLORS if 'color' in force or new['color'].get(k,0)!=old['color'].get(k,0)}
+  if on or off or power or plain or color:
+   for q in rows:
+    c=timeline.config(o,q);names=[k for k in c['names'] if k not in off]+on
+    q['effects']=copy.deepcopy(timeline.override({**c,'names':names,'powers':{**c['powers'],**power},'color':{**c['color'],**color},**plain}))
+  # The points of an own curve only fit the average speed they were made with.
+  speed=s.get('speed',100)
+  if speed!=before.get('speed',100) or curve and new['curve']==effects.CUSTOM or 'speed' in force:timeline.set_speed(self.tl,rows,speed,self.info)
+ def copy_to_many(self):
+  """Copy all effect, speed and colour settings of the main clip to the other selected clips."""
+  cfg=timeline.override(timeline.config(self.job(),self.shot));rows=self.others()
+  def fn():
+   for s in rows:s['effects']=copy.deepcopy(cfg)
+   timeline.set_speed(self.tl,rows,self.shot.get('speed',100),self.info)
+  if self.edit(fn):self.msg.set(f'클립 {self.i+1}의 설정을 선택한 {len(rows)}개에 복사했습니다.')
+ def delete_many(self):
+  gone=sorted(self.many,reverse=True)
+  if len(gone)==len(self.tl['shots']):self.msg.set('모든 클립을 삭제할 수는 없습니다. 하나 이상 남겨 주세요.');return
+  self.words.n=None
+  def fn():
+   for n in gone:timeline.delete(self.tl,n,self.info)
+  if self.edit(fn):self.only(min(gone[-1],len(self.tl['shots'])-1));self.msg.set(f'{len(gone)}개를 삭제했습니다. 삭제한 시간은 옆 클립이 채웁니다.')
  def swap(self):
   n=self.source.current();files=self.app.files
   if n<len(files) and str(files[n])!=self.shot['file']:
@@ -380,14 +434,16 @@ class Timeline:
   if first:self.stop();self.remember();self.grade.lines.sel=None
   self.shot['effects']=self.settings();self.still_soon()
  def drop_power(self):
+  try:self.share()
+  except ValueError as ex:self.restore(self.undo[-1]);self.msg.set(str(ex)[:120])
   self.forget();self.select(self.i)
   if self.auto.get():self.play()
  def changed(self):
   cfg=self.settings();self.grade.lines.sel=None
-  self.edit(lambda:self.shot.update(effects=cfg))
+  self.edit(lambda:(self.shot.update(effects=cfg),self.share())[0])
   if self.auto.get():self.play()
  def inherit(self):
-  self.edit(lambda:self.shot.update(effects=None))
+  self.edit(lambda:[s.update(effects=None) for s in (self.shot,*self.others())])
   if self.auto.get():self.play()
  def video(self):
   """Row of this clip's video in the main list, or None if it was removed there."""
@@ -505,10 +561,13 @@ class Timeline:
   else:self.play('all')
   return 'break'
  def arrow(self,e,d):
-  if not isinstance(e.widget,ttk.Combobox) and not self.writing(e):self.select(max(0,min(len(self.tl['shots'])-1,self.i+d)))
+  if not isinstance(e.widget,ttk.Combobox) and not self.writing(e):self.only(max(0,min(len(self.tl['shots'])-1,self.i+d)))
 
  # ---- selection and preview
  def select(self,i):
+  """Show a clip in the panel. The other selected clips stay selected as long as this one is among them."""
+  self.many={n for n in self.many if n<len(self.tl['shots'])}
+  if i not in self.many:self.many={i}
   other=i!=self.i;self.stop();self.i=i
   if other:
    self.peek=None;self.grade.lines.sel=None;self.words.follow(i)
@@ -530,17 +589,21 @@ class Timeline:
   self.interval.set(cfg['interval']);self.mute.set(cfg['mute']);self.moving.set(not cfg['mute'])
   self.own={k:cfg[k] for k in self.moves};usual=dict(zoom=o['amount'],shake=o['amount'] if o['shake'] else 0)
   for k,v in self.moves.items():v.set(usual[k] if cfg[k] is None else cfg[k])
-  self.about.set('효과  ·  이 클립만 따로 설정' if s['effects'] is not None else '효과  ·  영상의 기본 효과 사용 중');self.show_parts(cfg)
+  self.about.set('효과  ·  이 클립만 따로 설정' if s['effects'] is not None else '효과  ·  영상의 기본 효과 사용 중')
+  group=len(self.many)
+  if group>1:self.about.set(f'효과  ·  바꾼 항목을 선택한 {group}개에 함께 적용')
+  self.same.config(text=f'선택한 {group}개에 똑같이' if group>1 else '이 영상에 적용')
+  self.show_parts(cfg)
   n=len(s.get('ranges',[]));self.ranges_btn.config(text=f"구간별{f' {n}' if n else ''}  {'▲' if self.ranged else '▼'}",bg=A if self.ranged else B,fg=BG if self.ranged else T)
   if self.ranged:self.ranges.refresh()
   self.grade.fill(cfg);self.grade_btn.config(text=f"속도 · 색{' ●' if self.grade.changed() else ''}  {'▲' if self.graded else '▼'}",bg=A if self.graded else B,fg=BG if self.graded else T)
   self.lines.fill();self.words.refresh();n=len(self.tl.get('titles',[]))
   self.title_btn.config(text=f"제목 글자{f' {n}' if n else ''}  {'▲' if self.titled else '▼'}",bg=A if self.titled else B,fg=BG if self.titled else T)
-  self.follow.config(state='normal' if s['effects'] is not None else 'disabled')
+  self.follow.config(state='normal' if any(self.tl['shots'][n]['effects'] is not None for n in self.many) else 'disabled')
   self.look_for_part();self.show_gauge();self.times();self.draw();self.show_selected();self.still_soon();self.warm_soon()
  def times(self):
   s=self.shot;a,b=timeline.cuts(self.tl)[self.i:self.i+2];fps=self.tl['fps']
-  self.title.set(f"클립 {self.i+1}   ·   {s['slots']}박   ·   {a/fps:.2f}~{b/fps:.2f}초")
+  self.title.set(f"클립 {self.i+1}{f' 외 {len(self.many)-1}개' if len(self.many)>1 else ''}   ·   {s['slots']}박   ·   {a/fps:.2f}~{b/fps:.2f}초")
   try:
    rate,count=self.info(s['file']);self.where.set(f"{s['start']/rate:.1f}~{(s['start']+s['frames'])/rate:.1f} / {count/rate:.1f}초")
   except ValueError:self.where.set('읽을 수 없음')
@@ -690,12 +753,12 @@ class Timeline:
    lost=not Path(f).is_file()
    name=Path(f).name;self.gutter.create_rectangle(0,y+6,5,y+LANE-6,fill=LANES[n%len(LANES)],width=0)
    self.gutter.create_text(12,y+LANE/2,anchor='w',width=GUTTER-18,font=(F,10),fill='#ff9d8a' if lost else T,text=('[누락] ' if lost else '')+(name if len(name)<30 else name[:27]+'…'))
-  order=sorted(range(len(tl['shots'])),key=lambda n:n==self.i)
+  order=sorted(range(len(tl['shots'])),key=lambda n:(n==self.i,n in self.many))
   for n in order:
    s=tl['shots'][n];a,b=cuts[n]*px,cuts[n+1]*px
    if shift and shift[0]==n:a+=shift[1];b+=shift[1]
    row=rows.index(s['file']);y=row*LANE
-   c.create_rectangle(a+1,y+4,b-1,y+LANE-4,fill=LANES[row%len(LANES)],outline=A if n==self.i else '#0c0f12',width=3 if n==self.i else 1)
+   c.create_rectangle(a+1,y+4,b-1,y+LANE-4,fill=LANES[row%len(LANES)],outline=A if n==self.i else '#ffffff' if n in self.many else '#0c0f12',width=3 if n in self.many else 1)   # green = main, white = also selected
    pic=self.thumb(s)
    if pic and b-a>pic.width()+34:c.create_image(a+4,y+7,anchor='nw',image=pic)
    off=pic.width()+8 if pic and b-a>pic.width()+34 else 5
@@ -772,14 +835,18 @@ class Timeline:
  def hover(self,e):
   if not self.drag:self.lanes.config(cursor='sb_h_double_arrow' if self.pick(e)[1] else '')
  def press(self,e):
-  self.w.focus_set();n,edge=self.pick(e)
-  if n is None:return
+  self.w.focus_set();n,edge=self.pick(e);ctrl=bool(e.state&4)
+  if e.state&1 and n is not None:   # Shift: everything from the main clip to this one
+   self.many=set(range(min(n,self.i),max(n,self.i)+1));self.select(self.i);return
+  if n is None or ctrl:   # Ctrl+click or a selection box, decided when the mouse moves
+   self.drag=dict(x=self.lanes.canvasx(e.x),y=self.lanes.canvasy(e.y),band=True,ctrl=ctrl,clip=n,moved=False);return
   if n!=self.i or self.player.event or self.peek is not None:self.peek=None;self.select(n)
   self.drag=dict(x=self.lanes.canvasx(e.x),edge=edge,moved=False)
   self.remember()
  def motion(self,e):
   d=self.drag
   if not d:return
+  if d.get('band'):self.band(e);return
   x=self.lanes.canvasx(e.x)
   if abs(x-d['x'])>6:d['moved']=True
   if not d['moved']:return
@@ -790,15 +857,39 @@ class Timeline:
     if timeline.boundary(self.tl,self.i,target-start-self.shot['slots'],self.info):self.times();self.draw()
    except ValueError as ex:self.msg.set(str(ex)[:120])
   else:self.draw((self.i,x-d['x']))
+ def band(self,e):
+  """Draw the selection box and mark the clips it touches."""
+  d=self.drag;c=self.lanes
+  if e.x<0 or e.x>c.winfo_width():self.xview('scroll',-1 if e.x<0 else 1,'units')   # follow the pointer past the edge
+  x,y=c.canvasx(e.x),c.canvasy(e.y)
+  if abs(x-d['x'])+abs(y-d['y'])>6:d['moved']=True
+  if not d['moved']:return
+  l,r=sorted((x,d['x']));t,b=sorted((y,d['y']));cuts=timeline.cuts(self.tl);rows=self.rows();d['hit']=set();c.delete('band')
+  for n,s in enumerate(self.tl['shots']):
+   p,q=cuts[n]*self.px,cuts[n+1]*self.px;top=rows.index(s['file'])*self.lane
+   if p<r and q>l and top+4<b and top+self.lane-4>t:d['hit'].add(n);c.create_rectangle(p+1,top+4,q-1,top+self.lane-4,outline='#ffffff',width=3,tags='band')
+  c.create_rectangle(l,t,r,b,outline=A,dash=(4,3),tags='band')
+ def end_band(self,d):
+  self.lanes.delete('band');self.peek=None
+  if d['moved']:
+   hit=d.get('hit',set())|(self.many if d['ctrl'] else set())
+   self.many=hit or {self.i};self.select(self.i if self.i in self.many else min(self.many))
+  elif d['clip'] is None:
+   if not d['ctrl']:self.only(self.i)
+  elif d['clip'] not in self.many:self.many.add(d['clip']);self.select(d['clip'])
+  elif len(self.many)>1:   # a second Ctrl+click takes the clip out again
+   self.many.remove(d['clip']);self.select(self.i if self.i in self.many else min(self.many,key=lambda n:abs(n-self.i)))
  def release(self,e):
   d=self.drag;self.drag=None
   if not d:return
+  if d.get('band'):self.end_band(d);return
   if not d['moved'] or d['edge']:
    self.forget()
    if d['moved']:self.select(self.i)
+   elif len(self.many)>1:self.only(self.i)   # a plain click leaves just this clip selected
    return
   j=timeline.at(self.tl,self.frame_at(e.x))
   if j!=self.i:
    try:timeline.move(self.tl,self.i,j,self.info)
    except ValueError as ex:self.restore(self.undo[-1]);self.msg.set(str(ex)[:120]);j=self.i
-  self.forget();self.select(j)
+  self.forget();self.only(j)

@@ -51,5 +51,5 @@ class GradeBox(tk.Frame):
   def fn():
    timeline.set_speed(w.tl,[w.shot],100,w.info);self.curve.set('일정')
    for v in self.colors.values():v.set(0)
-   w.shot['effects']=w.settings()
+   w.shot['effects']=w.settings();w.share(('curve','color','speed'))   # also the other selected clips
   w.edit(fn)
