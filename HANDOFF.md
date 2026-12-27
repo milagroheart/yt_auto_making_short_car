@@ -1,0 +1,105 @@
+# BeatCut 인계문서
+
+작성: 2026-12-27. 새 대화의 Claude가 이 문서만 읽고 이어서 작업할 수 있게 정리했습니다.
+사용법과 기능 설명은 같은 폴더의 `README.md`에 있습니다. 전부 읽지 말고 필요한 제목만 찾아 읽으세요.
+
+## 1. 한눈에 보기
+
+- **무엇**: 자동차 영상을 넣으면 음악 박자에 맞춰 유튜브·틱톡용 세로 쇼츠(9:16 MP4)를 만드는 Windows 프로그램입니다. 자동 업로드 기능은 없습니다.
+- **구성**: Python 3.12, Tkinter 화면, OpenCV와 numpy, FFmpeg, PyInstaller. 화면 글자는 한국어입니다.
+- **소스**: `D:\Working\Claude\BeatCut-Library\Source`
+- **빌드**: BeatCut을 닫고 `Build_BeatCut_Claude.bat` 실행. 결과는 `dist\BeatCut\BeatCut.exe`입니다.
+- **Git**: `https://github.com/milagroheart/yt_auto_making_short_car` 커밋은 사용자가 직접 합니다. 마지막 커밋 `64bb70d`에 지금까지의 소스가 모두 들어 있고, 확인할 때 커밋하지 않은 변경은 없었습니다.
+- **진행 중인 작업은 없습니다.** 지금까지 요청받은 기능은 모두 소스에 들어갔습니다. 다음 요청을 기다리는 상태입니다.
+
+## 2. 사용자의 작업 방식
+
+사용자가 직접 정한 것:
+- 수정하거나 추가한 소스에는 간단한 설명(주석)을 넣습니다.
+- 사용량을 최대한 적게 씁니다.
+- 답변은 간결하고 이해하기 쉽게 합니다.
+
+지금까지의 방식:
+- 대화는 한국어로 합니다. Claude가 소스를 고치고, 빌드와 Windows 확인은 사용자가 합니다. 고친 뒤에는 다시 빌드해야 한다고 알려 줍니다.
+- 기능을 바꾸면 `README.md`의 해당 부분도 함께 고칩니다.
+- PC에서는 허용받은 `BeatCut-Library` 폴더만 썼습니다. `BeatCut-Private`에는 API 키가 있어 내용을 출력하지 않았습니다. ElevenLabs는 유료라서 시험 요청을 보내지 않았습니다.
+- 링크 저장에는 로그인이나 DRM을 우회하는 기능을 넣지 않았습니다.
+
+## 3. 확인된 것과 아직 모르는 것
+
+사용자 PC(RX 6600)에서 확인된 것:
+- EXE 빌드가 됩니다. 마지막 빌드는 12월 27일이며 마지막 소스 수정 뒤에 만들어졌습니다.
+- **4K 프레임 늘리기 오류가 해결됐습니다.** TEST05의 `Exports\영상 변환`에 2160×3840, 120fps, 1174프레임 영상이 만들어져 있습니다. 영상 내용이 보기 좋은지는 확인하지 않았습니다.
+- 링크 저장으로 받은 영상이 TEST05에 있습니다.
+
+아직 답이나 결과가 없는 것:
+| 항목 | 상태 |
+|---|---|
+| 영상 변환의 **화질 개선** | 12월 27일 추가. PC에서 만든 결과 파일이 없습니다. 걸리는 시간도 모릅니다. |
+| 비트 타코미터 끌어서 옮기기, 휠로 크기 바꾸기 | 리눅스 시험만 통과했습니다. |
+| 엔진 효과음 22개와 클래식 10곡의 소리 | 수치로만 확인했습니다. Claude는 들을 수 없으므로 사용자의 의견이 필요합니다. |
+| 새로 만든 효과(설계도 스캔, 배경 질주, 비트 타코미터, 워프 등) | 어느 것이 마음에 드는지 답이 없습니다. |
+| 후미등·휠 전환의 자동 위치 찾기 | 실제 부품 모델은 PC에만 있어 가짜 결과로 시험했습니다. |
+
+## 4. 다음에 할 만한 일
+
+요청받은 일이 아니라 제안입니다. 사용자가 원할 때만 하세요.
+- 엔진 소리가 어색하다고 하면 실제 녹음으로 바꿉니다. 출처 표시가 필요 없는 CC0 녹음을 Freesound에서 확인해 두었습니다: 433584(시동과 가속), 432508(V8 공회전과 부웅), 213976(V8 공회전과 번아웃), 185152(V6 경주차), 185151(옛 경주차), 669622(미니 쿠퍼). 지난 작업 환경에서는 freesound.org가 막혀 내려받지 못했습니다. 사용자가 직접 받아 `BeatCut-Sounds` 폴더에 넣으면 프로그램 목록에 바로 나옵니다.
+- 유튜브·틱톡 자동 업로드. 처음에 이야기만 나왔고 만들지 않았습니다.
+
+## 5. 폴더
+
+| 위치 | 내용 |
+|---|---|
+| `Source` | 소스 전체 |
+| `Projects\이름\project.json` | 프로젝트. `Media`는 복사한 음악·효과음, `Exports`는 결과물 |
+| `BeatCut-AI` | 업스케일 프로그램과 모델, `rife`는 프레임 늘리기, `models\yolo11n-seg.onnx`는 차 오려 내기 |
+| `BeatCut-Tools` | 링크 저장용 yt-dlp와 Deno |
+| `BeatCut-Private` | 설정과 API 키. 내용을 출력하지 마세요 |
+| `BeatCut-Sounds` | 사용자가 만들면 그 안의 소리가 효과음 목록에 나옵니다. 아직 없습니다 |
+| `E:\SharedTools` | FFmpeg, Python 패키지(`python\beatcut-py312`), onnxruntime(`python\ort-1.23.2-py312`), 차량 부품 모델(`models\BeatCut-CarParts-v1`) |
+
+`Build_BeatCut_Claude.bat`은 사용자가 관리하는 파일입니다. 최신은 `Build_BeatCut.bat`이 아니라 이 파일입니다.
+
+## 6. 소스 지도
+
+| 하려는 일 | 파일 |
+|---|---|
+| 메인 화면, 전체 흐름 | `BeatCut.py`, `main_ui.py` |
+| 자동 컷 배치, 영상 출력 | `sequence.py`, `engine.py`(`plan`, `Composer`, `run`, `load_audio`) |
+| 타임라인 자료와 화면 | `timeline.py`(자료 검사 `clean`), `timeline_ui.py`(화면), `timeline_player.py`(재생) |
+| 효과 이름·묶음·계산 | `effects.py`, 고르는 화면 `effect_picker.py`, 구간별 `range_ui.py` |
+| 창작·전환 효과 | `carzoom.py`(차 확대), `partcut.py`와 `spot_ui.py`(후미등·휠), `reveal.py`(색 전후, 설계도), `drive.py`(배경 질주, 타코미터), `warps.py`(워프) |
+| 차량 부위 점등 | `parts.py`, `part_ui.py`, `pulse.py`, `car_ai.py` |
+| 자동 작곡과 장르 | `music.py`(장르표 `PRESETS`), `cyber.py`, `calm.py`, `classic.py`, `tune.py`, `recommend.py` |
+| 여러 음악, 효과음 | `layers.py`, `music_ui.py`, `sfx.py`, `sfx_ui.py` |
+| 제목, 속도·색 | `titles.py`, `title_ui.py`, `curve_ui.py`, `grade_ui.py` |
+| 영상 변환, 화질 보정 | `convert.py`, `convert_ui.py`, `quality.py`, `quality_ui.py` |
+| 링크 저장 | `link_save.py`, `link_ui.py` |
+| 가사·보컬 | `song.py`, `song_ui.py`, `translate.py`, `voice_bank.py`, `voice_ui.py`, `mix_voice.py`, `lyric_archive.py` |
+| 프로젝트·설정·음원 보관함 | `projects.py`, `preferences.py`, `tracks.py`, `library_ui.py` |
+
+## 7. 고칠 때 꼭 알아 둘 점
+
+- **한글 경로**: Windows에서 `cv.imwrite`와 `cv.imread`는 한글 폴더에서 오류 없이 실패합니다. `quality.save`와 `quality.load`를 쓰세요. "새 프레임을 만들지 못했습니다" 오류의 원인이었습니다.
+- **새 효과 추가**: `effects.py`의 `NAMES`(그리는 순서이자 저장되는 이름), `GROUPS_UI`(화면 묶음)에 넣습니다. 박자와 무관하면 `ALWAYS`, 클립 전체용이라 구간에 못 쓰면 `CUT_ONLY`에도 넣습니다.
+- **미리보기 갱신**: 클립 그림에 영향을 주는 값을 새로 만들면 `timeline_ui.signatures()`에도 넣어야 화면이 다시 그려집니다.
+- **전환 효과**는 컷 앞의 클립에 저장됩니다. 마지막 클립에서는 보이지 않습니다.
+- **타임라인에 새 자료 추가**: `timeline.clean`에서 검사해 남기고, 파일 경로가 있으면 `projects.py`에서도 처리합니다. 다시 자동 배치해도 남아야 하면 `BeatCut.py`에서 옮겨 줍니다.
+- **새 장르**는 `PRESETS` 맨 끝에만 추가합니다. 앞쪽 순서를 추천과 작곡 코드가 번호로 사용합니다.
+- **취소 처리**: `InterruptedError`는 `OSError`의 한 종류입니다. `except OSError`보다 먼저 다시 던져야 취소가 오류로 바뀌지 않습니다.
+- **영상 변환**은 원본보다 작은 크기를 골라도 줄이지 않습니다. 새 프레임은 전체 화면으로 먼저 만들고, 실패하면 2, 4, 8조각으로 나눕니다. 화질 개선은 짧은 변 1080(강하게는 720)으로 줄인 뒤 AI로 다시 키웁니다.
+- **줄바꿈**: `BeatCut.py`와 `projects.py`는 LF입니다. `car_ai.py`, `library_ui.py`, `sequence.py`, `voice_bank.py`, `voice_ui.py`, `watermark.py`는 LF가 대부분이고 CRLF가 몇 줄 섞여 있습니다. 나머지 소스와 README는 CRLF입니다. 그대로 유지해야 Git 변경 내역이 커지지 않습니다.
+- 효과음과 클래식 곡은 녹음을 가져온 것이 아니라 코드로 계산한 소리입니다. 그래서 출처 표시가 필요 없다고 안내했습니다.
+
+## 8. 시험 방법
+
+지금까지는 클라우드 리눅스에서 소스를 복사해 시험했습니다. Windows EXE와 그래픽카드 실행은 여기서 확인할 수 없습니다.
+- 화면 시험은 가상 화면(`xvfb-run`)에서 실제 창을 열고 단추를 누르는 스크립트로 했습니다. `winsound`는 가짜 모듈로 바꿨습니다.
+- 스크립트는 이 문서를 만든 이전 Claude 프로젝트의 파일 `beatcut-timeline/tests`에 보관했습니다. 경로가 당시 환경(`/home/user/...`)에 맞춰져 있고 시험 영상은 들어 있지 않아, 그대로는 실행되지 않습니다. 참고용입니다.
+- 사용량을 아끼려면 고친 기능에 관련된 시험만 하고, 최소한 문법 검사는 하세요.
+- PC 파일에 쓰기 전에는 사용자가 그사이 고친 것이 없는지 확인하고, 쓴 뒤에는 내용이 같은지 확인합니다.
+
+## 9. 새 대화를 시작할 때 붙여 넣을 말
+
+> `D:\Working\Claude\BeatCut-Library` 폴더의 `HANDOFF.md`를 먼저 읽고 이어서 작업해 줘. 수정한 소스에는 간단한 설명을 넣고, 사용량은 적게, 답변은 간결하고 쉽게 해 줘.
