@@ -38,12 +38,23 @@ def session(check=lambda:None):
             except Exception:_failed=True   # tried once per program start
     return _session
 
-def find(img,model):
-    """Rough mask (0 or 1) of the main car in the picture, or None."""
+def detect(img,model):
+    """Possible cars in the picture: rows of the model, how sure it is of each, its mask patterns, and the place of the picture in the 640 square."""
     h,w=img.shape[:2];r=640/max(w,h);a,b=round(w*r),round(h*r);x,y=(640-a)//2,(640-b)//2
     box=np.full((640,640,3),114,np.uint8);box[y:y+b,x:x+a]=cv.resize(img,(a,b),interpolation=cv.INTER_AREA if r<1 else cv.INTER_LINEAR)
     pred,proto=model.run(None,{'images':cv.dnn.blobFromImage(box,1/255,swapRB=True)})
-    rows=pred[0].T;conf=rows[:,[4+k for k in CARS]].max(axis=1);good=conf>.2
+    rows=pred[0].T;return rows,rows[:,[4+k for k in CARS]].max(axis=1),proto,(x,y,a,b)
+
+def score(img,model):
+    """How well a car can be seen, 0 to 1. Small cars in the distance count little."""
+    rows,conf,_,(x,y,a,b)=detect(img,model);good=conf>.3
+    if not good.any():return 0.
+    size=np.sqrt(np.minimum(rows[good][:,2],a)*np.minimum(rows[good][:,3],b)/(a*b))
+    return float(np.max(conf[good]*np.clip(size*2.2,0,1)))
+
+def find(img,model):
+    """Rough mask (0 or 1) of the main car in the picture, or None."""
+    rows,conf,proto,(x,y,a,b)=detect(img,model);good=conf>.2
     if not good.any():return None
     # The main car is large and certain. Small cars in the background lose.
     rows=rows[good];size=rows[:,2]*rows[:,3];row=rows[np.argmax(conf[good]*np.sqrt(size))];cx,cy,bw,bh=row[:4]

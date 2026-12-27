@@ -9,12 +9,13 @@ layers, base : optional. Added music and changes to the first music, see layers.
 spot   : optional. Place of the tail light or wheel drawn by hand, see partcut.py
 sounds : optional. Sound effects, see sfx.py
 gauge  : optional. Place and size of the rpm gauge, see drive.py
+plate  : optional. Text on licence plates, see plate.py
 titles : optional. Animated text, see titles.py
 """
-import copy
+import copy,wave
 from bisect import bisect_right
 import numpy as np
-import drive,effects,layers,partcut,sfx,titles
+import drive,effects,layers,partcut,plate,sfx,titles
 
 KEYS=('names','power','powers','interval','mute','zoom','shake','curve','points','color')
 
@@ -63,7 +64,7 @@ def clean(d):
         if sum(s['slots'] for s in shots)!=len(marks)-1:return None
         text=titles.clean(d.get('titles'),marks[-1])
         return dict(version=1,fps=fps,duration=duration,loop=bool(d['loop']),closed=bool(d['closed']),mode=str(d['mode']),
-                    beats=beats,marks=marks,audio=str(d['audio']),shots=shots,**layers.clean(d,marks[-1]),**{k:v for k,v in (('titles',text),('sounds',sfx.clean(d.get('sounds'),marks[-1])),('gauge',drive.clean(d.get('gauge')))) if v})
+                    beats=beats,marks=marks,audio=str(d['audio']),shots=shots,**layers.clean(d,marks[-1]),**{k:v for k,v in (('titles',text),('sounds',sfx.clean(d.get('sounds'),marks[-1])),('gauge',drive.clean(d.get('gauge'))),('plate',plate.clean(d.get('plate')))) if v})
     except (KeyError,TypeError,ValueError,IndexError,AttributeError):return None
 
 def override(cfg):
@@ -188,6 +189,85 @@ def split(tl,i,info):
             if rows:q['ranges']=rows
             else:q.pop('ranges')
     refit(tl,info);return True
+
+def even(size,step):
+    """Clip lengths of step beats that fill size beats. What is left over becomes a shorter last clip."""
+    return [step]*(size//step)+([size%step] if size%step else [])
+
+def faster(size):
+    """Clip lengths that go from 4 beats to 2 and then 1."""
+    part=max(4,round(size/3/4)*4);out=[]
+    for step in (4,2):
+        k=min(part,size-sum(out)-(size-sum(out))//4)//step*step;out+=even(k,step) if k>0 else []
+    return out+[1]*(size-sum(out))
+
+def by_music(tl,a,b):
+    """Clip lengths for beats a to b: quiet bars 4 beats, normal ones 2, strong ones 1. None when the music hardly changes."""
+    with wave.open(tl['audio'],'rb') as f:rate=f.getframerate();x=np.frombuffer(f.readframes(f.getnframes()),'<i2').reshape(-1,f.getnchannels())[:,0].astype('f')/32768
+    at=[round(tl['marks'][k]*rate/tl['fps']) for k in [*range(a,b,4),b]]
+    loud,sharp=(np.array([np.sqrt(np.mean(q[p:max(p+1,r)]**2)) if p<len(q) else 0 for p,r in zip(at,at[1:])]) for q in (x,np.diff(x)))
+    v=loud/max(1e-6,loud.max())+.6*sharp/max(1e-6,sharp.max());low,high=v.min(),v.max()
+    if high-low<.18*high:return None
+    out=[]
+    for k,q in zip(range(a,b,4),(v-low)/(high-low)):out+=even(min(4,b-k),1 if q>.6 else 2 if q>.22 else 4)
+    return out
+
+def fresh(used,near,files,pool,info,length,fps,good=lambda file,span:[],speed=100):
+    """Video, row and source part for a new clip: the video used least that is not next to it, and the part farthest from those shown."""
+    row=min(pool,key=lambda r:(near.count(str(files[r])),sum(q['file']==str(files[r]) for q in used),r));file=str(files[row])
+    size=span_of(info(file),length,fps,speed);room=info(file)[1]-size;taken=[q['start'] for q in used if q['file']==file]
+    start=int(max(good(file,size) or np.linspace(0,room,9),key=lambda p:min((abs(p-q) for q in taken),default=0)))
+    return dict(file=file,index=row,start=start,frames=size)
+
+def split_other(tl,i,files,pool,info,good=lambda file,span:[]):
+    """Split a clip and show another video in its second half. Effects stay as they were. With an empty pool it is a normal split."""
+    if not split(tl,i,info):return False
+    b=tl['shots'][i+1]
+    if pool:
+        b.pop('spot',None);c=cuts(tl);b.update(fresh([q for q in tl['shots'] if q is not b],[q['file'] for q in tl['shots'][i+2:i+3]],files,pool,info,c[i+2]-c[i+1],tl['fps'],good,b.get('speed',100)))
+    return True
+
+@with_titles
+def recut(tl,i,j,sizes,files,pool,info,last=False,good=lambda file,span:[],other=True):
+    """Divide the time of clips i to j again into clips of these beat counts.
+    Clips stay where they were when there is room. New ones come from the videos (rows of files) that were used least.
+    other=False keeps the video that was playing there, so it goes on across the new cuts.
+    last keeps the final clip at the end. good gives the first frames of parts that show a car, if they are known."""
+    old=tl['shots'][i:j+1];size=sum(s['slots'] for s in old)
+    if sum(sizes)!=size or min(sizes)<1:raise ValueError('클립 간격이 구간 길이와 맞지 않습니다.')
+    was={id(s):b-a for s,a,b in zip(old,cuts(tl)[i:],cuts(tl)[i+1:])}
+    spans=[(s['start'],s['frames'],s['slots']) for s in old]
+    keep=[None]*len(sizes);start=np.r_[0,np.cumsum(sizes)][:-1];ends=np.cumsum([s['slots'] for s in old])
+    if len(sizes)>=len(old):
+        for n,p in enumerate(start):
+            k=int(np.searchsorted(ends,p,side='right'))
+            if not any(old[k] is q for q in keep):keep[n]=old[k]
+    else:keep=old[:len(sizes)]
+    if last:
+        keep=[None if s is old[-1] else s for s in keep];keep[-1]=old[-1]
+    before,after=tl['shots'][:i],tl['shots'][j+1:]
+    # Leaving clips out can bring two clips of one video together, which would not look like a cut. Another clip takes that place.
+    for n,s in enumerate(keep):
+        if s is None or last and n==len(keep)-1:continue
+        side=[q['file'] for q in (keep[n-1] if n else (before or [None])[-1],keep[n+1] if n+1<len(keep) else (after or [None])[0]) if q]
+        if s['file'] in side and len(sizes)<len(old):keep[n]=next((q for q in old if q['file'] not in side and not any(q is k for k in keep)),None)
+    used=before+[s for s in keep if s]+after;new=[]
+    for n,(s,slots) in enumerate(zip(keep,sizes)):
+        if s is None:
+            near=[q['file'] for q in ((new or before)[-1:]+[q for q in keep[n+1:n+2] or after[:1] if q])]
+            # The new clip gets the effects of the clip that was playing here.
+            k=int(np.searchsorted(ends,start[n],side='right'));here=old[k]
+            if not other:
+                p,size,slot=spans[k];s=copy.deepcopy(here);s.pop('ranges',None);at=start[n]-ends[k]+slot
+                s.update(start=p+round(size*at/slot),frames=max(1,round(size*slots/slot)),slots=slots);used.append(s);new.append(s);continue
+            length=tl['marks'][sum(q['slots'] for q in before+new)+slots]-tl['marks'][sum(q['slots'] for q in before+new)]
+            s=dict(fresh(used,near,files,pool,info,length,tl['fps'],good),effects=copy.deepcopy(here['effects']));used.append(s)
+        elif not other and slots<s['slots']:s['frames']=max(1,round(s['frames']*slots/s['slots']))   # the rest follows in the next clip
+        s['slots']=slots;new.append(s)
+    tl['shots']=before+new+after;c=cuts(tl)
+    for s,a,b in zip(tl['shots'],c,c[1:]):
+        if s.get('ranges') and was.get(id(s),b-a)!=b-a:s['ranges']=stretch_ranges(s['ranges'],was[id(s)],b-a)
+    refit(tl,info);return len(new)
 
 def replace(tl,i,path,index,info):
     s=tl['shots'][i];rate,count=info(path);c=cuts(tl);s.pop('spot',None)

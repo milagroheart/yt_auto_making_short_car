@@ -75,7 +75,7 @@ class UI:
   mid.bind('<Configure>',lambda e:left.config(width=max(500,min(600,round(e.width*.4)))) if e.widget is mid else None)
   right=tk.Frame(mid,bg=BG);right.pack(side='right',fill='both',expand=True,padx=(12,0))
   self.fx=effects.clean({});self.fx_rows=[];self.zones=[]
-  self.pins=[None,None];self.order='순차';self.weights=[];self.avoid=False;self.exclusive=True
+  self.pins=[None,None];self.order='순차';self.weights=[];self.avoid=False;self.exclusive=True;self.find_cars=True   # find_cars: prefer scenes that show a car
   head=tk.Frame(left,bg=P);head.pack(fill='x')
   self.txt(head,'1    영상 넣기',17,T,'bold').pack(side='left')
   self.order_label=tk.StringVar();self.sizes={}
@@ -431,9 +431,9 @@ class UI:
   def btn(p,t,fn):tk.Button(p,text=t,font=font,command=fn,bg=B,fg=T,relief='flat',padx=10).pack(side='left',padx=4)
   def combo(p,v,values,width):
    ttk.Combobox(p,textvariable=v,values=values,state='readonly',font=font,width=width).pack(side='left',padx=6)
-  mode=tk.StringVar(value=self.order);avoid=tk.BooleanVar(value=self.avoid);exclusive=tk.BooleanVar(value=self.exclusive)
+  mode=tk.StringVar(value=self.order);avoid=tk.BooleanVar(value=self.avoid);exclusive=tk.BooleanVar(value=self.exclusive);cars=tk.BooleanVar(value=self.find_cars)
   p=row();label(p,'배치 방식');combo(p,mode,MODES_ORDER,10)
-  for text,v in [('연속 중복 방지',avoid),('고정 영상은 양 끝에서만',exclusive)]:
+  for text,v in [('자동차 장면 먼저',cars),('연속 중복 방지',avoid),('고정 영상은 양 끝에서만',exclusive)]:
    tk.Checkbutton(p,text=text,variable=v,font=font,bg=BG,fg=T,selectcolor=P,activebackground=BG,activeforeground=T).pack(side='left')
   names=['고정 안 함']+[f'{i+1:02}   '+Path(path).name for i,path in enumerate(self.files)]
   pins=[tk.StringVar(value=names[i+1] if i is not None else names[0]) for i in self.pins]
@@ -465,13 +465,13 @@ class UI:
   def save():
    indices=[names.index(v.get())-1 for v in pins]
    self.pins=[i if i>=0 else None for i in indices]
-   self.weights=weights;self.order=mode.get();self.avoid=avoid.get();self.exclusive=exclusive.get()
+   self.weights=weights;self.order=mode.get();self.avoid=avoid.get();self.exclusive=exclusive.get();self.find_cars=cars.get()
    w.destroy();self.summary()
    if self.files:self.refresh((self.list.curselection() or [0])[0])
   p=row();btn(p,'적용',save);btn(p,'취소',w.destroy)
   center(w,self.r)
  def order_config(self):
-  return dict(fx=self.fx,fx_rows=self.fx_rows.copy(),zones=self.zones.copy(),order=self.order,avoid=self.avoid,exclusive=self.exclusive,opening=self.pins[0],closing=self.pins[1],weights=self.weights.copy())
+  return dict(fx=self.fx,fx_rows=self.fx_rows.copy(),zones=self.zones.copy(),order=self.order,avoid=self.avoid,exclusive=self.exclusive,cars=self.find_cars,opening=self.pins[0],closing=self.pins[1],weights=self.weights.copy())
  def add(self):
   p=fd.askopenfilenames(parent=self.r,title='영상 추가',filetypes=[('영상','*.mp4 *.mov *.mkv *.avi *.webm *.m4v'),('전체','*.*')])
   self.add_files(p)
@@ -703,7 +703,9 @@ class UI:
   # 직전 음원까지만 남기고 사용하지 않는 타임라인 음원을 정리
   old=self.timeline['audio'] if self.timeline else ''
   layers.carry(self.timeline,tl);titles.carry(self.timeline,tl);sfx.carry(self.timeline,tl)
-  if self.timeline and self.timeline.get('gauge'):tl['gauge']=self.timeline['gauge']
+  # 계기판 위치와 번호판 문구는 다시 배치해도 유지
+  for k in ('gauge','plate'):
+   if self.timeline and self.timeline.get(k):tl[k]=self.timeline[k]
   self.timeline=tl
   for f in Path(tl['audio']).parent.glob('track_*.wav'):
    if str(f) not in (tl['audio'],old):

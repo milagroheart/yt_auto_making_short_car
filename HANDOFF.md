@@ -37,11 +37,15 @@
 |---|---|
 | 영상 변환의 **화질 개선** | 12월 27일 추가. PC에서 만든 결과 파일이 없습니다. 걸리는 시간도 모릅니다. |
 | ElevenLabs **목소리 · 노래 방식**(12월 27일 추가) | 짧게 반복은 `song.chop_plan`(music_v1), 멜로디로 이어지게는 `song.melody_plan`(music_v2_5)입니다. 사용자가 짧게 반복은 단조롭다고 했습니다. 멜로디 쪽은 크레딧이 들어 보내는 내용만 확인했습니다. |
+| 원본 장면 띠와 자동차 장면 찾기(12월 27일 추가) | `scenes.py`(찾기와 저장), `strip_ui.py`(띠), `sequence.arrange`. 리눅스에서 실제 모델로 시험했고 사용자의 자동차 영상으로는 확인하지 못했습니다. |
+| 클립 간격 바꾸기(12월 27일 추가) | `timeline.py`의 `recut`, `even`, `faster`, `by_music`과 `timeline_ui.py`의 `pace`. 새 클립은 다른 영상(나누기 포함)은 `fresh`, `split_other`, `recut(other=)`. 리눅스 시험만 통과했습니다. |
+| 번호판 문구(12월 27일 추가) | `plate.py`(찾기, 따라가기, 그리기), `plate_ui.py`(설정 줄), `engine.py`의 `plated`. 설정은 `tl['plate']`입니다. 모델은 `BeatCut-AI/models/plate-yolov9t-640.onnx`(MIT)로 처음 쓸 때 받습니다. 리눅스에서 사진으로 만든 시험 영상만 확인했습니다. |
 | 타임라인 클립 여러 개 선택(12월 27일 추가) | `timeline_ui.py`의 `many`, `share`, `band`. `share`가 바꾼 항목만 다른 클립에 옮깁니다. 리눅스 시험만 통과했습니다. |
 | 영상 목록 두 번 클릭 재생 | `clip_player.py`. 리눅스 시험만 통과했습니다. |
 | 비트 타코미터 끌어서 옮기기, 휠로 크기 바꾸기 | 리눅스 시험만 통과했습니다. |
 | 보컬 반복 장르 18개(브라질리언 · 드리프트 퐁크 6개 포함)(12월 27일 추가)의 소리 | 계산으로 만든 목소리입니다. 수치로만 확인했고 사용자의 의견이 필요합니다. |
 | 엔진 효과음 22개의 소리 | 수치로만 확인했습니다. Claude는 들을 수 없으므로 사용자의 의견이 필요합니다. |
+| `aefx.py`의 효과 6개와 `titles.py`의 제목 효과(12월 27일 추가) | 사용자가 저장해 준 designerstory.tistory.com 글 5개(카메라, 손글씨, 라인따라 텍스트, 선을 따라가는 도형, 자주 쓰는 효과)와 잘 알려진 After Effects 기능에서 골랐습니다. 리눅스 시험만 통과했습니다. |
 | 새로 만든 효과(설계도 스캔, 배경 질주, 비트 타코미터, 워프 등) | 어느 것이 마음에 드는지 답이 없습니다. |
 | 후미등·휠 전환의 자동 위치 찾기 | 실제 부품 모델은 PC에만 있어 가짜 결과로 시험했습니다. |
 
@@ -74,7 +78,7 @@
 | 자동 컷 배치, 영상 출력 | `sequence.py`, `engine.py`(`plan`, `Composer`, `run`, `load_audio`) |
 | 타임라인 자료와 화면 | `timeline.py`(자료 검사 `clean`), `timeline_ui.py`(화면), `timeline_player.py`(재생) |
 | 효과 이름·묶음·계산 | `effects.py`, 고르는 화면 `effect_picker.py`, 구간별 `range_ui.py` |
-| 창작·전환 효과 | `carzoom.py`(차 확대), `partcut.py`와 `spot_ui.py`(후미등·휠), `reveal.py`(색 전후, 설계도), `drive.py`(배경 질주, 타코미터), `warps.py`(워프) |
+| 창작·전환 효과 | `carzoom.py`(차 확대), `partcut.py`와 `spot_ui.py`(후미등·휠), `reveal.py`(색 전후, 설계도), `drive.py`(배경 질주, 타코미터), `warps.py`(워프), `aefx.py`(After Effects 방식: 거울 타일, 만화경, 빛 훑기, 잔상, 조각 전환, 페이지 넘김) |
 | 차량 부위 점등 | `parts.py`, `part_ui.py`, `pulse.py`, `car_ai.py` |
 | 자동 작곡과 장르 | `music.py`(장르표 `PRESETS`), `cyber.py`, `calm.py`, `vocal.py`(목소리 반복), `tune.py`, `recommend.py` |
 | 여러 음악, 효과음 | `layers.py`, `music_ui.py`, `sfx.py`, `sfx_ui.py` |

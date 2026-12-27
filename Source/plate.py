@@ -1,0 +1,283 @@
+"""Own text on the licence plate of the car. The plate is found by a small model on this PC and the text follows it.
+
+The model comes from ankandrew/open-image-models (MIT licence) and is downloaded once into BeatCut-AI.
+Settings: tl['plate'] = list of dict(file, text, style, least). file '' = all videos, a row with its own file goes first.
+"""
+import math,sys,threading
+from collections import OrderedDict
+from pathlib import Path
+import cv2 as cv
+import numpy as np
+from PIL import Image,ImageDraw,ImageFont
+import car_ai,parts,quality,titles
+
+FILE=quality.HOME/'models'/'plate-yolov9t-640.onnx'
+URL='https://github.com/ankandrew/open-image-models/releases/download/assets/yolo-v9-t-640-license-plates-end2end.onnx'
+HASH='c3c1026ca7d0585dd88084d68182dd897113712fa734ae1557ca70174440c076'
+SIZE=640
+# Background and letter colours in BGR. None = the colours of the real plate.
+STYLES={'원래 번호판 색':None,'흰색':((238,240,240),(28,24,22)),'노란색 (영업용)':((40,190,250),(28,24,22)),'연두색 (법인)':((120,235,190),(28,24,22)),
+        '하늘색 (전기차)':((235,205,150),(28,24,22)),'초록색 (옛날)':((78,104,30),(240,240,240)),'검은색':((26,24,24),(236,238,238))}
+DEFAULT=dict(file='',text='',style='원래 번호판 색',least=12)
+LEAST=(4,50)       # smallest plate that gets the text, in % of the visible picture width
+LONGEST=16
+_session=None;_failed=''
+_lock=threading.Lock();_work=threading.Lock();_tracks=OrderedDict()   # finished tracks, so moving a slider does not search again
+
+def clean(rows):
+    """Safe copy of saved settings."""
+    out=[];seen=set()
+    for r in rows if isinstance(rows,list) else []:
+        if not isinstance(r,dict) or not isinstance(r.get('file'),str) or r['file'] in seen or not isinstance(r.get('text'),str):continue
+        least=r.get('least');seen.add(r['file'])
+        out.append(dict(file=r['file'],text=' '.join(r['text'].split())[:LONGEST],style=r['style'] if r.get('style') in STYLES else DEFAULT['style'],
+                        least=max(LEAST[0],min(LEAST[1],least)) if type(least)==int else DEFAULT['least']))
+    return out
+
+def chosen(tl,file):
+    """Settings for a video. Its own row goes before the row for all videos."""
+    rows=tl.get('plate') or [];return next((r for f in (str(file),'') for r in rows if r['file']==f),None)
+
+def active(tl,file):
+    r=chosen(tl,file);return r if r and r['text'].strip() else None
+
+def session(check=lambda:None):
+    """The loaded model. Raises ValueError with the reason when it cannot be used."""
+    global _session,_failed
+    with _lock:
+        if _failed:raise ValueError(_failed)   # tried once per program start
+        if _session is None:
+            try:
+                if not FILE.is_file():quality.fetch(URL,HASH,FILE,lambda *a:None,check)
+                if car_ai.LIB not in sys.path:sys.path.append(car_ai.LIB)
+                import onnxruntime as ort
+                opt=ort.SessionOptions();opt.intra_op_num_threads=4
+                _session=ort.InferenceSession(str(FILE),opt,providers=['CPUExecutionProvider'])
+            except InterruptedError:raise
+            except Exception as ex:
+                _failed='번호판 인식 모델을 쓸 수 없습니다. '+str(ex)[:90];raise ValueError(_failed) from ex
+    return _session
+
+# ---- finding the plate in one picture
+def detect(img,model,sure=.35):
+    """Boxes of all plates: left, top, right, bottom in pixels."""
+    h,w=img.shape[:2];r=SIZE/max(w,h);a,b=round(w*r),round(h*r);x,y=(SIZE-a)//2,(SIZE-b)//2
+    box=np.full((SIZE,SIZE,3),114,np.uint8);box[y:y+b,x:x+a]=cv.resize(img,(a,b),interpolation=cv.INTER_AREA if r<1 else cv.INTER_LINEAR)
+    rows=model.run(None,{model.get_inputs()[0].name:cv.dnn.blobFromImage(box,1/255,swapRB=True)})[0]
+    out=(rows[rows[:,6]>sure][:,1:5]-[x,y,x,y])/r
+    return [q for q in np.clip(out,0,[w,h,w,h]) if q[2]-q[0]>7 and q[3]-q[1]>3]
+
+def ordered(q):
+    """Corners in the order top left, top right, bottom right, bottom left."""
+    q=np.asarray(q,np.float32).reshape(4,2);c=q.mean(0);q=q[np.argsort(np.arctan2(*(q-c).T[::-1]))]
+    return np.roll(q,-int(np.argmin(q.sum(1))),0)
+
+def overlap(a,b):
+    """Shared part of two boxes, 0 to 1."""
+    w=min(a[2],b[2])-max(a[0],b[0]);h=min(a[3],b[3])-max(a[1],b[1])
+    if w<=0 or h<=0:return 0.
+    s=w*h;return s/((a[2]-a[0])*(a[3]-a[1])+(b[2]-b[0])*(b[3]-b[1])-s)
+
+def bounds(q):return [*q.min(0),*q.max(0)]
+
+def corners(img,box):
+    """Four corners of a plate inside its box, and how far to trust them (0 to 1)."""
+    H,W=img.shape[:2];w,h=box[2]-box[0],box[3]-box[1];pad=max(3,h*.22)
+    u,v=max(0,int(box[0]-pad)),max(0,int(box[1]-pad));U,V=min(W,int(box[2]+pad)+1),min(H,int(box[3]+pad)+1)
+    r=max(.2,min(6,120/h));crop=cv.resize(img[v:V,u:U],None,fx=r,fy=r,interpolation=cv.INTER_AREA if r<1 else cv.INTER_CUBIC)
+    want=(np.array(box)-[u,v,u,v])*r;gray=cv.GaussianBlur(cv.cvtColor(crop,cv.COLOR_BGR2GRAY),(5,5),0);sat=cv.cvtColor(crop,cv.COLOR_BGR2HSV)[:,:,1]
+    x0,y0,x1,y1=want.astype(int);inner=gray[max(0,y0):y1,max(0,x0):x1]
+    if inner.size<40:return ordered([[box[0],box[1]],[box[2],box[1]],[box[2],box[3]],[box[0],box[3]]]),.1
+    level=cv.threshold(inner,0,255,cv.THRESH_BINARY+cv.THRESH_OTSU)[0];best=None;glue=cv.getStructuringElement(cv.MORPH_RECT,(5,5))
+    masks=[gray>level,gray>level*.8+51,gray>level*1.25,gray<=level]
+    if np.median(sat[max(0,y0):y1,max(0,x0):x1])>70:masks.append(sat>60)
+    for m in masks:
+        for n in (0,1):
+            q=m.astype(np.uint8)*255
+            if n:q=cv.morphologyEx(q,cv.MORPH_OPEN,glue)   # cut thin bridges to a bright bumper
+            for c in cv.findContours(q,cv.RETR_EXTERNAL,cv.CHAIN_APPROX_SIMPLE)[0]:
+                hull=cv.convexHull(c);area=cv.contourArea(hull)
+                if area<.45*(want[2]-want[0])*(want[3]-want[1]):continue
+                for e in (.02,.035,.05):
+                    p=cv.approxPolyDP(hull,e*cv.arcLength(hull,True),True)
+                    if len(p)==4:break
+                p=ordered(p if len(p)==4 else cv.boxPoints(cv.minAreaRect(hull)));fill=area/max(1,cv.contourArea(p));s=overlap(bounds(p),want)*min(fill,1/max(fill,.01))
+                if best is None or s>best[0]:best=s,p
+    if best and best[0]>.8:return (best[1]/r+[u,v]).astype(np.float32),min(1.,best[0]**2)
+    # No clear edge, for example a white plate on a white car: follow the line of the letters.
+    tops=[];ends=[]
+    dark=cv.adaptiveThreshold(gray,255,cv.ADAPTIVE_THRESH_MEAN_C,cv.THRESH_BINARY_INV,51,9)
+    n,_,stat,_=cv.connectedComponentsWithStats(dark)
+    for x,y,a,b,s in stat[1:]:
+        if .3*(y1-y0)<b<.95*(y1-y0) and a<b*1.3 and x>=x0-3 and x+a<=x1+3:tops.append((x+a/2,y));ends.append((x+a/2,y+b))
+    slope=0
+    if len(tops)>=4 and np.ptp([t[0] for t in tops])>.35*(x1-x0):slope=float(np.median([np.polyfit(*np.array(k).T,1)[0] for k in (tops,ends)]))
+    slope=slope if abs(slope)<.6 else 0;w,h=want[2]-want[0],want[3]-want[1];drop=slope*w;t=max(h*.45,h-abs(drop));up=max(0,-drop);p=np.float32([[0,up],[w,up+drop],[w,up+drop+t],[0,up+t]])
+    p[:,1]*=h/max(1,np.ptp(p[:,1]));p,sure=snap(gray,p+want[:2]);return (p/r+[u,v]).astype(np.float32),.25+.45*sure
+
+def straight(at,strength,reach):
+    """Line position = a*t+b through the strongest edges of one side. at: positions, strength: pixels of edge per position."""
+    n=len(strength);t=np.linspace(-1,1,n);best=(0,0.,0.)
+    top=np.argsort(-strength,1)[:,:3];first=[(i,int(j)) for i in range(0,n//2,2) for j in top[i]];last=[(i,int(j)) for i in range(n//2,n,2) for j in top[i]]
+    for i,j in first:
+        for k,l in last:
+            a=(at[l]-at[j])/(t[k]-t[i]);b=at[j]-a*t[i]
+            if abs(a)>reach*.8 or abs(b)>reach:continue
+            pos=np.rint((a*t+b-at[0])/(at[1]-at[0])).astype(int);ok=(pos>=1)&(pos<len(at)-1)
+            if ok.mean()<.8:continue
+            row=np.arange(n)[ok];v=np.minimum(np.maximum(np.maximum(strength[row,pos[ok]],strength[row,pos[ok]-1]),strength[row,pos[ok]+1]),60).sum()/n*(1-.25*abs(b)/reach)
+            if v>best[0]:best=v,a,b
+    return best
+
+def snap(gray,q):
+    """Move each side of a rough outline onto the nearest long straight edge. Returns the corners and how clear the edges are."""
+    q=np.asarray(q,np.float32);high=(np.linalg.norm(q[3]-q[0])+np.linalg.norm(q[2]-q[1]))/2;reach=high*.3;lines=[];clear=[];at=np.arange(-reach,reach+1,1.)
+    for i in range(4):
+        a,b=q[i],q[(i+1)%4];d=b-a;long=np.linalg.norm(d);d=d/max(long,1);out=np.float32([d[1],-d[0]]);t=np.linspace(.06,.94,28)
+        xy=(a+np.outer(t*long,d))[:,None]+at[None,:,None]*out;f=cv.remap(gray,xy.astype(np.float32),None,cv.INTER_LINEAR,borderMode=cv.BORDER_REPLICATE).astype(np.float32)
+        g=np.abs(cv.Sobel(f,cv.CV_32F,1,0,ksize=3))/8*2;v,m,c=straight(at,g,reach);end=a+d*long*np.array([.06,.94])[:,None]
+        lines.append((end[0]+out*(c-m),end[1]+out*(c+m)));clear.append(v)
+    # A plate has parallel ends. When one end follows a shadow instead, it takes the direction of the clearer one.
+    way=[(b-a)/max(1e-6,np.linalg.norm(b-a)) for a,b in lines]
+    if abs(way[1]@way[3])<.978:
+        good,bad=(1,3) if clear[1]>clear[3] else (3,1);a,b=lines[bad];mid=(a+b)/2;lines[bad]=(mid+way[good]*high/2,mid-way[good]*high/2);clear[bad]*=.5
+    pts=[]
+    for i in range(4):
+        (a,b),(c,d)=lines[i-1],lines[i];u,v=b-a,d-c;k=u[0]*v[1]-u[1]*v[0]
+        if abs(k)<1e-6:return q,0.
+        pts.append(a+u*((c-a)[0]*v[1]-(c-a)[1]*v[0])/k)
+    p=np.float32(pts);same=overlap(bounds(p),bounds(q));return (p,min(1.,min(clear)/18)) if same>.55 and cv.isContourConvex(p) else (q,0.)
+
+def paint_of(img,q):
+    """Background and letter colour of the real plate."""
+    p=cv.warpPerspective(img,cv.getPerspectiveTransform(q.astype(np.float32),np.float32([[0,0],[96,0],[96,24],[0,24]])),(96,24),flags=cv.INTER_AREA)[3:-3,5:-5].reshape(-1,3)
+    y=p@np.float32([.114,.587,.299]);lo,mid,hi=np.percentile(y,(6,50,94));bright=hi-mid<mid-lo   # letters cover less than half of a plate
+    back=p[np.abs(y-mid)<=max(6,(hi-lo)*.18)].mean(0);ink=p[y<=lo].mean(0) if bright else p[y>=hi].mean(0)
+    return np.concatenate([back,ink,p[y>=hi].mean(0)])
+
+# ---- following it through a clip
+class Track:
+    """Place of the main plate in the source frames start to end. at(k) gives corners (0 to 1), strength and colours, or None."""
+    def __init__(self,path,start,end,check=lambda:None):
+        model=session(check);self.start=start;self.rows=[];cap=cv.VideoCapture(str(path))
+        try:
+            cap.set(cv.CAP_PROP_POS_FRAMES,start);fps=cap.get(cv.CAP_PROP_FPS) or 30;step=max(1,round(fps/8));poly=prev=None;miss=0;chain=0
+            seen=[];moves=[];chains=[];sizes=[]   # measurements, movement from the frame before, and unbroken stretches
+            for k in range(end-start+1):
+                check();ok,f=cap.read()
+                if not ok:break
+                H,W=f.shape[:2];r=min(1,960/max(W,H));gray=cv.cvtColor(cv.resize(f,(round(W*r),round(H*r)),interpolation=cv.INTER_AREA) if r<1 else f,cv.COLOR_BGR2GRAY);m=None
+                if poly is not None:
+                    m=shift(prev,gray,poly*r)
+                    if m is not None:m[:2,2]/=r;poly=cv.transform(poly[None],m[:2])[0]
+                if k%step==0 or poly is not None and m is None:
+                    found=detect(f,model);best=None
+                    if found:
+                        big=max(found,key=lambda b:(b[2]-b[0])*(b[3]-b[1]));best=big
+                        if poly is not None:
+                            # Stay with the same car, unless a much larger plate comes in.
+                            same=max(found,key=lambda b:overlap(b,bounds(poly)));own=bounds(poly)
+                            if overlap(same,own)>.15 and (big[2]-big[0])<1.8*(same[2]-same[0]):best=same
+                            elif m is not None and (big[2]-big[0])<1.8*(own[2]-own[0]):best=None
+                    if best is not None:
+                        q,trust=corners(f,best)
+                        if poly is None or m is None or overlap(best,bounds(poly))<=.15:chain+=1;m=None
+                        poly=q;miss=0;seen.append((k,q,trust,paint_of(f,q)))
+                    else:
+                        miss+=1
+                        if miss>3 or m is None:poly=None;m=None
+                moves.append(m);chains.append(chain if poly is not None else -k-1);prev=gray;sizes=[W,H]
+        finally:cap.release()
+        self.found=bool(seen)
+        if seen:self.smooth(seen,moves,chains,np.float32(sizes),step,fps)
+    def smooth(self,seen,moves,chains,size,step,fps):
+        """Average the measurements near each frame after moving them there. This stops the text from trembling."""
+        # Letters are darker than the plate, or lighter, for the whole clip. A few dark pictures do not change that.
+        gray=np.float32([.114,.587,.299]);dark=sum(t if c[:3]@gray>=c[3:6]@gray else -t for *_,t,c in seen)>=0
+        seen=[(j,q,t,c if (c[:3]@gray>=c[3:6]@gray)==dark else np.concatenate([c[3:6],c[:3],c[6:]])) for j,q,t,c in seen]
+        n=len(moves);whole=[np.eye(3)]
+        for m in moves[1:]:whole.append((m if m is not None else np.eye(3))@whole[-1])
+        reach=max(step*2,round(fps*.22));rows=[None]*n
+        for k in range(n):
+            near=[(j,q,t,c) for j,q,t,c in seen if abs(j-k)<=reach and chains[j]==chains[k]]
+            if not near:continue
+            gap=min(abs(j-k) for j,*_ in near);w=np.array([t*math.exp(-((j-k)/(reach*.6))**2) for j,_,t,_ in near]);w/=w.sum();base=whole[k]
+            q=sum(a*cv.perspectiveTransform(q[None].astype(np.float64),base@np.linalg.inv(whole[j]))[0] for a,(j,q,_,_) in zip(w,near))
+            rows[k]=[q/size,np.clip(1.6-gap/reach,0,1),sum(a*c for a,(*_,c) in zip(w,near))]
+        self.rows=rows
+        # One shape for the letters in the whole clip, else they would breathe.
+        e=[(np.linalg.norm((r[0][1]-r[0][0])*size)+np.linalg.norm((r[0][2]-r[0][3])*size))/max(1,np.linalg.norm((r[0][3]-r[0][0])*size)+np.linalg.norm((r[0][2]-r[0][1])*size)) for r in rows if r]
+        self.shape=float(np.clip(np.percentile(e,75),1.2,5.6));self.size=size
+        self.wide=[np.ptp(r[0][:,0])*size[0]/min(size[0],size[1]*9/16) if r else 0 for r in rows]   # share of the picture width a viewer sees
+    def at(self,k,least=0):
+        k-=self.start
+        if not self.found or not 0<=k<len(self.rows) or self.rows[k] is None:return None
+        q,a,c=self.rows[k];a*=float(np.clip((self.wide[k]*100/least-.94)/.12,0,1)) if least else 1   # comes in softly when the plate becomes large enough
+        near=[self.rows[j] for j in (k-1,k+1) if 0<=j<len(self.rows) and self.rows[j]]
+        go=(near[-1][0].mean(0)-near[0][0].mean(0))/2 if len(near)==2 else np.zeros(2)
+        return (q,a,c,go) if a>.01 else None
+
+def shift(prev,cur,poly):
+    """Movement of the picture around the plate as a 3x3 matrix, or None when it cannot be followed."""
+    mask=np.zeros_like(prev);cv.fillPoly(mask,[np.rint(poly).astype(np.int32)],255);mask=cv.dilate(mask,np.ones((13,13),np.uint8))
+    p=cv.goodFeaturesToTrack(prev,80,.01,3,mask=mask)
+    if p is None or len(p)<5:return None
+    q,ok,err=cv.calcOpticalFlowPyrLK(prev,cur,p,None,winSize=(21,21),maxLevel=4);use=(ok.ravel()>0)&(err.ravel()<34)
+    if use.sum()<5:return None
+    m,good=cv.estimateAffinePartial2D(p[use],q[use],ransacReprojThreshold=2.)
+    if m is None or good.sum()<max(5,use.sum()*.45) or not .8<np.linalg.norm(m[0,:2])<1.25:return None
+    return np.vstack([m,[0,0,1]])
+
+def track(path,start,frames,check=lambda:None,wait=True):
+    """Track of a clip. wait=False only returns a finished one."""
+    p=Path(path);key=str(p),p.stat().st_mtime_ns,start,frames
+    if key in _tracks:_tracks.move_to_end(key);return _tracks[key]
+    if not wait:return None
+    # The preview and the player may want the same clip at once. One searches, the other waits.
+    while not _work.acquire(timeout=.1):check()
+    try:
+        if key not in _tracks:
+            _tracks[key]=Track(path,start,start+frames-1,check)
+            while len(_tracks)>60:_tracks.popitem(last=False)
+        return _tracks[key]
+    finally:_work.release()
+
+# ---- drawing
+def texture(text,shape,back,ink):
+    """Flat plate with the text, 160 pixels high, and its soft outline."""
+    H=160;W=round(H*shape);s=2;pic=Image.new('RGB',(W*s,H*s),tuple(int(v) for v in back[::-1]));d=ImageDraw.Draw(pic);ink=tuple(int(v) for v in ink[::-1])
+    d.rounded_rectangle((5*s,5*s,(W-5)*s,(H-5)*s),14*s,outline=ink,width=4*s)
+    f=ImageFont.truetype(titles.font_file('맑은 고딕 굵게',text),200*s);x,y,X,Y=f.getbbox(text);q=Image.new('L',(X-x+4,Y-y+4));ImageDraw.Draw(q).text((2-x,2-y),text,font=f,fill=255)
+    # The letters fill the plate. They may become narrower or a little wider, as on real plates.
+    room=(W-44)*s,(H-50)*s;h=room[1];w=q.width*h/q.height;squeeze=min(1.25,room[0]/w)
+    if squeeze<.6:h=h*squeeze/.6;squeeze=.6
+    w=max(1,round(q.width*h/q.height*squeeze));q=q.resize((w,max(1,round(h))),Image.LANCZOS)
+    pic.paste(Image.new('RGB',q.size,ink),((W*s-w)//2,(H*s-q.height)//2),q)
+    a=Image.new('L',pic.size);ImageDraw.Draw(a).rounded_rectangle((0,0,W*s-1,H*s-1),18*s,fill=255)
+    return [np.asarray(k.resize((W,H),Image.LANCZOS)) for k in (pic,a)]
+
+def draw(img,place,cfg,shape,cache):
+    """Put the text on the plate in a source frame."""
+    if place is None:return img
+    q,alpha,tone,go=place;H,W=img.shape[:2];q=(q*[W,H]).astype(np.float32);c=q.mean(0);q=c+(q-c)*np.float32([1.05,1.12])   # hides the old edge
+    back,ink,white=tone[:3],tone[3:6],tone[6:];style=STYLES[cfg['style']]
+    if style:
+        # A chosen colour gets the light of the scene, so it is not brighter at night.
+        light=float(np.clip(white.max()/235,.12,1.05));back,ink=(np.clip(np.float32(k)*light,0,255) for k in style)
+    elif np.abs(back-ink).max()<45:ink=back*.25 if back.mean()>70 else np.clip(back+110,0,255)   # keep the text readable
+    key=cfg['text'],cfg['style'],tuple(np.rint(back/6)),tuple(np.rint(ink/6))
+    if key not in cache:
+        cache[key]=texture(cfg['text'],shape,back,ink)
+        while len(cache)>40:cache.pop(next(iter(cache)))
+    pic,mask=cache[key];pic=pic[:,:,::-1]
+    tall=max(np.linalg.norm(q[3]-q[0]),np.linalg.norm(q[2]-q[1]));r=min(1,tall*1.5/len(pic))
+    if r<1:pic,mask=(cv.resize(k,None,fx=r,fy=r,interpolation=cv.INTER_AREA) for k in (pic,mask))
+    move=go*[W,H]*.4;move*=min(1,.3*float(np.ptp(q[:,0]))/max(1e-6,float(np.hypot(*move))));far=float(np.hypot(*move));pad=int(6+far);u,v=np.maximum(0,np.floor(q.min(0)).astype(int)-pad);U,V=np.minimum([W,H],np.ceil(q.max(0)).astype(int)+pad)
+    if U-u<2 or V-v<2:return img
+    h,w=mask.shape;m=cv.getPerspectiveTransform(np.float32([[0,0],[w,0],[w,h],[0,h]]),q-np.float32([u,v]));area=(int(U-u),int(V-v))
+    pic=cv.warpPerspective(np.ascontiguousarray(pic),m,area,flags=cv.INTER_LINEAR,borderMode=cv.BORDER_REPLICATE);mask=cv.warpPerspective(np.ascontiguousarray(mask),m,area,flags=cv.INTER_LINEAR)
+    if far>2:
+        # The text gets the same motion blur as the car.
+        n=int(far)|1;line=np.zeros((n,n),np.float32);d=move/far*(n//2);cv.line(line,tuple(int(round(n//2-t)) for t in d),tuple(int(round(n//2+t)) for t in d),1.);line/=line.sum()
+        pic,mask=cv.filter2D(pic,-1,line,borderType=cv.BORDER_REPLICATE),cv.filter2D(mask,-1,line)
+    a=(mask.astype(np.float32)*(alpha/255))[:,:,None];out=img.copy();out[v:V,u:U]=np.rint(out[v:V,u:U]*(1-a)+pic*a).astype(np.uint8);return out

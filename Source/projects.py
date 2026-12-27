@@ -67,6 +67,8 @@ def paths(state,folder,loading=False):
         for shot in d['timeline']['shots']:shot['file']=path(shot['file'])
         d['timeline']['audio']=path(d['timeline']['audio'])
         for row in d['timeline'].get('layers',[]):row['file']=path(row['file'])
+        for row in d['timeline'].get('plate',[]):
+            if row['file']:row['file']=path(row['file'])
         for row in d['timeline'].get('sounds',[]):
             if not row['sound'].startswith('*'):row['sound']=path(row['sound'])
     d['edit']['out']=str(folder/'Exports') if loading else 'Exports'

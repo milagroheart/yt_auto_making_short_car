@@ -1,6 +1,6 @@
 """Beat aligned shot selection. Indices refer to rows, including duplicate imports."""
 from collections import Counter
-import random
+import random,scenes
 from music import Path,np,cv
 
 MODES_ORDER=['순차','랜덤','AI 자동']
@@ -55,6 +55,16 @@ def arrange(o,info,cuts,x,rate,log,check):
         for j,p in enumerate(files):
             check();log(f'장면 분석 {j+1}/{len(files)}')
             if p not in bank:bank[p]=inspect_video(p,info[j],net,check)
+    # Where a car can be seen in each video. Without the model the arrangement works as before.
+    cars={}
+    if o.get('cars',True):
+        for j,p in enumerate(files):
+            if p in cars:continue
+            check();log(f'자동차 장면 찾기 {j+1}/{len(files)}')
+            try:cars[p]=scenes.search(p,info[j],check)
+            except InterruptedError:raise
+            except Exception:cars[p]=None
+            if cars[p] is None:log('자동차 인식을 쓸 수 없어 기존 방식으로 배치합니다.');cars={};break
     energy=[]
     for a,b in zip(cuts,cuts[1:]):
         t=int(a*rate/fps);energy.append(float(np.mean(x[t:min(t+rate//5,int(b*rate/fps))]**2)))
@@ -74,7 +84,8 @@ def arrange(o,info,cuts,x,rate,log,check):
             if candidates:
                 def score(s):
                     pos,img,q,m=s
-                    return q+.9*(1-abs(m-target))-.65*visits[path,pos]
+                    seen=float(np.interp(pos,scenes.places(info[i]),cars[path])) if cars.get(path) else 0
+                    return q+.9*(1-abs(m-target))-.65*visits[path,pos]+.9*seen
                 shot=max(candidates,key=score) if ai else candidates[0]
                 if ci==0 and first is not None:shot=candidates[0]
                 if ci==total-1 and last is not None:shot=candidates[-1]
@@ -95,13 +106,18 @@ def arrange(o,info,cuts,x,rate,log,check):
         if pin is None:used[i]+=1
         prev=files[i];prev_sig=sig;visits[prev,center]+=1
         plan.append((i,center))
-    totals=Counter(i for i,_ in plan);seen=Counter();result=[]
+    totals=Counter(i for i,_ in plan);seen=Counter();result=[];shown={}
     for ci,(i,center) in enumerate(plan):
         srcfps,n=info[i];span=min(n,max(1,round((cuts[ci+1]-cuts[ci])*srcfps/fps)))
         start=round((n-span)*seen[i]/max(1,totals[i]-1))
         if ai:start=max(0,min(n-span,center-span//2))
+        good=scenes.starts(cars.get(files[i]),info[i],span)
+        if good:
+            # Stay in the parts with a car. The AI takes the part closest to its choice that was shown least, the other modes still go from front to back.
+            start=min(good,key=lambda a:(sum(abs(a-q)<span for q in shown.get(files[i],())),abs(a-start))) if ai else good[round((len(good)-1)*seen[i]/max(1,totals[i]-1))]
         if ci==total-1 and last is not None:start=n-span
         if ci==0 and first is not None:start=0
         result.append(dict(index=i,file=Path(files[i]).name,start=int(start),frames=span))
+        shown.setdefault(files[i],[]).append(start)
         seen[i]+=1
     return result

@@ -1,23 +1,23 @@
 import cv2 as cv
 import numpy as np
-import math, time, car_ai, reveal, warps
+import math, time, aefx, car_ai, reveal, warps
 from functools import lru_cache
 
 GROUPS_UI={
  '비트':('카메라 흔들림','글리치','RGB 분리','충격파','반전 플래시','좌우 스윙','회전','배경 질주','비트 타코미터','좌우 반전'),
- '전환':('모션 블러','줌 블러','방사형 블러','휩 팬','차 확대 전환','후미등 전환','휠 전환','속도 램프','워프 전환'),
- '워프':('소용돌이','블랙홀','늘이기','젤리','거울 터널','어안 렌즈','물결'),
- '색감':('비네팅','필름 그레인','할레이션','듀오톤 블루·레드','듀오톤 퍼플·옐로','네온 컬러','빛 번짐','흑백 펄스','색 전후'),
+ '전환':('모션 블러','줌 블러','방사형 블러','휩 팬','차 확대 전환','후미등 전환','휠 전환','속도 램프','워프 전환','조각 전환','페이지 넘김'),
+ '워프':('소용돌이','블랙홀','늘이기','젤리','거울 터널','어안 렌즈','물결','거울 타일','만화경','잔상'),
+ '색감':('비네팅','필름 그레인','할레이션','듀오톤 블루·레드','듀오톤 퍼플·옐로','네온 컬러','빛 번짐','흑백 펄스','색 전후','빛 훑기'),
  '레트로 · 그림':('VHS','스톱모션','그림 느낌','실루엣','설계도 스캔')}
 # Saved files keep this order, and effects are drawn in it.
-NAMES=('색 전후','설계도 스캔','배경 질주','물결','RGB 분리','줌 블러','방사형 블러','좌우 스윙','회전','빛 번짐','흑백 펄스','네온 컬러','반전 플래시','좌우 반전',
- '카메라 흔들림','글리치','충격파','어안 렌즈','모션 블러','휩 팬','차 확대 전환','후미등 전환','휠 전환','속도 램프','워프 전환','소용돌이','블랙홀','늘이기','젤리','거울 터널','스톱모션',
+NAMES=('색 전후','설계도 스캔','배경 질주','물결','RGB 분리','줌 블러','방사형 블러','좌우 스윙','회전','빛 번짐','빛 훑기','흑백 펄스','네온 컬러','반전 플래시','좌우 반전',
+ '카메라 흔들림','글리치','충격파','어안 렌즈','모션 블러','휩 팬','차 확대 전환','후미등 전환','휠 전환','속도 램프','워프 전환','소용돌이','블랙홀','늘이기','젤리','거울 터널','거울 타일','만화경','잔상','조각 전환','페이지 넘김','스톱모션',
  '할레이션','듀오톤 블루·레드','듀오톤 퍼플·옐로','비네팅','필름 그레인','VHS','그림 느낌','실루엣','비트 타코미터')
-ALWAYS=('워프 전환','색 전후','설계도 스캔','후미등 전환','휠 전환','비트 타코미터','비네팅','필름 그레인','할레이션','듀오톤 블루·레드','듀오톤 퍼플·옐로','VHS','스톱모션','모션 블러','휩 팬','차 확대 전환','속도 램프','그림 느낌','실루엣')
+ALWAYS=('워프 전환','조각 전환','페이지 넘김','잔상','색 전후','설계도 스캔','후미등 전환','휠 전환','비트 타코미터','비네팅','필름 그레인','할레이션','듀오톤 블루·레드','듀오톤 퍼플·옐로','VHS','스톱모션','모션 블러','휩 팬','차 확대 전환','속도 램프','그림 느낌','실루엣')
 NO_POWER=('좌우 반전',)
-CUT_ONLY=('휩 팬','워프 전환','차 확대 전환','후미등 전환','휠 전환','속도 램프','색 전후','설계도 스캔')
+CUT_ONLY=('휩 팬','워프 전환','조각 전환','페이지 넘김','차 확대 전환','후미등 전환','휠 전환','속도 램프','색 전후','설계도 스캔')
 # Drawn only on the timeline, because they need the clips around them or the whole picture.
-TIMELINE=CUT_ONLY+('배경 질주','비트 타코미터')
+TIMELINE=CUT_ONLY+('잔상','배경 질주','비트 타코미터')
 RANGED=tuple(k for k in NAMES if k not in CUT_ONLY)   # effects that can cover part of a clip
 MOST=24   # ranges in one clip
 COLORS=('light','contrast','rich','warm','sharp')   # colour sliders, -100 to 100
@@ -151,6 +151,7 @@ def hit(img,cfg,beat,dt,t=None):
             m=cv.getRotationMatrix2D((w/2,h/2),a*2.2*turn,1+.09*a);m[:,2]+=[dx,dy]
             img=cv.warpAffine(img,m,(w,h),borderMode=cv.BORDER_REFLECT_101)
     if any(k in names for k in warps.BEAT):img=warps.apply(img,names,level,beat,dt,t)
+    if any(k in names for k in aefx.BEAT):img=aefx.apply(img,names,level,beat,dt,t,cfg.get('age'))
     if '어안 렌즈' in names:
         a=level('어안 렌즈')*math.exp(-5*dt)
         if a>.02:img=warp(img,a)
@@ -364,7 +365,7 @@ def trail(cfg):
 def peek(cfg):
     """Seconds after a beat where a still picture shows the effect best."""
     # Half way through a change from grey or from a drawing says more than its first picture.
-    return .1 if '충격파' in cfg['names'] else .5 if any(k in cfg['names'] for k in reveal.NAMES) else 0
+    return .1 if '충격파' in cfg['names'] else .25 if aefx.SWEEP in cfg['names'] else .5 if any(k in cfg['names'] for k in reveal.NAMES) else 0
 
 def spin(img,angle):
     """Smear in circles around the centre, over this many degrees. The centre stays sharp."""

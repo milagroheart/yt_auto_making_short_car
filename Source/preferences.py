@@ -50,7 +50,7 @@ def restore(a,d):
     a.extra_en.set(audio['extra_en'] if isinstance(audio.get('extra_en'),str) else '')
     a.manual_style=d.get('manual') is True
     if d.get('order') in MODES_ORDER:a.order=d['order']
-    a.exclusive=d.get('exclusive') is not False;a.avoid=d.get('avoid') is True
+    a.exclusive=d.get('exclusive') is not False;a.avoid=d.get('avoid') is True;a.find_cars=d.get('cars') is not False
     a.split_ratio=min(.98,max(.02,float(d.get('split',.58))))
     for k,v in d.get('search',{}).items():
         if (k in SEARCH and v in SEARCH[k]) or (k=='auto' and type(v)==bool) or (k=='term' and isinstance(v,str)):
@@ -61,6 +61,7 @@ def restore(a,d):
     if isinstance(view,dict):
         for k in ('panel','wide','strip'):
             if type(view.get(k))==float and 0<view[k]<1:a.tl_view[k]=view[k]
+        if type(view.get('other')) in (bool,str):a.tl_view['other']=view['other']   # video for new clips: automatic, the same one, or a path
         if type(view.get('max'))==bool and 'split' not in view:a.tl_view['max']=view['max']
     a.fx=effects.clean(d.get('fx'));rows=d.get('fx_rows',[])
     if not isinstance(rows,list):rows=[]

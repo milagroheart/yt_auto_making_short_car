@@ -17,7 +17,7 @@ class TitleBox(tk.Frame):
   self.need=[self.button(row,'제목 삭제',self.delete)];self.need[0].pack(side='left',padx=6)
   e=self.entry=tk.Entry(row,textvariable=self.vars['text'],font=(F,13),bg=B,fg=T,insertbackground=T,disabledbackground=P,relief='flat',width=10);e.pack(side='left',fill='x',expand=True,ipady=3);self.need.append(e)
   e.bind('<Return>',lambda ev:win.w.focus_set());self.vars['text'].trace_add('write',self.typed)
-  self.combo(row,'글꼴','font',14);self.combo(row,'모양','look',7)
+  self.combo(row,'글꼴','font',14);self.combo(row,'모양','look',12)
   row=self.line();self.swatches=[]
   tk.Label(row,text='색',font=(F,11),bg=P,fg=M).pack(side='left')
   for c in COLORS:
@@ -37,7 +37,9 @@ class TitleBox(tk.Frame):
     b=self.button(row,s,lambda k=k,d=d:self.nudge(k,d));b.config(repeatdelay=400,repeatinterval=90);b.pack(side='left');self.need.append(b)
     if d<0:tk.Label(row,textvariable=self.edge[k],font=(F,11),width=7,bg=P,fg=T).pack(side='left')
   b=self.button(row,'클립에 맞춤',self.fit);b.pack(side='left',padx=(8,0));self.need.append(b)
-  self.combo(row,'나타나기','enter',13);self.combo(row,'사라지기','leave',14);self.combo(row,'움직임','pulse',12)
+  self.combo(row,'줄 모양','bend',11)   # straight, or along a curve
+  row=self.line()   # the animations have their own line, because their names are long
+  self.combo(row,'나타나기','enter',16);self.combo(row,'사라지기','leave',14);self.combo(row,'움직임','pulse',16)
  def line(self):row=tk.Frame(self,bg=P);row.pack(fill='x',pady=2);return row
  def button(self,p,t,fn):return tk.Button(p,text=t,command=fn,font=(F,10),bg=B,fg=T,activebackground=A,activeforeground=BG,disabledforeground='#66717c',relief='flat',bd=0,padx=7,pady=2,takefocus=0)
  def combo(self,row,text,key,width):
@@ -64,7 +66,7 @@ class TitleBox(tk.Frame):
   """Show the selected title in the preview, after it has fully appeared."""
   r=self.row
   if not r:return
-  w=self.win;k=min((r['a']+r['b'])//2,r['a']+round(w.tl['fps']*titles.IN)+1);a,b=timeline.cuts(w.tl)[w.i:w.i+2]
+  w=self.win;k=(r['a']+r['b'])//2;k=k if r['enter'] in titles.SLOW else min(k,r['a']+round(w.tl['fps']*titles.IN)+1);a,b=timeline.cuts(w.tl)[w.i:w.i+2]
   # A long title is shown over the selected clip, not over the clip where it begins.
   w.peek=max(a,min(b-1,k)) if r['a']<b and r['b']>a else k
  def follow(self,i):

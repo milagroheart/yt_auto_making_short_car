@@ -13,11 +13,12 @@ FULL,BASE,ROW=62,42,30   # height of the only music, of the first of several, an
 
 class MusicLanes:
  def __init__(self,win,area,bar):
-  self.win=win;self.n=0;self.drag=None;self.cache={};self.waves={}
+  self.win=win;self.n=0;self.drag=None;self.back={}   # last part switched on again per row, so a double-click can undo it
+  self.cache={};self.waves={}
   self.names=tk.Canvas(area,width=150,height=FULL,bg=P,highlightthickness=0);self.names.grid(row=3,column=0,sticky='nsew')
   c=self.lanes=win.music=tk.Canvas(area,height=FULL,bg='#151a20',highlightthickness=0,cursor='crosshair');c.grid(row=3,column=1,sticky='ew')
-  self.names.bind('<ButtonPress-1>',lambda e:self.pick(self.row_at(e.y)))
-  c.bind('<ButtonPress-1>',self.press);c.bind('<B1-Motion>',self.motion);c.bind('<ButtonRelease-1>',self.release)
+  self.names.bind('<ButtonPress-1>',lambda e:self.pick(self.row_at(e.y)));self.names.bind('<Double-Button-1>',lambda e:self.flip_all(self.row_at(e.y)))
+  c.bind('<ButtonPress-1>',self.press);c.bind('<B1-Motion>',self.motion);c.bind('<ButtonRelease-1>',self.release);c.bind('<Double-Button-1>',self.flip)
   # Controls of the selected music.
   self.button(bar,'+ 음악 추가',self.add,True).pack(side='left')
   q=self.button(bar,'+ 효과음',win.add_sounds,True);q.config(bg='#ff9f6b');q.pack(side='left',padx=(4,0))
@@ -79,7 +80,7 @@ class MusicLanes:
    except ValueError as ex:bad=Path(f).name+' · '+str(ex)
   if good:
    self.n=have+len(good);w.edit(lambda:w.tl.update(layers=w.tl.get('layers',[])+good))
-   w.msg.set('음악 줄을 끌면 그 구간이 꺼집니다. 꺼진 곳을 끌면 다시 켜집니다.')
+   w.msg.set('음악 줄을 끌면 그 구간이 꺼집니다. 꺼진 곳을 더블클릭하면 다시 켜집니다.')
   if len(files)>layers.MOST-have:w.msg.set(f'음악은 {layers.MOST}개까지 추가할 수 있습니다.')
   elif bad:w.msg.set(bad[:120])
  def delete(self):
@@ -115,11 +116,12 @@ class MusicLanes:
     c.create_polygon(*[p for q in up+down for p in q],fill=color,outline='')
    for a,b in layers.runs(~layers.mask(r['on'],total)) or ([[0,total]] if r['on']==[] else []):
     c.create_rectangle(a*px,top+2,b*px,bottom-2,fill='#0b0e11',outline='#3a444f')
-    if (b-a)*px>34:c.create_text((a+b)*px/2,mid,text='꺼짐',font=(F,9),fill='#8693a0')
+    if (b-a)*px>34:c.create_text((a+b)*px/2,mid,text='꺼짐  ·  더블클릭하면 켜짐' if (b-a)*px>170 else '꺼짐',font=(F,9),fill='#8693a0')
    if n:c.create_line(0,top,width,top,fill='#2c343e')
    lost=n and v is None;name='♪ 음악 · 박자' if n==0 else ('[누락] ' if lost else '')+Path(r['file']).name
    self.names.create_rectangle(0,top+3,5,bottom-3,fill=color,width=0)
-   self.names.create_text(12,mid,anchor='w',text=name if len(name)<19 else name[:17]+'…',font=(F,10,'bold' if n==0 else 'normal'),fill='#ff9d8a' if lost else A if n==self.n else T)
+   quiet=not layers.mask(r['on'],total).any();most=12 if quiet else 19
+   self.names.create_text(12,mid,anchor='w',text=(name if len(name)<most else name[:most-2]+'…')+('  꺼짐' if quiet else ''),font=(F,10,'bold' if n==0 else 'normal'),fill='#ff9d8a' if lost else '#8693a0' if quiet else A if n==self.n else T)
   if len(rows)>1:
    top,bottom=self.span(self.n);self.names.create_rectangle(1,top+1,149,bottom-1,outline=A)
 
@@ -128,6 +130,20 @@ class MusicLanes:
   """Frame under the pointer, pulled to a beat close by."""
   px=self.win.px;k=max(0,min(self.win.total,round(self.lanes.canvasx(e.x)/px)));near=min(self.win.tl['marks'],key=lambda m:abs(m-k))
   return near if abs(near-k)*px<9 else k
+ def flip(self,e):
+  """Double-click: a silent part sounds again. The same place switches off again, elsewhere the clip there does."""
+  w=self.win;k=self.n=self.row_at(e.y);self.drag=None;at=w.frame_at(e.x);r=self.rows[k];m=layers.mask(r['on'],w.total)
+  if not m[at]:
+   # The whole silent part around the pointer.
+   on=np.flatnonzero(m);a=int(on[on<at].max())+1 if (on<at).any() else 0;b=int(on[on>at].min()) if (on>at).any() else w.total;self.back[k]=a,b
+  else:
+   a,b=self.back.get(k,(0,0))
+   if not (a<=at<b<=w.total and m[a:b].all()):n=timeline.at(w.tl,at);a,b=timeline.cuts(w.tl)[n:n+2]
+  self.change(on=layers.paint(r['on'],a,b,not m[at],w.total));fps=w.tl['fps'];w.msg.set(f"{a/fps:.2f}~{b/fps:.2f}초를 {'껐습니다' if m[at] else '켰습니다'}. 다시 더블클릭하면 반대로 바뀝니다.")
+ def flip_all(self,k):
+  """Double-click on the name: the whole music off, or on again."""
+  self.n=k;off=layers.mask(self.rows[k]['on'],self.win.total).any();self.change(on=[] if off else None)
+  self.win.msg.set('이 음악을 모두 껐습니다. 이름을 다시 더블클릭하면 켜집니다.' if off else '이 음악을 모두 켰습니다.')
  def press(self,e):
   w=self.win;w.w.focus_set();k=self.row_at(e.y);at=w.frame_at(e.x);on=bool(layers.mask(self.rows[k]['on'],w.total)[at])
   self.drag=dict(row=k,x=e.x,at=self.frame(e),clip=timeline.at(w.tl,at),on=on,span=None)

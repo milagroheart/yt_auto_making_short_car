@@ -4,7 +4,7 @@ from watermark import Mark
 from sequence import arrange
 from mix_voice import soundtrack
 import timeline
-import layers,titles,quality,carzoom,partcut,reveal,drive,warps,sfx
+import layers,titles,quality,carzoom,plate,partcut,reveal,drive,warps,sfx,aefx
 from music import *
 def read_info(path):
  v=cv.VideoCapture(str(path))
@@ -106,7 +106,7 @@ def finish_audio(o,tl,x):
 class Composer:
  """Draw output frames. The final render and the timeline preview both use this."""
  def __init__(self,o,tl,w,h,a=0,b=None,check=lambda:None,log=lambda s:None):
-  self.o=o;self.tl=tl;self.w=w;self.h=h;self.check=check;self.log=log;self.first=None;self.next=None;self.car=None
+  self.o=o;self.tl=tl;self.w=w;self.h=h;self.check=check;self.log=log;self.first=None;self.next=None;self.car=None;self.plates={};self.told=set()
   self.fps=tl['fps'];self.n=self.fps*tl['duration'];b=self.n if b is None else b
   self.cuts=timeline.cuts(tl);self.grid=timeline.beat_grid(tl['beats'],self.fps,self.n)
   used=self.grid[self.grid<self.n-.19*self.fps];self.lastbeat=used[-1] if len(used) else self.n-1
@@ -127,17 +127,41 @@ class Composer:
    if self.tracks[key].lost:log(self.names[key]+' · 추적이 끊긴 포인트는 이후 숨깁니다.')
  def key(self,shot):return shot['file'],timeline.row_of(self.o['files'],shot)
  def with_lead_in(self,positions):
-  """Motion blur needs earlier frames. When drawing starts inside such a clip, draw a few first."""
+  """Motion blur and echoes need earlier frames. When drawing starts inside such a clip, draw a few first."""
   current=None
   for i in positions:
    ci=timeline.at(self.tl,i)
-   if ci!=current and effects.trail(self.now(ci,i)):
+   if ci!=current and (effects.trail(self.now(ci,i)) or self.echoing(ci)):
     step=max(1,round(self.fps/24))
     for k in range(max(self.cuts[ci],i-5*step),i,step):yield k,False
    current=ci;yield i,True
  def now(self,ci,i):
   """Settings of clip ci at output frame i, with the effect ranges active there."""
   a,b=self.cuts[ci:ci+2];return effects.at_frame(self.configs[ci],i-a,b-a)
+ def echoing(self,ci):
+  """True when the clip shows echoes somewhere, so its pictures must be remembered from the start."""
+  c=self.configs[ci];return aefx.ECHO in c['names'] or any(r['name']==aefx.ECHO for r in c.get('ranges',()))
+ def plated(self,s,f,k):
+  """Source frame k of a clip with the user's text on the licence plate. o['quick'] = only when the plate was found before."""
+  cfg=plate.active(self.tl,s['file'])
+  if not cfg:return f
+  name=Path(s['file']).name
+  try:
+   if s['file'] not in self.told and not self.o.get('quick'):self.told.add(s['file']);self.log(name+' · 번호판 찾는 중')
+   t=plate.track(s['file'],s['start'],s['frames'],self.check,not self.o.get('quick'))
+  except ValueError as ex:
+   if self.o.get('strict'):raise
+   if 'plate' not in self.told:self.told.add('plate');self.log(str(ex)+' 문구 없이 계속합니다.')
+   return f
+  return plate.draw(f,t.at(k,cfg['least']),cfg,t.shape,self.plates) if t and t.found else f
+ def slide_in(self,g,ci,i):
+  """Slices of the next scene, or a page turned over it. Like the other transitions it belongs to the clip before the cut."""
+  name=next((k for k in aefx.OUT if k in self.configs[ci]['names']),None)
+  if not name or ci+1>=len(self.configs):return g
+  a,b=self.cuts[ci],self.cuts[ci+1];edge=min(round(aefx.OUT[name]*self.fps),(b-a)//2)
+  if edge<1 or i<b-edge:return g
+  if self.next is None or self.next[0]!=(ci+1,name):self.next=(ci+1,name),self.opening(ci+1)[0]
+  return (aefx.slices if name==aefx.SLICE else aefx.page)(g,self.next[1],(i-(b-edge)+1)/(edge+1),effects.power(self.configs[ci],name)*.01)
  def whip(self,ci,i):
   """Whip pan progress. It belongs to the clip before the cut and also moves the next clip in."""
   a,b=self.cuts[ci],self.cuts[ci+1];edge=min(round(effects.WHIP*self.fps),(b-a)//2)
@@ -202,6 +226,7 @@ class Composer:
    cap.set(cv.CAP_PROP_POS_FRAMES,s['start']);ok,f=cap.read()
   finally:cap.release()
   if not ok:raise ValueError('프레임을 읽을 수 없습니다. '+Path(s['file']).name)
+  f=self.plated(s,f,s['start'])
   beat=max(0,int(np.searchsorted(self.grid,i,side='right'))-1)
   g=corrected(f,self.w,self.h,self.o,ai);cfg=self.configs[ci];plain=dict(cfg,names=[]);dt=(i-self.grid[beat])/self.fps
   first=[k for k in reveal.NAMES if k in cfg['names']];clear=motion(g,plain,beat,dt,self.o)
@@ -219,13 +244,13 @@ class Composer:
  def frames(self,positions):
   o=self.o;fps=self.fps;n=self.n;grid=self.grid;w=self.w;h=self.h
   cap=None;source=None;current=-1;last=-1;f=frame=None
-  trail=None;before=0
+  trail=None;before=0;echo=None
   try:
    for i,emit in self.with_lead_in(positions):
     self.check()
     ci=timeline.at(self.tl,i)
     if ci!=current:
-     shot=self.tl['shots'][ci];cfg=self.configs[ci];key=self.key(shot);current=ci;trail=None
+     shot=self.tl['shots'][ci];cfg=self.configs[ci];key=self.key(shot);current=ci;trail=None;echo=aefx.Echo() if self.echoing(ci) else None
      a,b=self.cuts[ci],self.cuts[ci+1];start,span=shot['start'],shot['frames']
      if key!=source:
       if cap is not None:cap.release()
@@ -239,6 +264,7 @@ class Composer:
      for _ in range(last+1,k):cap.grab()
      ok,f=cap.read()
      if not ok:raise ValueError('프레임을 읽을 수 없습니다. '+Path(shot['file']).name)
+     f=self.plated(shot,f,k)
      frame=None if key in self.tracks else corrected(f,w,h,o,ai);last=k
     g=frame
     beat=max(0,int(np.searchsorted(grid,i,side='right'))-1)
@@ -253,11 +279,12 @@ class Composer:
      else:cv.accumulateWeighted(g,trail,1-math.exp(-(i-before)/fps/effects.trail(now)))
      before=i;g=cv.convertScaleAbs(trail) if emit else g
     else:trail=None
+    if echo:g=echo.add(g,i,fps,effects.power(now,aefx.ECHO)*.01 if aefx.ECHO in now['names'] else 0,emit)
     if not emit:continue
     if drive.GAUGE in now['names']:
      period=(grid[beat]-grid[beat-1])/fps if beat else 60/o['bpm']
      g=drive.gauge(g,drive.rpm(beat,dt,period),ci%drive.GEARS+1,effects.power(now,drive.GAUGE)*.01,self.tl.get('gauge'))
-    g=self.jump(self.through_part(self.zoom_car(g,ci,i),ci,i),ci,i)
+    g=self.slide_in(self.jump(self.through_part(self.zoom_car(g,ci,i),ci,i),ci,i),ci,i)
     if o['flash']:
      alpha=.93*math.exp(-((i-self.lastbeat)/(.067*fps))**2)
      if alpha>.001:g=cv.convertScaleAbs(g,alpha=1-alpha,beta=255*alpha)
