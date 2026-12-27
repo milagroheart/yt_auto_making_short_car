@@ -3,6 +3,9 @@ import json,os,time,uuid
 from music import APP
 
 BASE=APP.parent.parent if APP.parent.name.lower()=='dist' else APP.parent
+# Music of every project is kept together in EXPORTS/music. Finished videos stay in each project's own Exports.
+EXPORTS=(BASE/'Exports').resolve()
+MUSIC=EXPORTS/'music'
 INDEX=BASE/'BeatCut-Private'/'music-folders.json'
 def folders():
     try:return [Path(d) for d in json.loads(INDEX.read_text('utf8')) if isinstance(d,str)]
@@ -17,7 +20,7 @@ def remember(folder):
     tmp.replace(INDEX)
 def catalog(output):
     rows={}
-    dirs=[Path(output),APP.parent/'Exports',BASE/'dist'/'Exports',BASE/'Exports',BASE.parent/'Exports',BASE.parent,*folders()]
+    dirs=[MUSIC,Path(output),APP.parent/'Exports',BASE/'dist'/'Exports',EXPORTS,BASE.parent/'Exports',BASE.parent,*folders()]
     for d in dict.fromkeys(dirs):
         try:
             for p in d.iterdir():

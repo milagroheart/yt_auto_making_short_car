@@ -4,6 +4,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import ttk,messagebox as mb
 import link_save
+from tracks import MUSIC
 from library_ui import center
 from quality_ui import BG,P,T,M,A,B,F
 
@@ -79,7 +80,7 @@ class LinkSave:
   if self.running or not self.info:return
   info,quality=self.info,self.quality.get();chosen=[k for k,v in self.checks.items() if v.get()];folder=Path(self.app.var['out'].get()).resolve()/'링크 저장'
   self.done=None
-  self.run(lambda say,check:('saved',link_save.save(info,quality,chosen,folder,say,lambda p:self.q.put(('bar',p)),check)))
+  self.run(lambda say,check:('saved',link_save.save(info,quality,chosen,folder,say,lambda p:self.q.put(('bar',p)),check,MUSIC)))
  def refresh_tools(self):self.run(lambda say,check:('say','최신 도구로 바꿨습니다. 다시 불러오세요.' if link_save.install(say,check) else '이미 최신 도구입니다.'))
  def add(self):
   mp4=self.done[0];self.close();self.app.add_files([str(mp4)])
@@ -110,10 +111,10 @@ class LinkSave:
      # Sound inside the video counts as one track.
      self.tracks(rows or [dict(id='in',name='기본 음성')]);self.describe();self.note.set('저장할 음성을 확인하고 저장을 누르세요.')
     elif kind=='saved':
-     self.done=x;self.note.set(f'저장했습니다.  영상 1개, mp3 {len(x[1])}개\n{x[0].parent}')
+     self.done=x;self.note.set(f'저장했습니다.  영상 1개, mp3 {len(x[1])}개\n영상  {x[0].parent}'+(f'\n음악  {x[1][0][1].parent}' if x[1] else ''))
      try:
       from tracks import remember
-      if x[1]:remember(x[0].parent)   # the MP3 files also appear in the music library
+      if x[1]:remember(x[1][0][1].parent)   # the MP3 files also appear in the music library
      except OSError:pass
     else:
      self.note.set(x);self.bar['value']=0

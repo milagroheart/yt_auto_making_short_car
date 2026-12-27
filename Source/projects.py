@@ -4,7 +4,7 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import simpledialog,messagebox as mb,filedialog as fd
 from preferences import snapshot,restore,FILE
-from tracks import BASE
+from tracks import BASE,EXPORTS,MUSIC
 ROOT=BASE/'Projects'
 POINTER=FILE.with_name('last-project.json')
 NAME='project.json'
@@ -30,7 +30,8 @@ def create(root,name):
 def asset(folder,value):
     if not value:return ''
     p=Path(value).resolve()
-    if p.is_relative_to(folder) or not p.is_file():return str(p)
+    # Files in the shared Exports folder are used from there, without another copy.
+    if p.is_relative_to(folder) or p.is_relative_to(EXPORTS) or not p.is_file():return str(p)
     info=p.stat()
     key=hashlib.sha256(f'{p}|{info.st_size}|{info.st_mtime_ns}'.encode()).hexdigest()[:16]
     target=folder/'Media'/key/p.name
@@ -49,8 +50,15 @@ def paths(state,folder,loading=False):
             if Path(s).is_absolute():return s
             dest=(folder/s).resolve()
             if not dest.is_relative_to(folder):raise ValueError('프로젝트 경로 오류')
+            # A file that is not in the project's own Exports may be in the shared one, where all music is kept.
+            if not dest.is_file() and Path(s).parts[0]=='Exports':
+                shared=EXPORTS.joinpath(*Path(s).parts[1:]).resolve()
+                if not shared.is_relative_to(EXPORTS):raise ValueError('프로젝트 경로 오류')
+                for p in (shared,MUSIC/dest.name):
+                    if p.is_file():return str(p)
             return str(dest)
         p=Path(asset(folder,s))
+        if p.is_relative_to(EXPORTS):return 'Exports/'+p.relative_to(EXPORTS).as_posix()
         return p.relative_to(folder).as_posix() if p.is_relative_to(folder) else str(p)
     d['files']=[path(s) for s in d['files']]
     for group,k in [('edit','music'),('vocals','backing'),('vocals','stem'),('watermark','image')]:
@@ -117,7 +125,7 @@ class Projects:
         if file.name!=NAME or data.get('version')!=1 or not isinstance(data.get('files'),list) or not all(isinstance(data.get(k),dict) for k in ('edit','audio')):
             raise ValueError('BeatCut 프로젝트 파일을 선택하세요.')
         state=paths(data,file.parent,True)
-        (file.parent/'Exports').mkdir(exist_ok=True)
+        (file.parent/'Exports').mkdir(exist_ok=True);MUSIC.mkdir(parents=True,exist_ok=True)
         old=snapshot(self.app)
         try:
             self.apply(file,state)

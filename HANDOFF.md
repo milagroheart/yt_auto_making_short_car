@@ -36,8 +36,11 @@
 | 항목 | 상태 |
 |---|---|
 | 영상 변환의 **화질 개선** | 12월 27일 추가. PC에서 만든 결과 파일이 없습니다. 걸리는 시간도 모릅니다. |
+| ElevenLabs **목소리 · 노래 방식**(12월 27일 추가) | 짧게 반복은 `song.chop_plan`(music_v1), 멜로디로 이어지게는 `song.melody_plan`(music_v2_5)입니다. 사용자가 짧게 반복은 단조롭다고 했습니다. 멜로디 쪽은 크레딧이 들어 보내는 내용만 확인했습니다. |
+| 영상 목록 두 번 클릭 재생 | `clip_player.py`. 리눅스 시험만 통과했습니다. |
 | 비트 타코미터 끌어서 옮기기, 휠로 크기 바꾸기 | 리눅스 시험만 통과했습니다. |
-| 엔진 효과음 22개와 클래식 10곡의 소리 | 수치로만 확인했습니다. Claude는 들을 수 없으므로 사용자의 의견이 필요합니다. |
+| 보컬 반복 장르 18개(브라질리언 · 드리프트 퐁크 6개 포함)(12월 27일 추가)의 소리 | 계산으로 만든 목소리입니다. 수치로만 확인했고 사용자의 의견이 필요합니다. |
+| 엔진 효과음 22개의 소리 | 수치로만 확인했습니다. Claude는 들을 수 없으므로 사용자의 의견이 필요합니다. |
 | 새로 만든 효과(설계도 스캔, 배경 질주, 비트 타코미터, 워프 등) | 어느 것이 마음에 드는지 답이 없습니다. |
 | 후미등·휠 전환의 자동 위치 찾기 | 실제 부품 모델은 PC에만 있어 가짜 결과로 시험했습니다. |
 
@@ -52,7 +55,8 @@
 | 위치 | 내용 |
 |---|---|
 | `Source` | 소스 전체 |
-| `Projects\이름\project.json` | 프로젝트. `Media`는 복사한 음악·효과음, `Exports`는 결과물 |
+| `Projects\이름\project.json` | 프로젝트. `Media`는 복사한 음악·효과음, `Exports`는 완성·변환·링크 저장 영상 |
+| `Exports\music` | 모든 프로젝트의 음악(`tracks.MUSIC`). project.json의 `Exports/...`는 프로젝트 폴더, 이 폴더 순서로 찾습니다(`projects.paths`). 옮긴 기록은 `Exports\음악 옮긴 기록.csv` |
 | `BeatCut-AI` | 업스케일 프로그램과 모델, `rife`는 프레임 늘리기, `models\yolo11n-seg.onnx`는 차 오려 내기 |
 | `BeatCut-Tools` | 링크 저장용 yt-dlp와 Deno |
 | `BeatCut-Private` | 설정과 API 키. 내용을 출력하지 마세요 |
@@ -65,18 +69,18 @@
 
 | 하려는 일 | 파일 |
 |---|---|
-| 메인 화면, 전체 흐름 | `BeatCut.py`, `main_ui.py` |
+| 메인 화면, 전체 흐름 | `BeatCut.py`, `main_ui.py`, 원본 영상 재생 `clip_player.py` |
 | 자동 컷 배치, 영상 출력 | `sequence.py`, `engine.py`(`plan`, `Composer`, `run`, `load_audio`) |
 | 타임라인 자료와 화면 | `timeline.py`(자료 검사 `clean`), `timeline_ui.py`(화면), `timeline_player.py`(재생) |
 | 효과 이름·묶음·계산 | `effects.py`, 고르는 화면 `effect_picker.py`, 구간별 `range_ui.py` |
 | 창작·전환 효과 | `carzoom.py`(차 확대), `partcut.py`와 `spot_ui.py`(후미등·휠), `reveal.py`(색 전후, 설계도), `drive.py`(배경 질주, 타코미터), `warps.py`(워프) |
 | 차량 부위 점등 | `parts.py`, `part_ui.py`, `pulse.py`, `car_ai.py` |
-| 자동 작곡과 장르 | `music.py`(장르표 `PRESETS`), `cyber.py`, `calm.py`, `classic.py`, `tune.py`, `recommend.py` |
+| 자동 작곡과 장르 | `music.py`(장르표 `PRESETS`), `cyber.py`, `calm.py`, `vocal.py`(목소리 반복), `tune.py`, `recommend.py` |
 | 여러 음악, 효과음 | `layers.py`, `music_ui.py`, `sfx.py`, `sfx_ui.py` |
 | 제목, 속도·색 | `titles.py`, `title_ui.py`, `curve_ui.py`, `grade_ui.py` |
 | 영상 변환, 화질 보정 | `convert.py`, `convert_ui.py`, `quality.py`, `quality_ui.py` |
 | 링크 저장 | `link_save.py`, `link_ui.py` |
-| 가사·보컬 | `song.py`, `song_ui.py`, `translate.py`, `voice_bank.py`, `voice_ui.py`, `mix_voice.py`, `lyric_archive.py` |
+| 가사·보컬 | `song.py`, `song_ui.py`, `translate.py`, 추가 요청 예제 `phrases.py`, `voice_bank.py`, `voice_ui.py`, `mix_voice.py`, `lyric_archive.py` |
 | 프로젝트·설정·음원 보관함 | `projects.py`, `preferences.py`, `tracks.py`, `library_ui.py` |
 
 ## 7. 고칠 때 꼭 알아 둘 점
@@ -90,7 +94,8 @@
 - **취소 처리**: `InterruptedError`는 `OSError`의 한 종류입니다. `except OSError`보다 먼저 다시 던져야 취소가 오류로 바뀌지 않습니다.
 - **영상 변환**은 원본보다 작은 크기를 골라도 줄이지 않습니다. 새 프레임은 전체 화면으로 먼저 만들고, 실패하면 2, 4, 8조각으로 나눕니다. 화질 개선은 짧은 변 1080(강하게는 720)으로 줄인 뒤 AI로 다시 키웁니다.
 - **줄바꿈**: `BeatCut.py`와 `projects.py`는 LF입니다. `car_ai.py`, `library_ui.py`, `sequence.py`, `voice_bank.py`, `voice_ui.py`, `watermark.py`는 LF가 대부분이고 CRLF가 몇 줄 섞여 있습니다. 나머지 소스와 README는 CRLF입니다. 그대로 유지해야 Git 변경 내역이 커지지 않습니다.
-- 효과음과 클래식 곡은 녹음을 가져온 것이 아니라 코드로 계산한 소리입니다. 그래서 출처 표시가 필요 없다고 안내했습니다.
+- 클래식 10곡과 `classic.py`는 사용자 요청으로 지웠습니다. 필요하면 Git 커밋 `7c05a2d`에 있습니다.
+- 효과음과 반복 보컬은 녹음을 가져온 것이 아니라 코드로 계산한 소리입니다. 그래서 출처 표시가 필요 없다고 안내했습니다.
 
 ## 8. 시험 방법
 

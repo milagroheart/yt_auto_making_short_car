@@ -1,3 +1,4 @@
+import vocal
 from pathlib import Path
 import os,re,subprocess as sp,time,tempfile,threading,random
 ROOT=Path('E:/SharedTools')
@@ -10,6 +11,10 @@ START=['처음부터','3초 후','5초 후','8초 후']
 DEVICE=['자동 (Vulkan)','CPU 전용']
 FIELDS=dict(model=list(MODELS),device=DEVICE,language=list(LANG),voice=list(VOICE),sing=list(STYLE),start=START,source=['영상 기반','직접 주제'],method=['Qwen 작사','직접 입력'])
 FIELDS['arrangement']=['새 노래','기존 반주 + 새 보컬','기존 반주 + 보컬 파일']
+# Repeated voice for ElevenLabs songs without written lyrics.
+FIELDS['chop']=['장르에 맞춤','여성','남성','남녀','반주만']
+FIELDS['melody']=['짧게 반복','멜로디로 이어지게']   # how an ElevenLabs song without lyrics moves
+HOOKS={'여성':('female',['Ah ah ah ah','Na na na na','Ah ah ah ah','Hey hey']),'남성':('male',['Oh oh oh oh','Hey hey','Oh oh oh oh','Hey hey']),'남녀':('female and male',['Hey hey hey hey','Oh oh oh oh','Na na na na','Oh oh oh oh'])}
 DEFAULT={k:v[0] for k,v in FIELDS.items()}
 DEFAULT.update(enabled=False,lyrics='',topic='',backing='',stem='',leadvol='100',backvol='75',offset='0',origin='직접 입력',voice_id='',voice_name='')
 def normalize_song(d):
@@ -29,8 +34,66 @@ def model_path(name):
 def available(name):
     p=model_path(name)
     return EXE.exists() and p.is_file() and p.stat().st_size==MODELS[name]
+def chop_voice(o):
+    """Who sings the repeated voice: 여성, 남성, 남녀, or '' for a song without a voice."""
+    s=normalize_song(o.get('song'));genre=o.get('style','')
+    if s['enabled'] or s['chop']=='반주만':return ''
+    if s['chop']!='장르에 맞춤':return s['chop']
+    return next((k for k in ('남녀','여성','남성') if k in genre),'') if genre in vocal.STYLES else ''
+def chop_plan(o,style,who):
+    """Song whose only words are short syllables. Without given lines ElevenLabs would write full lyrics."""
+    name,lines=HOOKS[who]
+    # The genre text may name another voice than the chosen one.
+    style=re.sub(r'\b(female and male|female|male)\b',name,style)
+    base=[p.strip() for p in style.split(',') if p.strip()]+[f"{o['bpm']} BPM, 4/4",'strong downbeat','seamless loopable ending']
+    extra=o.get('extra','').strip()[:400]
+    if extra:base.append(extra)
+    voice=[f'{name} vocal chops','one short vocal sample sliced and repeated rhythmically','chopped vocal stabs locked to the beat','vocal hook starts immediately']
+    return dict(model_id='music_v1',composition_plan=dict(positive_global_styles=base,negative_global_styles=['full lyrics','verses','storytelling singing','rap'],
+        sections=[dict(section_name='Hook',positive_local_styles=voice,negative_local_styles=['long sung sentences'],duration_ms=o['duration']*1000,lines=list(lines))]),respect_sections_durations=True)
+# Long wordless phrases. Each line answers the one before, so the tune keeps moving.
+PHRASES=[['(ooooh, ah-ah-aaah)','(na na na, oh-oh-ooooh)','(ooh-ah, na na naaa)','(ah-ah-ah, heeey, oooooh)'],
+ ['(oh-oh-oh, eh-eh, ooooh)','(la la la, ah-ah-aaah)','(oh-eh-oh, la la laaa)','(eh-oh, ooooh, ah-aaah)'],
+ ['(hey-ya, na na, ooooh)','(oh-na-na, oh-na-naaa)','(hey-ya-ya, ah-ah-aaah)','(na-na-oh, heeey-yaaa)'],
+ ['(mmm-ah, oooh-ooooh)','(ah-oh-ah, da da daaa)','(oooh-ah-ah, ooooh)','(da-da-oh, ah-ah-aaaah)']]
+IDEAS=['glassy bell counter melody answering the lead','short filtered string swells between the phrases','octave-jumping synth doubling the lead in the last part','half-time switch right before the final drop',
+ 'pitch-gliding lead that bends into each long note','plucked arpeggio weaving around the lead','wide choir pad lifting the final drop','muted guitar licks filling the gaps']
+KEYS=['A minor','C minor','D minor','E minor','F minor','F# minor','G minor','B minor']
+def parts(duration,bpm):
+    """Song sections as (name, milliseconds). Changes fall on a new bar and every part lasts at least three seconds."""
+    rows=[('Drop',1)] if duration<9 else [('Intro',.3),('Drop',.7)] if duration<16 else [('Intro',.2),('Drop',.4),('Final Drop',.4)] if duration<28 else [('Intro',.14),('Build',.14),('Drop',.3),('Break',.14),('Final Drop',.28)]
+    bar=240/bpm;edges=[0];done=0
+    for k,(_,share) in enumerate(rows[:-1]):
+        done+=share;at=round(duration*done/bar)*bar
+        while at<edges[-1]+3:at+=bar
+        edges.append(at)
+    edges=[round(1000*x) for x in edges]+[duration*1000]
+    return [(name,b-a) for (name,_),a,b in zip(rows,edges,edges[1:])]
+def melody_plan(o,style,who):
+    """Song with a long tune and sections that rise and fall. A few choices are random, so every song is new."""
+    name=HOOKS[who][0] if who else ''
+    # Words that ask for a short repeated voice would work against a long melody.
+    style=re.sub(r'\b(finely chopped|fast repeated|chopped|repeated|repeating one syllable)\b ?','',style)
+    if who:style=re.sub(r'\b(female and male|female|male)\b',name,style)
+    base=[p.strip() for p in style.split(',') if p.strip() and (who or not re.search('vocal|voice',p))]
+    base+=[f"{o['bpm']} BPM, 4/4",random.choice(KEYS),random.choice(IDEAS),'polished modern production']
+    base+=[p.strip()[:100] for p in re.split(r'[,.\n]',o.get('extra','')[:400]) if p.strip()][:24]   # a part of a song takes up to 50 styles
+    lead=f'{name} wordless vocal lead' if who else 'expressive synth lead melody'
+    tune=[lead,'long flowing 8-bar melody','phrases that rise and fall and answer each other','memorable topline, never the same bar twice']
+    moves={'Intro':['melody introduced softly over a light beat','atmospheric, building anticipation'],'Build':['rising energy, snare build, melody climbing higher'],
+        'Drop':['full beat and deep bass','melody opens up with wide leaps'],'Break':['beat drops away, intimate emotional melody','spacious reverb'],
+        'Final Drop':['biggest energy of the song','melody varied and higher than before, with harmony','ending that loops back to the start']}
+    lines=random.choice(PHRASES);chunks=[];used=0
+    for part,size in parts(o['duration'],o['bpm']):
+        # About one phrase for two bars.
+        count=max(1,min(6,round(size/1000/(480/o['bpm']))));text=[f'[{part}]']+([lines[(used+k)%4] for k in range(count)] if who else ['{instrumental}']);used+=count
+        chunks.append(dict(text='\n'.join(text),duration_ms=size,positive_styles=(base if not chunks else base[:3])+tune+moves[part],
+            negative_styles=['monotonous one-note loop','static arrangement','full lyrics','rap']+([] if who else ['vocals'])))
+    return dict(model_id='music_v2_5',composition_plan=dict(chunks=chunks))
 def payload(o,style,prompt):
-    s=normalize_song(o.get('song'))
+    s=normalize_song(o.get('song'));who=chop_voice(o)
+    if not s['enabled'] and s['melody']!=FIELDS['melody'][0]:return melody_plan(o,style,who)
+    if who:return chop_plan(o,style,who)
     if not s['enabled']:return dict(prompt=prompt,music_length_ms=o['duration']*1000,force_instrumental=True)
     lines=[l.strip() for l in s['lyrics'].splitlines() if l.strip()]
     if not lines:raise ValueError('가사 · 보컬 창에서 먼저 가사를 창작하거나 입력하세요.')

@@ -52,6 +52,9 @@ def check_output(o):
  if shutil.disk_usage(out).free<350*1024**2:raise ValueError('저장 공간이 부족합니다.')
  sp.run([FF,'-version'],stdout=sp.DEVNULL,stderr=sp.DEVNULL,check=True,creationflags=HIDE)
  return out
+def music_dir(o,out):
+ """Folder for new music. The app sets the one shared by all projects, otherwise it goes next to the video."""
+ folder=Path(o.get('music_dir') or out);folder.mkdir(parents=True,exist_ok=True);return folder
 def new_label():return 'BeatCut_'+time.strftime('%Y%m%d_%H%M%S')+'_'+uuid.uuid4().hex[:4]
 
 def plan(o,log=print,progress=lambda p:None,cancel=lambda:False,label=None):
@@ -69,7 +72,7 @@ def plan(o,log=print,progress=lambda p:None,cancel=lambda:False,label=None):
   log('음악 작곡 중');x,beats=compose(duration,o['bpm'],o['style'],o.get('tune'))
  else:
   if mode==3:
-   log('음원 준비 중');path=soundtrack(out/((label or new_label())+'_ElevenLabs.mp3'),o)
+   log('음원 준비 중');path=soundtrack(music_dir(o,out)/((label or new_label())+'_ElevenLabs.mp3'),o)
   else:path=o['music'] if mode==1 else files[0]
   log('음악 분석 중');x=fit_audio(decode(path,duration),RATE*duration,o['loop']);beats=analyze(x,o['bpm'])
  check()
@@ -315,9 +318,9 @@ def run(o,log=print,progress=lambda p:None,cancel=lambda:False,planned=lambda tl
    if tr.auto and not tr.auto.total:log(art.names[key]+'에서 선택한 부품을 찾지 못했습니다.')
   os.replace(mp4,target)
   if tl['mode']==MODES[0]:
-   os.replace(wav,out/(label+'.wav'))
+   shutil.move(wav,music_dir(o,out)/(label+'.wav'))   # the shared folder may be on another drive
    from tracks import remember
-   try:remember(out)
+   try:remember(music_dir(o,out))
    except OSError:pass
   os.replace(tmp/'beats.json',out/(label+'.json'))
   progress(100);log('완료 · '+target.name);return target

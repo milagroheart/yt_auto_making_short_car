@@ -4,6 +4,7 @@ from tkinter import filedialog as fd,ttk
 from pathlib import Path
 import numpy as np
 import layers,timeline
+from tracks import MUSIC
 from effect_picker import Slider
 
 BG='#101317';P='#1b2027';T='#f3f5f7';M='#aab5c1';A='#a6f4a1';B='#2c343e';F='맑은 고딕'
@@ -69,7 +70,7 @@ class MusicLanes:
   self.change(on=layers.paint(r['on'],a,b,not on,self.win.total))
  def add(self):
   w=self.win
-  files=fd.askopenfilenames(parent=w.w,title='추가할 음악 선택 · 여러 개 선택 가능',initialdir=w.app.var['out'].get(),filetypes=[('음악','*.mp3 *.wav *.flac *.m4a *.ogg *.aac *.mp4'),('전체','*.*')])
+  files=fd.askopenfilenames(parent=w.w,title='추가할 음악 선택 · 여러 개 선택 가능',initialdir=str(MUSIC),filetypes=[('음악','*.mp3 *.wav *.flac *.m4a *.ogg *.aac *.mp4'),('전체','*.*')])
   self.add_files(files)
  def add_files(self,files):
   w=self.win;have=len(self.rows)-1;good=[];bad=''

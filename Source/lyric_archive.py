@@ -1,7 +1,7 @@
 from pathlib import Path
 import time,json,uuid,tkinter as tk
 from tkinter import ttk,filedialog as fd,messagebox as mb
-from tracks import BASE,folders
+from tracks import BASE,MUSIC,folders
 from library_ui import center
 
 STORE=BASE/'BeatCut-Private'/'Lyrics'
@@ -20,7 +20,7 @@ def entries(out):
             a=json.loads(p.read_text('utf8'))
             if all(isinstance(a[k],str) for k in ('text','kind','model','language','topic')) and isinstance(a['stamp'],(int,float)):items.append(a)
         except (OSError,ValueError,TypeError,KeyError):pass
-    for folder in dict.fromkeys([Path(out),BASE/'dist/Exports',BASE/'Exports',*folders()]):
+    for folder in dict.fromkeys([MUSIC,Path(out),BASE/'dist/Exports',BASE/'Exports',*folders()]):
         try:
             for p in folder.glob('*.lyrics.txt'):
                 if p.stat().st_size>1000000:continue

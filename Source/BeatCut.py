@@ -1,16 +1,18 @@
 import parts
 import tune as tuning
-import layers,titles,quality,sfx,translate
+import layers,titles,quality,sfx,translate,phrases
 from effect_picker import Slider
 import effects
 from main_ui import Choice,Length,Fold,ClipList,WEIGHTS,shape,shares,small
 from mark_ui import Editor
 from watermark import DEFAULT,Mark
 from projects import Projects,asset
+from tracks import MUSIC
+from clip_player import ClipPlayer
 from song_ui import Lyrics
 from voice_bank import confirm_text
 from mix_voice import soundtrack
-from song import normalize_song,payload
+from song import FIELDS,normalize_song,payload,chop_voice
 from library_ui import Library,center
 from sequence import MODES_ORDER,estimate
 from engine import *
@@ -95,6 +97,8 @@ class UI:
   self.divider.bind('<Double-Button-1>',self.reset_split)
   self.list=ClipList(self.split_area)
   self.shown=None;self.list.bind('<<TreeviewSelect>>',self.picked)
+  # Two clicks on a video play it. Two more clicks, or another video, stop it.
+  self.clip=ClipPlayer(root,self.show_frame,self.clip_ended);self.list.bind('<Double-1>',self.toggle_clip);self.list.bind('<Triple-1>',lambda e:'break')   # a third quick click must not stop it again
   self.split_area.bind('<Configure>',self.layout_split)
   self.thumb.bind('<Configure>',self.schedule_image)
   actions=tk.Frame(left,bg=P);actions.pack(side='bottom',fill='x',pady=(9,0))
@@ -122,6 +126,12 @@ class UI:
   self.file_row=tk.Frame(self.slot,bg=P)
   small(self.file_row,'음원 보관함',lambda:self.library(self.r)).pack(side='right');small(self.file_row,'파일 선택',self.song).pack(side='right',padx=6)
   music_file=self.ent(self.file_row,'music');music_file.config(font=('맑은 고딕',13));music_file.pack(side='left',fill='x',expand=True,ipady=7)
+  # ElevenLabs can repeat a short voice even when no lyrics are written.
+  self.chop=tk.StringVar(value=self.vocals['chop']);self.chop_row=tk.Frame(self.slot,bg=P)
+  self.melody=tk.StringVar(value=self.vocals['melody'])
+  for n,(title,var,k) in enumerate((('목소리',self.chop,'chop'),('노래 방식',self.melody,'melody'))):
+   tk.Label(self.chop_row,text=title,font=('맑은 고딕',14),bg=P,fg=M,width=8,anchor='w').grid(row=n,column=0,sticky='w',pady=(0,6));Choice(self.chop_row,var,[(v,v) for v in FIELDS[k]],size=13).grid(row=n,column=1,sticky='w',pady=(0,6))
+   var.trace_add('write',lambda *_,k=k,var=var:self.keep_voice(k,var))
   self.note=tk.Label(self.slot,font=('맑은 고딕',13),bg=P,fg=M,anchor='w',justify='left')
   self.tune_part=tk.Frame(self.slot,bg=P);self.build_tune(self.tune_part)
   form=tk.Frame(right,bg=P,padx=20,pady=13);form.pack(fill='both',expand=True,pady=(12,0))
@@ -147,7 +157,7 @@ class UI:
   for label,k in [('흔들림','shake'),('엔딩 플래시','flash'),('반복 연결','loop')]:
    tk.Checkbutton(flags,text=label,variable=self.var[k],font=('맑은 고딕',13),bg=P,fg=T,selectcolor=BG,activebackground=P,activeforeground=A,bd=0).pack(side='left',padx=(0,14))
   self.var['mode'].trace_add('write',self.mode);self.mode()
-  self.var['style'].trace_add('write',lambda *_:self.show_tune())
+  self.var['style'].trace_add('write',self.mode)
   for k in ('music','duration','bpm'):self.var[k].trace_add('write',lambda *_:self.hush())
   for k in ('ratio','fit'):self.var[k].trace_add('write',lambda *_:self.relabel())
   for key in ('ratio','fit','resolution'):self.var[key].trace_add('write',lambda *_:self.schedule_image())
@@ -206,7 +216,7 @@ class UI:
   try:payload(o,'','')
   except ValueError as ex:mb.showerror('가사 설정',str(ex),parent=parent);return False
   s=o['song']
-  use=(s['voice']+' · '+s['sing']+' · '+s['language']+' · '+s['start']+'\n가사와 음악 설정을 ElevenLabs에 전송합니다.') if s['enabled'] else '반주만 생성합니다.'
+  use=(s['voice']+' · '+s['sing']+' · '+s['language']+' · '+s['start']+'\n가사와 음악 설정을 ElevenLabs에 전송합니다.') if s['enabled'] else self.voice_text(o)
   if s['enabled'] and s['arrangement']=='기존 반주 + 새 보컬':
    use+='\n기존 반주 '+Path(s['backing']).name+'은 PC에 유지합니다.\n노래 생성 후 새로 만든 곡을 업로드해 보컬을 분리합니다. 두 요청에 각각 비용이 들 수 있습니다.\n플랜에 따라 분리만 실패할 수 있으며 박자와 음정은 보장되지 않습니다.'
   if o.get('extra'):
@@ -214,10 +224,19 @@ class UI:
    if translate.korean(o['extra']):use+='\n(한국어 그대로 보냅니다. 설정 · API 키에서 영어로 번역할 수 있습니다.)'
   if conversion:use=conversion
   return mb.askyesno('ElevenLabs 크레딧 사용',f"{o['duration']}초 · {use}\n크레딧이 차감될 수 있습니다. 계속할까요?",parent=parent)
+ def keep_voice(self,k,var):
+  """Remember the voice and the kind of melody with the other vocal settings of the project."""
+  if var.get()!=self.vocals[k]:self.vocals[k]=var.get();self.mode()
+ def voice_text(self,o):
+  """What an ElevenLabs song without written lyrics will be."""
+  who=chop_voice(o);long=o['song']['melody']!=FIELDS['melody'][0]
+  if long:return f'{who} 목소리의 긴 멜로디와 전개가 있는 곡을 요청합니다.' if who else '악기 멜로디와 전개가 있는 반주를 요청합니다.'
+  return f'짧은 {who} 목소리를 반복하는 곡을 요청합니다.' if who else '반주만 생성합니다.'
  def mode(self,*_):
-  enabled=self.vocals['enabled']
+  enabled=self.vocals['enabled'];self.chop.set(self.vocals['chop']);self.melody.set(self.vocals['melody'])
   self.vocal_btn.set('가사 · 보컬 ON' if enabled else '가사 · 보컬')
   self.note.config(text=['로컬에서 직접 작곡합니다. 별도 비용이 없습니다.','음원에서 박자를 찾습니다. BPM은 감지 실패 시 사용합니다.','첫 번째 영상의 소리로 전체 영상을 편집합니다.','작곡 설명만 전송합니다. 생성 시 계정 크레딧이 사용됩니다.'][MODES.index(self.var['mode'].get())])
+  if not enabled and self.var['mode'].get()==MODES[3]:self.note.config(text=self.voice_text(dict(song=self.vocals,style=self.var['style'].get()))+' 생성 시 계정 크레딧이 사용됩니다.')
   if enabled and self.var['mode'].get()==MODES[3]:
    self.note.config(text='보컬 · '+self.vocals['voice']+' / '+self.vocals['language']+' · 유료 생성 시 가사도 전송합니다.')
    if self.vocals['arrangement']=='기존 반주 + 보컬 파일':self.note.config(text='기존 반주와 보컬 파일을 PC에서 합칩니다. API 비용 없음')
@@ -249,9 +268,11 @@ class UI:
   for k,v in self.tune_vars.items():v.set(t[k])
   self.song_no.set(f"곡 {t['song']}")
   # The free composer shows its controls. The other sources show one line of help.
-  for part in (self.songs,self.file_row,self.note,self.tune_part):part.pack_forget()
+  for part in (self.songs,self.file_row,self.note,self.tune_part,self.chop_row):part.pack_forget()
   if mode==0:self.songs.pack(side='left');self.tune_part.pack(fill='x')
   elif mode==1:self.file_row.pack(fill='x',pady=(9,0))
+  # Written lyrics replace the repeated voice.
+  if mode==3 and not self.vocals['enabled']:self.chop_row.pack(fill='x',pady=(9,0))
   if mode:self.note.pack(fill='x',pady=(9,0))
   # Paid music is never started from this button.
   self.hear.config(state='disabled' if mode==3 else 'normal')
@@ -268,7 +289,8 @@ class UI:
   for v in self.tune_vars.values():v.set(50)
   self.keep_tune(song=1)
  def hush(self):
-  """Stop listening. Safe to call at any time."""
+  """Stop listening, also to a source video. Safe to call at any time."""
+  self.clip.stop()
   if self.playing is None:return
   self.playing.set();self.playing=None;self.hear.config(text='▶ 듣기')
   if self.play_job:self.r.after_cancel(self.play_job);self.play_job=None
@@ -276,7 +298,7 @@ class UI:
  def audition(self):
   """Play the free tune, the chosen file or the first video's sound. Nothing here is paid."""
   if self.playing is not None:self.hush();return
-  mode=MODES.index(self.var['mode'].get())
+  self.clip.stop();mode=MODES.index(self.var['mode'].get())
   if mode==3 or self.running:return
   try:
    d=int(self.var['duration'].get());b=int(self.var['bpm'].get())
@@ -342,8 +364,9 @@ class UI:
   a=row();self.txt(a,'음량 (%)',10,M).pack(side='left')
   ttk.Combobox(a,textvariable=self.vol,values=[25,50,75,90,100],width=5,state='readonly').pack(side='left',padx=6)
   check(a,'마지막 비트 뒤 음악 끊기',self.end)
-  self.txt(w,'ElevenLabs 추가 요청 (최대 400자, 키나 개인 정보 입력 금지)',9,M).pack(anchor='w')
-  field(self.extra);translate.Panel(self,w,row(),field)
+  # Examples fill both the Korean request and its English, so they can be sent without translating.
+  a=row();self.txt(a,'ElevenLabs 추가 요청 (최대 400자)',9,M).pack(side='left');phrases.Examples(self,a,small,lambda s:panel.note.set(s))
+  field(self.extra);panel=translate.Panel(self,w,row(),field)
   self.txt(w,'생성곡은 MP3, 기존 반주와 보컬을 합친 결과는 WAV로 저장합니다.',9,M).pack(anchor='w',pady=4)
   a=row();button(a,'생성 / 듣기',lambda:self.listen(w));button(a,'음원 보관함',lambda:self.library(w));button(a,'정지',lambda:winsound.PlaySound(None,0))
   title('03   ElevenLabs API 키')
@@ -379,7 +402,7 @@ class UI:
     if mode==0:x=compose(d,b,o['style'],tune)[0]
     else:
      if mode==3:
-      path=soundtrack(out/('Music_'+uuid.uuid4().hex[:10]+'.mp3'),o)
+      MUSIC.mkdir(parents=True,exist_ok=True);path=soundtrack(MUSIC/('Music_'+uuid.uuid4().hex[:10]+'.mp3'),o)
      x=decode(path or (o['music'] if mode==1 else files[0]),d)
     self.q.put(('listen',(x,path)))
    except Exception as e:self.q.put(('listen_error',str(e)[:300]))
@@ -462,6 +485,7 @@ class UI:
   if p:self.files.extend(p);self.refresh(len(self.files)-len(p))
   if p and self.auto.get():self.suggest()
  def refresh(self,i):
+  self.clip.stop()
   self.zones.extend([] for _ in range(len(self.files)-len(self.zones)))
   self.fx_rows.extend([None]*(len(self.files)-len(self.fx_rows)))
   self.weights.extend([1.]*(len(self.files)-len(self.weights)));self.summary()
@@ -502,6 +526,23 @@ class UI:
   """The user chose another row. Nothing to draw when it is the video already shown."""
   self.show_weight();i=self.list.curselection()
   if i and i[0]<len(self.files) and self.files[i[0]]!=self.shown:self.preview()
+ def toggle_clip(self,event):
+  row=self.list.identify_row(event.y)
+  if not row or int(row)>=len(self.files):return
+  p=self.files[int(row)]
+  if self.clip.path==p:self.clip.stop();return 'break'
+  if not Path(p).is_file():self.status.config(text='원본 파일을 찾을 수 없습니다.');return 'break'
+  # Show the video first, so that the late selection event finds nothing to change and does not stop it.
+  if p!=self.shown:self.list.selection_set(row);self.preview()
+  self.hush();self.clip.play(p,self.thumb.winfo_width(),self.thumb.winfo_height())
+  if self.clip.path and not self.running:self.status.config(text='재생 중 · 다시 두 번 클릭하면 멈춥니다.')
+  return 'break'
+ def show_frame(self,img):
+  h,w=img.shape[:2];self.pic=tk.PhotoImage(data=b'P6 %d %d 255\n'%(w,h)+cv.cvtColor(img,cv.COLOR_BGR2RGB).tobytes());self.thumb.config(image=self.pic,text='')
+ def clip_ended(self,message):
+  """Back to the first frame."""
+  if self.frame_image is not None:self.schedule_image()
+  if not self.running:self.status.config(text=message or '재생을 멈췄습니다.')
  def layout_split(self,event=None):
   free=max(2,self.split_area.winfo_height()-22)
   limit=min(80,free//2)
@@ -522,7 +563,7 @@ class UI:
  def draw_image(self):
   self.redraw=None
   f=self.frame_image
-  if f is None:return
+  if f is None or self.clip.path:return
   h,w=f.shape[:2];r=min(self.thumb.winfo_width()/w,self.thumb.winfo_height()/h)
   img=cv.resize(f,(max(1,round(w*r)),max(1,round(h*r))),interpolation=cv.INTER_AREA if r<1 else cv.INTER_LINEAR)
   if self.mark['enabled']:
@@ -537,7 +578,7 @@ class UI:
   self.thumb.config(image=self.pic,text='')
  def preview(self,*_):
   if not self.list.curselection():return
-  p=self.shown=self.files[self.list.curselection()[0]];v=cv.VideoCapture(p);ok,f=v.read();v.release()
+  self.clip.stop();p=self.shown=self.files[self.list.curselection()[0]];v=cv.VideoCapture(p);ok,f=v.read();v.release()
   if not ok:self.frame_image=None;self.thumb.config(image='',text='열 수 없는 영상입니다.');return
   self.frame_image=f;h,w=f.shape[:2];self.schedule_image()
   if not self.running:self.status.config(text=f'{len(self.files)}개 영상 · 선택한 원본 {w} × {h}')
@@ -603,6 +644,7 @@ class UI:
    if not self.paid_check(o,self.r):return
   self.launch(kind,o)
  def launch(self,kind,o):
+  o['music_dir']=str(MUSIC)   # music of all projects is kept together
   o['track_dir']=str((self.session.file.parent if self.session and self.session.file else Path(o['out']))/'Timeline')
   self.stop.clear();self.running=True;self.create.config(text='작업 취소');self.edit.config(state='disabled');self.open.config(state='disabled');self.bar['value']=0
   def work():

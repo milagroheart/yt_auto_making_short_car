@@ -79,6 +79,8 @@ def restore(a,d):
     a.refresh(remap.get(d.get('selected'),0));a.layout_split()
 
     warnings=[]
+    # A genre that was removed from the list falls back to the default one, so tell the user.
+    if isinstance(edit.get('style'),str) and edit['style'] not in STYLES:warnings.append(f"없어진 장르({edit['style']}) 대신 다른 장르를 골라 주세요.")
     if missing:warnings.append(f'영상 {missing}개를 찾지 못했습니다.')
     if a.var['mode'].get()==MODES[1] and not exists(a.var['music'].get()):
         warnings.append('음원을 다시 선택하세요.')

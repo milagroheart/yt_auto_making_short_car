@@ -171,8 +171,8 @@ def ffmpeg(args,check):
     lines=[]
     if call([FF,'-loglevel','error','-nostdin','-y',*args],lines.append,check):raise ValueError('파일을 만들지 못했습니다. '+' '.join(lines)[-250:])
 
-def save(info,quality,chosen,folder,say=lambda s:None,progress=lambda p:None,check=lambda:None):
-    """Download and write the files. chosen = ids of the audio tracks wanted as MP3, or None for all.
+def save(info,quality,chosen,folder,say=lambda s:None,progress=lambda p:None,check=lambda:None,music=None):
+    """Download and write the files. MP3 files go to the music folder if one is given, else next to the video. chosen = ids of the audio tracks wanted as MP3, or None for all.
     Returns the MP4 and a list of (track name, MP3)."""
     video=pick_video(info,quality);tracks=audio_tracks(info);want=[t for t in tracks if chosen is None or t['id'] in chosen]
     sound=tracks[0] if tracks else None   # the MP4 always gets the original sound
@@ -210,4 +210,13 @@ def save(info,quality,chosen,folder,say=lambda s:None,progress=lambda p:None,che
         check();dest=folder/title;k=2
         while dest.exists():dest=folder/f'{title} ({k})';k+=1
         move(ready,dest,check)
-    progress(100);return dest/(title+'.mp4'),[(n,dest/f) for n,f in files]
+    done=[]
+    for name,f in files:
+        p=dest/f
+        if music:
+            q=Path(music);q.mkdir(parents=True,exist_ok=True);to=q/f;k=2
+            while to.exists():to=q/f'{Path(f).stem} ({k}).mp3';k+=1
+            try:shutil.move(p,to);p=to
+            except OSError:pass   # it stays next to the video
+        done.append((name,p))
+    progress(100);return dest/(title+'.mp4'),done

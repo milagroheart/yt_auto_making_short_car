@@ -5,6 +5,7 @@ import car_ai, effects, part_ui, pulse, parts
 from tkinter import filedialog
 from music import MODES
 from library_ui import center
+from tracks import MUSIC
 
 def show(app):
     from engine import fit,dims
@@ -106,7 +107,7 @@ def show(app):
         o={k:v.get() for k,v in app.var.items()}
         if o['mode']==MODES[3]:
             if not cached[0]:
-                cached[0]=filedialog.askopenfilename(parent=w,title='미리보기용 기존 음원 선택 · 새 크레딧 사용 없음',initialdir=o['out'],filetypes=[('음악','*.mp3 *.wav *.m4a *.aac *.flac *.ogg')])
+                cached[0]=filedialog.askopenfilename(parent=w,title='미리보기용 기존 음원 선택 · 새 크레딧 사용 없음',initialdir=str(MUSIC),filetypes=[('음악','*.mp3 *.wav *.m4a *.aac *.flac *.ogg')])
             if not cached[0]:return
             o['music']=cached[0]
         o.update(path=app.files[index()],original=app.files[0],volume=app.vol.get(),breakend=app.end.get(),amount=int(o['amount']))

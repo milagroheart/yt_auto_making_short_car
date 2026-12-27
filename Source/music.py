@@ -2,7 +2,7 @@ import os,sys,math,shutil,subprocess as sp,json,sqlite3,wave,tempfile,urllib.req
 from pathlib import Path
 import numpy as np
 import cv2 as cv
-import cyber,calm,classic,tune as tuning
+import cyber,calm,vocal,tune as tuning
 cv.setNumThreads(3)
 APP=Path(sys.executable if getattr(sys,'frozen',False) else __file__).resolve().parent
 FF=next((str(p) for p in (APP/'ffmpeg.exe',APP.parent/'ffmpeg.exe',Path('E:/SharedTools/bin/ffmpeg.exe')) if p.is_file()),shutil.which('ffmpeg') or 'ffmpeg')
@@ -28,17 +28,26 @@ PRESETS={
  '사이버 드림':(96,4,20,False,False,'dreamy cyber downtempo, sparkling soft bell arpeggios, warm pads, gentle four-on-the-floor kick, hopeful and soothing'),
  '사이버 레인':(78,4,20,False,False,'relaxing cyber lo-fi, soft rain, mellow electric piano, slow swinging beat, warm bass, cozy rainy neon street'),
  '사이버 선셋':(100,4,35,False,False,'mellow synthwave, warm analog pads, soft plucks, easy steady beat, golden sunset drive, feel-good and relaxed'),
- # Famous melodies in the public domain, see classic.py
- '운명 (베토벤)':(140,2,75,True,True,'dark orchestral trap, heavy brass, deep 808 bass, dramatic classical mood'),
- '산왕의 궁전 (그리그)':(144,2,75,True,True,'sneaky classical phonk, plucked strings, growing tension, hard bass and cowbells'),
- '토카타와 푸가 (바흐)':(136,2,75,True,True,'gothic church organ trance, fast baroque runs, driving bass'),
- '사계 · 봄 (비발디)':(122,4,35,False,False,'bright baroque strings over an uplifting house beat'),
- '투우사의 노래 (비제)':(124,4,35,False,False,'proud brass march over a bouncing house beat, Spanish mood'),
- '윌리엄 텔 (로시니)':(148,2,75,True,True,'galloping brass fanfare over fast techno, racing energy'),
- '캐논 (파헬벨)':(104,4,20,False,False,'warm baroque strings over a gentle four-on-the-floor beat, hopeful'),
- '엘리제를 위하여 (베토벤)':(140,2,55,False,True,'melancholic solo piano over trap drums and 808 bass'),
- '백조의 호수 (차이콥스키)':(104,4,35,False,False,'dramatic romantic strings over a slow heavy electronic beat'),
- '터키 행진곡 (모차르트)':(136,2,75,True,True,'playful fast plucked melody over hard phonk drums')
+ # Repeated sung syllables, see vocal.py. Songs that repeat a female or male voice.
+ '슬랩 하우스 (여성)':(124,2,75,True,True,'slap house car music, punchy plucked bass, repeated chopped female vocal hook'),
+ '슬랩 하우스 (남성)':(122,2,75,True,True,'slap house car music, deep plucked bass, repeated chopped male vocal hook'),
+ '보컬 하우스 (여성)':(126,4,55,False,True,'uplifting house, chopped female vocal hook repeating one syllable, bright chords'),
+ '보컬 하우스 (남성)':(124,4,55,False,True,'groovy house, chopped male vocal hook repeating one syllable, warm chords'),
+ '보컬 퐁크 (여성)':(130,2,75,True,True,'drift phonk, repeated chopped female vocal, distorted 808 and cowbells'),
+ '보컬 퐁크 (남성)':(130,2,75,True,True,'aggressive drift phonk, repeated male vocal shouts, distorted 808 and cowbells'),
+ '퓨처 베이스 (여성)':(144,2,75,False,True,'future bass, pitched female vocal chops, wide supersaw chords'),
+ '딥 하우스 (남성)':(120,4,35,False,False,'smooth deep house, soft repeated male vocal, warm round bass, night drive'),
+ '트랩 보컬 (여성)':(140,2,75,True,False,'dark trap, haunting repeated female vocal chops, gliding 808'),
+ '트랩 보컬 (남성)':(136,2,75,True,False,'dark trap, deep repeated male vocal chant, gliding 808'),
+ '하이퍼 테크노 (여성)':(150,1,100,True,True,'hypertechno, fast repeated female vocal chops, rolling bass'),
+ '남녀 주고받기 하우스':(124,2,55,False,True,'house, female and male vocal chops answering each other, energetic'),
+ # Chopped voice over Brazilian and drift phonk beats
+ '브라질리언 퐁크 (여성)':(130,1,100,True,True,'Brazilian phonk, baile funk rhythm, finely chopped repeated female vocal, heavily distorted bass'),
+ '브라질리언 퐁크 (남성)':(132,1,100,True,True,'Brazilian phonk, baile funk rhythm, finely chopped repeated male vocal, heavily distorted bass'),
+ '브라질리언 퐁크 (남녀)':(128,2,75,True,True,'Brazilian phonk, baile funk rhythm, chopped female and male vocals answering each other, distorted bass'),
+ '드리프트 퐁크 (여성)':(140,2,75,True,True,'drift phonk, cowbell melody, chopped repeated female vocal, distorted 808, night street racing'),
+ '드리프트 퐁크 (남성)':(144,2,75,True,True,'drift phonk, cowbell melody, chopped repeated male vocal, distorted 808, night street racing'),
+ '드리프트 퐁크 (남녀)':(136,2,75,True,True,'drift phonk, cowbell melody, chopped female and male vocals, distorted 808, night street racing')
 }
 STYLES=list(PRESETS)
 MODES=['자동 작곡 · 무료','음악 파일','영상의 원래 음악','ElevenLabs · 크레딧 사용']
@@ -56,7 +65,7 @@ def compose(duration,bpm,style,tune=None):
  # 4박 단위로 길이에 맞춰 반복 경계에서도 같은 그루브가 이어지도록 합성
  beats=max(4,round(duration*bpm/240)*4);beat=duration/beats
  if style in cyber.STYLES:return cyber.compose(duration,beats,style,tune),np.arange(beats)*beat
- if style in classic.STYLES:return classic.compose(duration,beats,style,tune),np.arange(beats)*beat
+ if style in vocal.STYLES:return vocal.compose(duration,beats,style,tune),np.arange(beats)*beat
  if style in calm.STYLES:return calm.compose(duration,beats,style,tune),np.arange(beats)*beat
  n=duration*RATE
  rng=np.random.default_rng(47);out=np.zeros((n,2),'f')
@@ -170,6 +179,7 @@ def eleven(path,o):
  class NoRedirect(urllib.request.HTTPRedirectHandler):
   def redirect_request(self,*args):return None
  style=PRESETS[o['style']][-1]
+ # This text is used for songs without a voice. song.payload plans songs that have one.
  prompt=f"{style}, instrumental, {o['bpm']} BPM, 4/4, clean strong kick from the first beat, seamless looping groove for a short video."
  prompt+=' '+o.get('extra','')[:400]
  req=urllib.request.Request('https://api.elevenlabs.io/v1/music',data=json.dumps(payload(o,style,prompt)).encode(),headers={'xi-api-key':key,'Content-Type':'application/json'})
