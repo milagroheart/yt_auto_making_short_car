@@ -31,7 +31,7 @@ class Library:
     def btn(p,t,f,hi=False):
         tk.Button(p,text=t,command=f,font=font,relief='flat',bg=accent if hi else '#303946',fg=bg if hi else fg,padx=10,pady=5).pack(side='left',padx=3)
     a=row();self.kind=tk.StringVar(value='전체')
-    ttk.Combobox(a,state='readonly',values=['전체','ElevenLabs','무료 작곡','이전 프로젝트','기타 음원'],textvariable=self.kind,font=font,width=13).pack(side='left')
+    ttk.Combobox(a,state='readonly',values=['전체','ElevenLabs','로컬 AI 노래','무료 작곡','이전 프로젝트','기타 음원'],textvariable=self.kind,font=font,width=13).pack(side='left')
     tk.Label(a,text='파일명 검색',bg=bg,fg=fg,font=font).pack(side='left',padx=8)
     self.term=tk.StringVar();tk.Entry(a,textvariable=self.term,font=font,width=19).pack(side='left')
     btn(a,'폴더 추가',self.add);btn(a,'새로고침',self.scan)

@@ -1,4 +1,4 @@
-import vocal
+import vocal,sounds
 from pathlib import Path
 import os,re,subprocess as sp,time,tempfile,threading,random
 ROOT=Path('E:/SharedTools')
@@ -11,21 +11,47 @@ START=['처음부터','3초 후','5초 후','8초 후']
 DEVICE=['자동 (Vulkan)','CPU 전용']
 FIELDS=dict(model=list(MODELS),device=DEVICE,language=list(LANG),voice=list(VOICE),sing=list(STYLE),start=START,source=['영상 기반','직접 주제'],method=['Qwen 작사','직접 입력'])
 FIELDS['arrangement']=['새 노래','기존 반주 + 새 보컬','기존 반주 + 보컬 파일']
-# Repeated voice for ElevenLabs songs without written lyrics.
-FIELDS['chop']=['장르에 맞춤','여성','남성','남녀','반주만']
+# Sound that takes the lead in background music: a voice, an animal, a sound that does not exist, or none. See sounds.py.
+FIELDS['chop']=sounds.ALL
 FIELDS['melody']=['짧게 반복','멜로디로 이어지게']   # how an ElevenLabs song without lyrics moves
-HOOKS={'여성':('female',['Ah ah ah ah','Na na na na','Ah ah ah ah','Hey hey']),'남성':('male',['Oh oh oh oh','Hey hey','Oh oh oh oh','Hey hey']),'남녀':('female and male',['Hey hey hey hey','Oh oh oh oh','Na na na na','Oh oh oh oh'])}
+FIELDS['first']=['로컬로 먼저 듣기','바로 ElevenLabs']   # order of work for a new song: listen to a free local one, or pay at once
+FIELDS['hand']=['들어 본 노래까지','가사와 스타일만']   # what ElevenLabs gets of a local song
+FIELDS['kind']=['보컬 있는 노래','배경음악만']   # sung lyrics, or background music. The background may hold a wordless voice (chop). Lyrics are kept, but not used there
+# Mood of background music, added to the description of the genre.
+MOODS={'장르에 맞춤':'','강렬하게':'intense, aggressive, high energy','어둡게':'dark, tense, brooding','신나게':'uplifting, energetic, feel-good','차분하게':'calm, relaxed, gentle','몽환적으로':'dreamy, atmospheric, spacious reverb','웅장하게':'epic, cinematic, building to a huge climax'}
+FIELDS['mood']=list(MOODS)
+HOOKS=sounds.VOICES
 DEFAULT={k:v[0] for k,v in FIELDS.items()}
-DEFAULT.update(enabled=False,lyrics='',topic='',backing='',stem='',leadvol='100',backvol='75',offset='0',origin='직접 입력',voice_id='',voice_name='')
+DEFAULT.update(enabled=False,lyrics='',topic='',backing='',stem='',leadvol='100',backvol='75',offset='0',origin='직접 입력',voice_id='',voice_name='',recipe='')   # recipe: what the new sound is mixed of
 def normalize_song(d):
     out=DEFAULT.copy()
     if isinstance(d,dict):
+        # Songs without lyrics were background music before this setting existed.
+        if 'kind' not in d:d=dict(d,kind=FIELDS['kind'][d.get('enabled') is not True])
         for k,vals in FIELDS.items():
             if d.get(k) in vals:out[k]=d[k]
-        for k in ('lyrics','topic','backing','stem','leadvol','backvol','offset','origin','voice_id','voice_name'):
+        for k in ('lyrics','topic','backing','stem','leadvol','backvol','offset','origin','voice_id','voice_name','recipe'):
             if isinstance(d.get(k),str):out[k]=d[k]
         out['enabled']=d.get('enabled') is True
     return out
+def background(s):return s.get('kind')==FIELDS['kind'][1]
+def effective(s):
+    """Settings as they are used. Background music takes no lyrics, no changed voice and no other backing music."""
+    s=normalize_song(s);return dict(s,enabled=False,arrangement='새 노래',voice_id='',voice_name='') if background(s) else s
+def bare(style):
+    """Description of a genre without its voices."""
+    return ', '.join(p.strip() for p in style.split(',') if p.strip() and not re.search(r'\b(vocals?|voice)\b',p))
+def fit(style,who):
+    """Description of a genre with the chosen voice. Its own voice would work against another kind of sound."""
+    return re.sub(r'\b(female and male|female|male)\b',HOOKS[who][0],style) if who in sounds.PLAIN else bare(style)
+def sound_name(o):
+    """Name of the leading sound for messages."""
+    who=chop_voice(o);return who+(' ('+(normalize_song(o.get('song'))['recipe'] or sounds.FIRST)+')' if who==sounds.NEW else '') if who else '없음'
+def backdrop(o,style):
+    """Description of background music: the genre, without its voices when none is wanted, and the mood."""
+    mood=MOODS[normalize_song(o.get('song'))['mood']]
+    who=chop_voice(o)
+    return fit(style,who)+(', '+mood if mood else '')
 def intro(s):
     return [0,3,5,8][START.index(s['start'])]
 def model_path(name):
@@ -35,8 +61,8 @@ def available(name):
     p=model_path(name)
     return EXE.exists() and p.is_file() and p.stat().st_size==MODELS[name]
 def chop_voice(o):
-    """Who sings the repeated voice: 여성, 남성, 남녀, or '' for a song without a voice."""
-    s=normalize_song(o.get('song'));genre=o.get('style','')
+    """The leading sound: a name of sounds.py, or '' for a song without one."""
+    s=effective(o.get('song'));genre=o.get('style','')
     if s['enabled'] or s['chop']=='반주만':return ''
     if s['chop']!='장르에 맞춤':return s['chop']
     return next((k for k in ('남녀','여성','남성') if k in genre),'') if genre in vocal.STYLES else ''
@@ -69,30 +95,48 @@ def parts(duration,bpm):
         edges.append(at)
     edges=[round(1000*x) for x in edges]+[duration*1000]
     return [(name,b-a) for (name,_),a,b in zip(rows,edges,edges[1:])]
+def syllables(who,short):return HOOKS[who][1] if short or who=='비트박스' else random.choice(PHRASES)   # a beatbox has no long melody
+def stages(o,who):
+    """Song parts for the local AI that name an animal or a new sound. Syllables would be sung by a person."""
+    what='strange creature sound' if who==sounds.NEW else sounds.ANIMALS[who]   # the description tells the rest
+    names={'Intro':'Intro','Build':'Build','Drop':'Drop','Break':'Break','Final Drop':'Drop'}
+    return '\n\n'.join(f'[{names[p]} - {what}]' for p,_ in parts(max(10,o['duration']),o['bpm']))
+def humming(o,who):
+    """Lines without words for the local AI: short repeated syllables, or long phrases that go on."""
+    lines=syllables(who,normalize_song(o['song'])['melody']==FIELDS['melody'][0])
+    names={'Intro':'Intro','Build':'Verse','Drop':'Chorus','Break':'Bridge','Final Drop':'Chorus'};text=[];used=0
+    for part,size in parts(max(10,o['duration']),o['bpm']):
+        count=max(1,min(4,round(size/1000/(480/o['bpm']))));text.append('\n'.join([f'[{names[part]}]']+[lines[(used+k)%4] for k in range(count)]));used+=count
+    return '\n\n'.join(text)
 def melody_plan(o,style,who):
     """Song with a long tune and sections that rise and fall. A few choices are random, so every song is new."""
-    name=HOOKS[who][0] if who else ''
+    s=normalize_song(o.get('song'));name=HOOKS[who][0] if who in HOOKS else '';other=who and not name   # other: an animal or a new sound
+    # The first three voices have their own short plan, see chop_plan.
+    short=who and who not in sounds.PLAIN and (s['melody']==FIELDS['melody'][0] or who=='비트박스')
     # Words that ask for a short repeated voice would work against a long melody.
     style=re.sub(r'\b(finely chopped|fast repeated|chopped|repeated|repeating one syllable)\b ?','',style)
-    if who:style=re.sub(r'\b(female and male|female|male)\b',name,style)
-    base=[p.strip() for p in style.split(',') if p.strip() and (who or not re.search('vocal|voice',p))]
-    base+=[f"{o['bpm']} BPM, 4/4",random.choice(KEYS),random.choice(IDEAS),'polished modern production']
+    base=[p.strip() for p in fit(style,who).split(',') if p.strip()]
+    # A song that follows an uploaded one takes its key and ideas from there.
+    base+=[f"{o['bpm']} BPM, 4/4"]+([] if o.get('guide') else [random.choice(KEYS),random.choice(IDEAS)])+['polished modern production']
     base+=[p.strip()[:100] for p in re.split(r'[,.\n]',o.get('extra','')[:400]) if p.strip()][:24]   # a part of a song takes up to 50 styles
     lead=f'{name} wordless vocal lead' if who else 'expressive synth lead melody'
     tune=[lead,'long flowing 8-bar melody','phrases that rise and fall and answer each other','memorable topline, never the same bar twice']
+    if short and name:tune=[f'{name} vocals','short vocal hook repeated on the beat','catchy rhythmic pattern with small changes']
+    if other:tune=sounds.lead(who,s['recipe'],short)
     moves={'Intro':['melody introduced softly over a light beat','atmospheric, building anticipation'],'Build':['rising energy, snare build, melody climbing higher'],
         'Drop':['full beat and deep bass','melody opens up with wide leaps'],'Break':['beat drops away, intimate emotional melody','spacious reverb'],
         'Final Drop':['biggest energy of the song','melody varied and higher than before, with harmony','ending that loops back to the start']}
-    lines=random.choice(PHRASES);chunks=[];used=0
+    lines=syllables(who,short) if name else [];chunks=[];used=0
     for part,size in parts(o['duration'],o['bpm']):
         # About one phrase for two bars.
-        count=max(1,min(6,round(size/1000/(480/o['bpm']))));text=[f'[{part}]']+([lines[(used+k)%4] for k in range(count)] if who else ['{instrumental}']);used+=count
+        count=max(1,min(6,round(size/1000/(480/o['bpm']))));text=[f'[{part}]']+([lines[(used+k)%4] for k in range(count)] if name else ['{instrumental}']);used+=count
         chunks.append(dict(text='\n'.join(text),duration_ms=size,positive_styles=(base if not chunks else base[:3])+tune+moves[part],
-            negative_styles=['monotonous one-note loop','static arrangement','full lyrics','rap']+([] if who else ['vocals'])))
+            negative_styles=['monotonous one-note loop','static arrangement','full lyrics','rap']+([] if name else ['human singing'] if other else ['vocals'])))
     return dict(model_id='music_v2_5',composition_plan=dict(chunks=chunks))
 def payload(o,style,prompt):
-    s=normalize_song(o.get('song'));who=chop_voice(o)
-    if not s['enabled'] and s['melody']!=FIELDS['melody'][0]:return melody_plan(o,style,who)
+    s=effective(o.get('song'));who=chop_voice(o)
+    # An uploaded example, an animal and a new sound need a plan with parts.
+    if not s['enabled'] and (o.get('guide') or who and who not in sounds.PLAIN or s['melody']!=FIELDS['melody'][0]):return melody_plan(o,style,who)
     if who:return chop_plan(o,style,who)
     if not s['enabled']:return dict(prompt=prompt,music_length_ms=o['duration']*1000,force_instrumental=True)
     lines=[l.strip() for l in s['lyrics'].splitlines() if l.strip()]
@@ -122,6 +166,14 @@ def lyric_plan(o,s,style,lines,delay):
         chunks.append(dict(text='\n'.join([f'[{name}]']+(words or ['{instrumental}'])),duration_ms=b-a,positive_styles=(base if not n else base[:3])+(voice if sung else [])+moves[name],
             negative_styles=([] if n==len(rows)-1 else ['ending','fade out','silence','song starting over'])+([] if sung else ['vocals'])))
     return dict(model_id='music_v2_5',composition_plan=dict(chunks=chunks))
+
+def guided(plan,song_id,seconds):
+    """Let every part follow the same place of an uploaded song. One reference may last 30 seconds."""
+    at=0
+    for c in plan['composition_plan']['chunks']:
+        a,b=at,min(at+c['duration_ms'],at+30000,int(seconds*1000));at+=c['duration_ms']
+        if b-a>=50:c.update(conditioning_ref=dict(song_id=song_id,range=dict(start_ms=a,end_ms=b)),condition_strength='high')
+    return plan
 
 def split_lines(lines,count):
     """Lines in count groups as even as possible, the first groups get more."""

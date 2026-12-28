@@ -1,0 +1,186 @@
+"""Songs with a sung voice, made on this PC by ACE-Step 1.5 (MIT licence) through acestep.cpp. Free and offline after the download.
+
+Each song is kept as three files in Exports/music: name_LocalAI.mp3, .lyrics.txt and .song.json (the settings it was made with).
+"""
+import hashlib,json,os,re,shutil,subprocess as sp,tempfile,threading,time,urllib.request
+from pathlib import Path
+import quality
+from music import PRESETS,HIDE
+import sounds
+from song import FIELDS,VOICE,STYLE,LANG,HOOKS,stages,background,backdrop,chop_voice,effective,humming,intro,lyric_plan,normalize_song
+
+HOME=quality.HOME/'acestep'
+MARK='_LocalAI'
+CODES={'한국어':'ko','영어':'en','일본어':'ja','스페인어':'es','중국어':'zh'}
+# The programs compare the whole file name, so .gguf belongs to it.
+LM='acestep-5Hz-lm-4B-Q8_0.gguf';DIT='acestep-v15-turbo-Q8_0.gguf'
+# File inside HOME: (address, bytes, SHA-256).
+# The programs come from the address in the README of acestep.cpp, the models from the pages of its author.
+# The author replaces the programs in place. Then the check below fails and the sizes and hashes here have to be renewed.
+SITE='https://www.serveurperso.com/temp/acestep.cpp-win64/build/Release/'
+HUB='https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF/resolve/666ac70204440867d8c01ba4b119cc79c95b370a/'
+FILES={
+ 'ace-lm.exe':(SITE+'ace-lm.exe',422912,'52b5e0d5ca85226b580e8dba5bdb1cafa4a36ed3f31b6d34f9fa5399cfcfcf99'),
+ 'ace-synth.exe':(SITE+'ace-synth.exe',646144,'c61a08e7ca9208ddca362df5ce6fb669f8a5bde6121c5bb50de3158227f5dbd6'),
+ 'ggml-base.dll':(SITE+'ggml-base.dll',732160,'5e9307e72737e28961ee658c35a3d37e45d181da26f605495dece05b5db9d3d7'),
+ 'ggml-cpu-alderlake.dll':(SITE+'ggml-cpu-alderlake.dll',1015296,'0c05e8d0d7224f7eb23c9491dd26a507a1545beabeb59f4182e57c2bcf9f95aa'),
+ 'ggml-cpu-cannonlake.dll':(SITE+'ggml-cpu-cannonlake.dll',1058304,'7c0aa120de81df3a8e55ce0f01bc2d711e30f4c8318154ea7944b182a6293a27'),
+ 'ggml-cpu-cascadelake.dll':(SITE+'ggml-cpu-cascadelake.dll',1072128,'efdfdc581d7fadc748637822252d003475db7e36bfdbc8e9a1b923b2b353c5e2'),
+ 'ggml-cpu-haswell.dll':(SITE+'ggml-cpu-haswell.dll',1016832,'ffbe622b33e2a84721e204df43bffd45a1830426911ea9f2d11f5bcd78df188e'),
+ 'ggml-cpu-icelake.dll':(SITE+'ggml-cpu-icelake.dll',1072128,'20d83d152b70d684eb9942a9e450b66d7e5b261d88ff6189b7315e2ce307f501'),
+ 'ggml-cpu-sandybridge.dll':(SITE+'ggml-cpu-sandybridge.dll',1054208,'e45668747ba9f6c8388adb8178f4223088d1df675aabbe11dd49c73d7a60f556'),
+ 'ggml-cpu-skylakex.dll':(SITE+'ggml-cpu-skylakex.dll',1058304,'811ae36f619b0fd40bf1d8ccc315efa3a0042643b2f9c8d5298abc0357845caf'),
+ 'ggml-cpu-sse42.dll':(SITE+'ggml-cpu-sse42.dll',891904,'beafc6a8aae9e5120d755d17259a4245fde16a457d9d9a0d876d5a21f488db6b'),
+ 'ggml-cpu-x64.dll':(SITE+'ggml-cpu-x64.dll',896512,'bb5d88f8af148cd63771c9fd9511e3aa4048d9f93222ff2427f21a19b84f50d6'),
+ 'ggml-vulkan.dll':(SITE+'ggml-vulkan.dll',43788288,'2dfb3ee836f8d779a126815226da489f4eb4fe534acff00e3cb46b225705fa06'),
+ 'ggml.dll':(SITE+'ggml.dll',61440,'53270835b2c3fded44a3ee468953fce77e9abcecbeacdb29b44210fafd71178c'),
+ 'models/Qwen3-Embedding-0.6B-Q8_0.gguf':(HUB+'Qwen3-Embedding-0.6B-Q8_0.gguf',784144960,'972f23255e46adfe744a0eb9a0039f3c63988f65753b0968d776e8b27168c321'),
+ 'models/vae-BF16.gguf':(HUB+'vae-BF16.gguf',337420928,'0599862ac5d15cd308e1d2e368373aea6c02e25ebd1737ad4a4562a0901b0ef8'),
+ 'models/acestep-v15-turbo-Q8_0.gguf':(HUB+'acestep-v15-turbo-Q8_0.gguf',2549528000,'288f708a61cfc241013a98a62f98ba331f83fe34d0d3559acdd9b0f6a2f7cd6b'),
+ 'models/acestep-5Hz-lm-4B-Q8_0.gguf':(HUB+'acestep-5Hz-lm-4B-Q8_0.gguf',4457323648,'972f91147a167f0c041f1b158d67985a82c0f6a852e68cdf70e46030cf08b1bc'),
+}
+
+def tool(name):return next((p for p in (HOME/(name+'.exe'),HOME/name) if p.is_file()),HOME/(name+'.exe'))
+def missing():return [n for n,(_,size,_h) in FILES.items() if not (HOME/n).is_file() or (HOME/n).stat().st_size!=size]
+def installed():return bool(FILES) and not missing()
+def need():
+    """Bytes that still have to be downloaded."""
+    return sum(FILES[n][1] for n in missing())
+
+def digest(path,check):
+    h=hashlib.sha256()
+    with open(path,'rb') as f:
+        while data:=f.read(1<<22):check();h.update(data)
+    return h.hexdigest()
+
+def download(url,size,want,dest,say,check):
+    """Download one large file. A stopped download goes on where it ended."""
+    dest.parent.mkdir(parents=True,exist_ok=True);part=dest.with_name(dest.name+'.part');why=''
+    def tell():say(f'{dest.name} 내려받는 중  {(part.stat().st_size if part.exists() else 0)/1e9:.2f} / {size/1e9:.2f}GB')
+    curl=Path(os.environ.get('SystemRoot','C:/Windows'))/'System32'/'curl.exe'
+    for turn in range(4):
+        check()
+        if part.exists() and part.stat().st_size>size:quality.discard(part)
+        if not part.exists() or part.stat().st_size<size:
+            try:
+                # The curl of Windows first: it finds missing root certificates by itself.
+                if curl.is_file() and turn%2==0:
+                    p=sp.Popen([str(curl),'-fsSL','--connect-timeout','30','--speed-limit','1000','--speed-time','60','-C','-','-o',str(part),url],stdout=sp.DEVNULL,stderr=sp.DEVNULL,stdin=sp.DEVNULL,creationflags=HIDE)
+                    try:
+                        while p.poll() is None:check();tell();time.sleep(.3)
+                    finally:
+                        if p.poll() is None:p.kill();p.wait()
+                    if p.returncode:raise OSError(f'curl {p.returncode}')
+                else:
+                    have=part.stat().st_size if part.exists() else 0
+                    req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0',**({'Range':f'bytes={have}-'} if have else {})})
+                    with urllib.request.urlopen(req,timeout=60) as r,open(part,'ab' if r.status==206 else 'wb') as f:
+                        while data:=r.read(1<<20):check();f.write(data);tell()
+            except InterruptedError:raise   # a kind of OSError, so it goes first
+            except OSError as ex:why=quality.reason(ex);continue
+        if part.stat().st_size<size:why='연결이 중간에 끊겼습니다.';continue   # the next turn goes on from here
+        say(dest.name+' 확인 중')
+        if part.stat().st_size==size and digest(part,check)==want:quality.move(part,dest,check);return
+        why='받은 파일이 예상한 파일과 다릅니다.';quality.discard(part)
+    raise ValueError(f'{dest.name} 파일을 내려받지 못했습니다. 다시 누르면 이어서 받습니다.\n원인: {why}')
+
+def install(say=lambda s:None,check=lambda:None):
+    HOME.mkdir(parents=True,exist_ok=True);size=need()
+    if shutil.disk_usage(HOME).free<size+1e9:raise ValueError(f'디스크 공간이 부족합니다. {size/1e9+1:.0f}GB 이상 비워 주세요.')
+    for n in missing():download(*FILES[n],HOME/n,say,check)
+    # The programs need this library of Microsoft. BeatCut already has a copy for the upscaler.
+    lib=quality.HOME/'vcomp140.dll'
+    if lib.is_file() and not (HOME/lib.name).exists():shutil.copyfile(lib,HOME/lib.name)
+
+# ---- what the song should be
+def request(o):
+    """Settings for ACE-Step. The parts of the song are the same as in the ElevenLabs plan, so both versions line up."""
+    s=effective(o['song'])
+    base=dict(bpm=int(o['bpm']),duration=max(10,int(o['duration'])),timesignature='4',use_cot_caption=False,lm_model=LM,synth_model=DIT,output_format='mp3',mp3_bitrate=192)
+    if background(s):
+        # A wordless voice is part of the music. Without one, exactly [Instrumental] stands for music without a singer.
+        who=chop_voice(dict(o,song=s))
+        voice=f"wordless {HOOKS[who][0] if who in HOOKS else ''} vocals used like an instrument, "+('short chopped vocal hook repeated on the beat' if s['melody']==FIELDS['melody'][0] or who=='비트박스' else 'long flowing ooh and aah vocal melody') if who else 'instrumental background music'
+        words=(humming if who in HOOKS else stages)(dict(o,song=s),who) if who else '[Instrumental]'
+        # Animals and sounds that do not exist are described as an instrument, nobody sings them.
+        if who and who not in HOOKS:voice=', '.join(sounds.lead(who,s['recipe'],s['melody']==FIELDS['melody'][0]))+', no human singing'
+        # The user's own request (the English translation if there is one) stands before the general words.
+        caption=[backdrop(dict(o,song=s),PRESETS[o['style']][-1]),voice,o.get('extra','').strip()[:400],'full arrangement with steady drums and deep bass','polished modern mix']
+        return dict(base,caption=', '.join(c for c in caption if c),lyrics=words,vocal_language='unknown')
+    lines=[l.strip() for l in s['lyrics'].splitlines() if l.strip()]
+    if not lines:raise ValueError('부를 가사를 적어 주세요.')
+    if len(lines)>30 or max(map(len,lines))>200:raise ValueError('가사는 최대 30줄, 한 줄당 200자까지 입력하세요.')
+    if o['duration']-intro(s)<3:raise ValueError('인트로 뒤 노래 구간이 3초 이상 남도록 시작 시간을 조정하세요.')
+    style=PRESETS[o['style']][-1];text=[];who=VOICE[s['voice']].replace(' lead','').replace(' duet','')
+    # Some genres describe a chopped or another voice, which would work against the chosen singer.
+    sound=re.sub(r'\b(finely chopped|fast repeated|chopped|repeated|repeating one syllable)\b ?','',style)
+    sound=', '.join(p.strip() for p in sound.split(',') if not re.search(r'\b(vocals?|voice)\b',p))
+    for chunk in lyric_plan(o,s,style,lines,intro(s))['composition_plan']['chunks']:
+        name,_,words=chunk['text'].partition('\n')
+        text.append('['+re.sub(r'^Final | \d$','',name.strip('[]'))+(' - instrumental]' if words=='{instrumental}' else f' - {who} vocal]\n'+words))
+    # The singer comes first. A genre made of instruments alone gave a song without a voice.
+    caption=[f"{LANG[s['language']]} vocal song with {VOICE[s['voice']]} vocals",STYLE[s['sing']]+' vocals','loud clear singing upfront in the mix',
+        'vocals start '+('after a short intro' if intro(s) else 'immediately')+' and carry the whole song',o.get('extra','').strip()[:400],sound,'polished modern production']
+    # use_cot_caption=False: otherwise the model rewrites the description and may leave the voice out.
+    return dict(base,caption=', '.join(c for c in caption if c),lyrics='\n\n'.join(text),vocal_language=CODES[s['language']])
+
+# ---- making it
+def call(args,folder,check):
+    """Run one program of acestep.cpp and return its messages. Raises ValueError with the last ones when it fails."""
+    p=sp.Popen([str(a) for a in args],cwd=folder,stdin=sp.DEVNULL,stdout=sp.PIPE,stderr=sp.STDOUT,creationflags=HIDE)
+    log=[];reader=threading.Thread(target=lambda:log.extend(l.decode('utf8','replace') for l in p.stdout),daemon=True);reader.start()
+    end=time.monotonic()+1800
+    try:
+        while p.poll() is None:
+            check()
+            if time.monotonic()>end:raise ValueError('30분이 지나도 끝나지 않아 중지했습니다.')
+            time.sleep(.1)
+    finally:
+        if p.poll() is None:p.kill();p.wait()
+        reader.join(5)
+    if p.returncode&0xffffffff==0xC0000135:raise ValueError('Microsoft Visual C++ 재배포 가능 패키지(x64)가 필요합니다. 설치한 뒤 다시 하세요.\nhttps://aka.ms/vs/17/release/vc_redist.x64.exe')
+    if p.returncode:
+        # All messages are kept for finding the cause, the window shows only the end.
+        try:(HOME/'last-error.txt').write_text(''.join(log),'utf8')
+        except OSError:pass
+        raise ValueError(f'{Path(args[0]).stem} 실행 실패 ({p.returncode})\n'+' '.join(''.join(log[-4:]).split())[-250:])
+    return ''.join(log)
+
+def make(o,folder,name,say=lambda s:None,check=lambda:None):
+    """Make one song in folder. Returns its path."""
+    if not installed():raise ValueError('로컬 노래 AI를 먼저 설치하세요.')
+    ask=request(o);folder=Path(folder);folder.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=HOME,ignore_cleanup_errors=True) as td:
+        f=Path(td)/'request.json';f.write_text(json.dumps(ask,ensure_ascii=False),'utf8');models=HOME/'models'
+        say('1/2  멜로디와 노래 구상 중');log=call([tool('ace-lm'),'--models',models,'--request',f,'--max-seq','4096'],td,check)
+        say('2/2  반주와 보컬 만드는 중');synth=[tool('ace-synth'),'--models',models,'--request',Path(td)/'request0.json']
+        try:log+=call(synth,td,check)
+        except InterruptedError:raise
+        # Usually the graphics memory was full: once more in smaller pieces.
+        except ValueError:say('2/2  그래픽 메모리를 적게 쓰는 방식으로 다시 만드는 중');log+=call(synth+['--vae-chunk','256'],td,check)
+        made=next(Path(td).glob('request0*.mp3'),None)
+        if not made or made.stat().st_size<10000:raise ValueError('노래 파일이 만들어지지 않았습니다.')
+        # What the programs received and answered, for finding out why a song sounds wrong.
+        try:(HOME/'last-run.txt').write_text(json.dumps(ask,ensure_ascii=False,indent=1)+'\n\n'+log,'utf8')
+        except OSError:pass
+        dest=folder/(name+MARK+'.mp3');shutil.copyfile(made,dest)
+    s=normalize_song(o['song'])
+    if not background(s):dest.with_suffix('.lyrics.txt').write_text(s['lyrics'],'utf8')
+    dest.with_suffix('.song.json').write_text(json.dumps(dict({k:o[k] for k in ('style','bpm','duration')},extra=o.get('extra',''),song=s),ensure_ascii=False),'utf8')
+    return dest
+
+def takes(folder):
+    """Songs made so far, newest first: (path, settings, ElevenLabs version or None)."""
+    out=[]
+    for f in Path(folder).glob('*'+MARK+'.song.json'):
+        song=f.with_name(f.name[:-len('.song.json')]+'.mp3')
+        try:
+            o=json.loads(f.read_text('utf8'));o['song']=normalize_song(o['song']);int(o['bpm']);int(o['duration'])
+            if song.is_file() and o['style'] in PRESETS:out.append((song.stat().st_mtime,song,o,paid(song)))
+        except (OSError,ValueError,KeyError,TypeError):continue
+    return [r[1:] for r in sorted(out,key=lambda r:-r[0])]
+
+def paid(song):
+    """The newest ElevenLabs version of a local song. A changed voice is saved as _mix.wav."""
+    found=[p for end in ('_ElevenLabs.mp3','_ElevenLabs_mix.wav') for p in song.parent.glob(song.stem+'_*'+end)]
+    return max(found,key=lambda p:p.stat().st_mtime,default=None)

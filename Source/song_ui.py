@@ -15,7 +15,7 @@ class Lyrics:
  def __init__(self,app):
     self.app=app;self.busy=False;self.stop=threading.Event();self.q=queue.Queue();self.results={};self.started=None
     self.origin=app.vocals.get('origin','직접 입력');self.saved_text=app.vocals['lyrics']
-    self.win=w=tk.Toplevel(app.r);w.title('BeatCut   /   로컬 작사와 ElevenLabs 보컬');w.transient(app.r);w.configure(bg=BG,padx=16,pady=12)
+    self.win=w=tk.Toplevel(app.r);w.title('BeatCut   /   가사 · 보컬 정하기');w.transient(app.r);w.configure(bg=BG,padx=16,pady=12)
     self.v=v={k:(tk.BooleanVar if type(x)==bool else tk.StringVar)(w,value=x) for k,x in app.vocals.items()}
     def row():
         p=tk.Frame(w,bg=BG);p.pack(fill='x',pady=4);return p
@@ -28,8 +28,9 @@ class Lyrics:
     bar=row();label(bar,'01   로컬 작사',A);choice(bar,'model','Qwen3',6);choice(bar,'device','실행',14);choice(bar,'method','가사')
     bar=row();choice(bar,'source','주제');self.topic=tk.Entry(bar,textvariable=v['topic'],font=F,bg=P,fg=T,insertbackground=T,bd=0);self.topic.pack(side='left',fill='x',expand=True,ipady=5,padx=6)
     label(row(),'영상 기반은 로컬 분석 결과에 위 주제를 더합니다. 직접 주제는 영상 없이도 테스트할 수 있습니다.')
-    bar=row();tk.Checkbutton(bar,text='02   ElevenLabs 보컬 사용',variable=v['enabled'],bg=BG,fg=A,activebackground=BG,activeforeground=T,selectcolor=P,font=F).pack(side='left')
+    bar=row();tk.Checkbutton(bar,text='02   이 가사로 노래하기',variable=v['enabled'],bg=BG,fg=A,activebackground=BG,activeforeground=T,selectcolor=P,font=F).pack(side='left')
     choice(bar,'voice','목소리',7);choice(bar,'sing','창법',14);choice(bar,'language','언어',9);choice(bar,'start','시작',9)
+    label(row(),'여기서 정한 가사와 목소리를 로컬 AI와 ElevenLabs가 함께 씁니다. 노래는 메인 화면의 노래 만들기 · 듣기에서 만듭니다.')   # the song window only shows these
     bar=row();button(bar,'가사 창작 / 재생성',lambda:self.run(False),True);button(bar,'3개 모델 비교',lambda:self.run(True));button(bar,'중지',self.stop.set)
     button(bar,'가사 보관함',self.history);button(bar,'가사 저장',lambda:self.keep(True))
     self.elapsed=tk.StringVar();tk.Label(bar,textvariable=self.elapsed,bg=BG,fg=A,font=F).pack(side='right')
@@ -160,6 +161,7 @@ class Lyrics:
         else:self.status.set('직접 부를 가사를 입력하세요.')
         return
     if not self.keep():return
+    if s['enabled']:s['kind']=FIELDS['kind'][0]   # lyrics that were just applied are meant to be sung
     self.app.vocals=s
     if s['enabled']:self.app.var['mode'].set(MODES[3])
     self.app.mode();self.close()

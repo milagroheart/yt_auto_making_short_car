@@ -6,6 +6,7 @@ import effects
 from music import MODES,compose,decode,fit_audio,analyze,RATE,dims,writeaudio,APP
 from engine import motion,fit,read_info
 from parts import Track
+import equalizer   # same sound as the finished video
 
 FPS=24
 def render(o,cfg,z,check):
@@ -50,7 +51,7 @@ def render(o,cfg,z,check):
     if track.auto and not track.auto.total:note+=' · 선택한 부품 미검출'
     only=[k for k in effects.TIMELINE if k in cfg['names']]
     if only:note+=' · 타임라인 편집에서만 보이는 효과: '+', '.join(only)
-    return frames,x[:n*RATE//FPS]*(o['volume']/100),note
+    return frames,equalizer.apply(x,o.get('eq'))[:n*RATE//FPS]*(o['volume']/100),note
 
 class Player:
     def __init__(self,w,image,msg):

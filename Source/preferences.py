@@ -4,6 +4,7 @@ import timeline
 import effects
 import tune
 import quality
+import equalizer
 from watermark import normalize
 from song import normalize_song
 """Local per-installation editing preferences. Excludes credentials and job state."""
@@ -24,7 +25,7 @@ def snapshot(a):
     return dict(version=1,vocals=a.vocals.copy(),watermark=a.mark.copy(),edit={k:v.get() for k,v in a.var.items()},
         audio={k:getattr(a,k).get() for k in ('vol','auto','end','samples','extra','extra_en')},
         manual=a.manual_style,split=a.split_ratio,search=a.search_prefs.copy(),
-        selected=(a.list.curselection() or [0])[0],files=list(a.files),timeline=copy.deepcopy(a.timeline),tl_view=dict(a.tl_view),tunes=copy.deepcopy(a.tunes),**a.order_config())
+        selected=(a.list.curselection() or [0])[0],files=list(a.files),timeline=copy.deepcopy(a.timeline),eq=copy.deepcopy(a.eq),tl_view=dict(a.tl_view),tunes=copy.deepcopy(a.tunes),**a.order_config())
 
 def exists(p):
     try:return isinstance(p,str) and Path(p).is_file()
@@ -57,6 +58,7 @@ def restore(a,d):
             a.search_prefs[k]=v
     a.tunes=tune.clean_all(d.get('tunes'),STYLES);a.show_tune()
     a.timeline=timeline.clean(d.get('timeline'))
+    a.set_eq(equalizer.clean(d.get('eq')))   # equalizer of the finished sound
     view=d.get('tl_view');a.tl_view={}
     if isinstance(view,dict):
         for k in ('panel','wide','strip'):

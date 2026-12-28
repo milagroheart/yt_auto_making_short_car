@@ -110,7 +110,7 @@ def show(app):
                 cached[0]=filedialog.askopenfilename(parent=w,title='미리보기용 기존 음원 선택 · 새 크레딧 사용 없음',initialdir=str(MUSIC),filetypes=[('음악','*.mp3 *.wav *.m4a *.aac *.flac *.ogg')])
             if not cached[0]:return
             o['music']=cached[0]
-        o.update(path=app.files[index()],original=app.files[0],volume=app.vol.get(),breakend=app.end.get(),amount=int(o['amount']))
+        o.update(path=app.files[index()],original=app.files[0],volume=app.vol.get(),breakend=app.end.get(),eq=app.eq,amount=int(o['amount']))
         player.start(o,config(),zones[index()])
     btn(controls,'▶ 비트 재생',play);btn(controls,'정지',lambda:(preview(),update_note()));btn(controls,'부위 지정',draw)
     airow=tk.Frame(right,bg=bg);airow.pack()

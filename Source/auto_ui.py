@@ -133,7 +133,7 @@ class Auto:
  def song(self):
   """Settings of the new song in the form that song.py knows."""
   s=normalize_song(dict(voice=self.voice.get(),language=self.language.get(),sing=autopilot.SING[autopilot.mood(self.style)],start='처음부터',arrangement='새 노래',lyrics=self.lines(),origin=self.how.get()))
-  s['enabled']=self.how.get()!=NONE
+  s['enabled']=self.how.get()!=NONE;s['kind']=FIELDS['kind'][0 if s['enabled'] else 1]   # without lyrics it is background music with a voice
   # Without lyrics the voice sings a long tune, because a short repeated one sounds monotonous.
   if not s['enabled']:s.update(lyrics='',chop='남녀' if s['voice']=='혼성' else s['voice'],melody=FIELDS['melody'][1])
   return s

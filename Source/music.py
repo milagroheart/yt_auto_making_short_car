@@ -175,16 +175,33 @@ def getkey(name='eleven'):
   except Exception:raise RuntimeError('저장된 키를 열 수 없습니다. 설정에서 다시 등록하세요.') from None
  if name!='eleven':raise RuntimeError('API 키가 없습니다. 설정에서 등록하세요.')
  return legacy_key()
+_sent={}   # uploaded songs of this run, so that a second try does not pay for the upload again
+def upload(path,key,opener):
+ """Store an own song at ElevenLabs and return its song_id. It costs as much as making a song."""
+ path=Path(path);mark=(str(path),path.stat().st_mtime_ns)
+ if mark in _sent:return _sent[mark]
+ line='BeatCut'+uuid.uuid4().hex
+ data=f'--{line}\r\nContent-Disposition: form-data; name="file"; filename="song.mp3"\r\nContent-Type: audio/mpeg\r\n\r\n'.encode()+path.read_bytes()+f'\r\n--{line}--\r\n'.encode()
+ req=urllib.request.Request('https://api.elevenlabs.io/v1/music/upload',data=data,headers={'xi-api-key':key,'Content-Type':'multipart/form-data; boundary='+line})
+ try:
+  with opener.open(req,timeout=240) as r:_sent[mark]=json.loads(r.read())['song_id']
+ except urllib.error.HTTPError as e:raise RuntimeError(f"들어 본 노래를 업로드하지 못했습니다 (ElevenLabs 오류 {e.code}). 유료 플랜과 크레딧을 확인하거나, 넘길 내용을 '가사와 스타일만'으로 바꾸세요.") from None
+ except (KeyError,ValueError):raise RuntimeError('업로드 응답을 확인하지 못했습니다. 다시 하기 전에 크레딧 내역을 확인하세요.') from None
+ return _sent[mark]
 def eleven(path,o):
- from song import payload
+ from song import payload,guided,background,backdrop
  key=getkey()
  class NoRedirect(urllib.request.HTTPRedirectHandler):
   def redirect_request(self,*args):return None
  style=PRESETS[o['style']][-1]
+ if background(o.get('song',{})):style=backdrop(o,style)   # genre, wordless voice and mood
  # This text is used for songs without a voice. song.payload plans songs that have one.
  prompt=f"{style}, instrumental, {o['bpm']} BPM, 4/4, clean strong kick from the first beat, seamless looping groove for a short video."
  prompt+=' '+o.get('extra','')[:400]
- req=urllib.request.Request('https://api.elevenlabs.io/v1/music',data=json.dumps(payload(o,style,prompt)).encode(),headers={'xi-api-key':key,'Content-Type':'application/json'})
+ body=payload(o,style,prompt)
+ # A song that was made and heard on this PC goes along as the example to follow.
+ if o.get('guide'):body=guided(body,upload(o['guide'],key,urllib.request.build_opener(NoRedirect)),min(o['duration'],len(decode(o['guide'],o['duration']))/RATE))
+ req=urllib.request.Request('https://api.elevenlabs.io/v1/music',data=json.dumps(body).encode(),headers={'xi-api-key':key,'Content-Type':'application/json'})
  try:
   with urllib.request.build_opener(NoRedirect).open(req,timeout=180) as r:
    if not r.headers.get('Content-Type','').startswith('audio/'):raise RuntimeError('음원 응답을 확인하세요.')

@@ -10,6 +10,7 @@ from effect_picker import Board,Slider
 from range_ui import RangeBox
 from strip_ui import Strip
 from music_ui import MusicLanes
+from eq_ui import Equalizer
 from grade_ui import GradeBox
 from title_ui import TitleBox,TitleLane
 from plate_ui import PlateBox
@@ -50,7 +51,10 @@ class Timeline:
   right=tk.Frame(main,bg=BG);right.pack(side='left',fill='both',expand=True)
   bar=tk.Frame(right,bg=BG);bar.pack(side='bottom',fill='x',pady=(8,0))
   self.maxi=self.btn(bar,'',self.toggle_max);self.maxi.pack(side='left',padx=(0,6))
-  tk.Label(right,textvariable=self.head,font=(F,11,'bold'),bg=BG,fg=A).pack(anchor='w',pady=(0,4))
+  # The equalizer stands beside the summary, because the bar below is full in a narrow window.
+  top=tk.Frame(right,bg=BG);top.pack(fill='x',pady=(0,4))
+  q=self.btn(top,'',self.equalize);q.config(textvariable=app.eq_label,font=(F,10),pady=1);q.pack(side='right')
+  tk.Label(top,textvariable=self.head,font=(F,11,'bold'),bg=BG,fg=A).pack(side='left')
   area=self.area=tk.Frame(right,bg=BG);area.pack(fill='both',expand=True)
   self.build_panel(area);self.build_tracks(area)
   self.grip=self.divider(area,'sb_v_double_arrow',self.drag_split,'panel')
@@ -374,10 +378,10 @@ class Timeline:
   return self.info_cache[path]
  def job(self):return self.app.job()
  def state(self):
-  """Everything this window can change: clips, music, titles, and the effects and car parts of each video."""
-  a=self.app;return copy.deepcopy((self.tl['shots'],a.fx,a.fx_rows,a.zones,{k:self.tl[k] for k in KEPT if k in self.tl}))
+  """Everything this window can change: clips, music, titles, equalizer, and the effects and car parts of each video."""
+  a=self.app;return copy.deepcopy((self.tl['shots'],a.fx,a.fx_rows,a.zones,{k:self.tl[k] for k in KEPT if k in self.tl},a.eq))
  def restore(self,state):
-  a=self.app;self.tl['shots'],a.fx,a.fx_rows,a.zones,music=copy.deepcopy(state)
+  a=self.app;self.tl['shots'],a.fx,a.fx_rows,a.zones,music,eq=copy.deepcopy(state);a.set_eq(eq)
   for k in KEPT:self.tl.pop(k,None)
   self.tl.update(music)
  def remember(self):self.undo.append(self.state());del self.undo[:-60]
@@ -796,7 +800,6 @@ class Timeline:
   if isinstance(what,tuple):a,b=what
   elif what!='clip':b=self.total
   if what=='all':a=0
-  music=repr([tl.get(k) for k in ('audio','layers','base','sounds')])
   spot=lambda j:j*fps//FPS
   steps=[j for j in range(tl['duration']*FPS) if a<=spot(j)<b]
   sig=self.signatures(o,tl);key={j:sig[timeline.at(tl,spot(j))] for j in steps};cache=self.cache
@@ -804,13 +807,24 @@ class Timeline:
    hit=cache.get(j);return hit[1] if hit and hit[0]==key[j] else None
   todo=[j for j in steps if frame(j) is None]
   def sound():
-   # Mix again only after the music changed.
-   if self.audio is None or self.audio[0]!=music:self.audio=music,load_audio(tl,self.lines.cache)
-   return finish_audio(o,tl,self.audio[1])[steps[0]*RATE//FPS:(steps[-1]+1)*RATE//FPS]
+   return finish_audio(o,tl,self.mixed(tl))[steps[0]*RATE//FPS:(steps[-1]+1)*RATE//FPS]
   def render(check):
    art=Composer(o,tl,*self.size,spot(todo[0]),spot(todo[-1])+1,check)
    for j,g in zip(todo,art.frames([spot(j) for j in todo])):cache[j]=(key[j],pack(g));yield
   return steps,frame,len(todo),sound,render,sig
+ def mixed(self,tl):
+  """All music and sounds together, before the equalizer and volume. Mixed again only after the music changed."""
+  music=repr([tl.get(k) for k in ('audio','layers','base','sounds')]);now=self.audio
+  if now is None or now[0]!=music:now=self.audio=music,load_audio(tl,self.lines.cache)
+  return now[1]
+ def equalize(self):
+  """Open the equalizer. Listening starts at the selected clip."""
+  self.stop()
+  def source():
+   try:o=self.job()
+   except ValueError:return '메인 화면의 길이와 BPM을 확인하세요.'
+   tl=copy.deepcopy(self.tl);return lambda:self.mixed(tl),lambda x,eq:finish_audio(dict(o,eq=eq),tl,x),timeline.cuts(tl)[self.i]/tl['fps']
+  Equalizer(self.w,self.app,source,lambda eq:self.edit(lambda:self.app.set_eq(eq)),self.undo_last)
  def play(self,what='clip'):
   self.stop();self.cool()
   try:steps,frame,missing,sound,render,_=self.frames_for(what)

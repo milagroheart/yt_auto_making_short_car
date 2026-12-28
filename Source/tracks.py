@@ -28,6 +28,7 @@ def catalog(output):
                 if not p.is_file():continue
                 kind='기타 음원'
                 if p.suffix.lower()=='.mp3' and (p.stem.startswith('Music_') or p.stem.endswith('_ElevenLabs')):kind='ElevenLabs'
+                if p.stem.endswith('_LocalAI'):kind='로컬 AI 노래'   # sung songs made on this PC
                 if p.suffix.lower()=='.wav' and p.stem.startswith('BeatCut_') and not p.stem.endswith('_mix'):kind='무료 작곡'
                 if p.name.lower()=='ignition.mp3':kind='이전 프로젝트'
                 rows[p.resolve()]=(p.stat().st_mtime,kind,p.resolve())

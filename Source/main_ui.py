@@ -34,7 +34,7 @@ class Length(tk.Frame):
 class Fold:
  """A button that opens and closes a section below it."""
  def __init__(self,parent,title,hint,before=None):
-  self.title=title;self.hint=hint;self.before=before;self.opened=False;self.box=tk.Frame(parent,bg=parent['bg'])
+  self.title=title;self.hint=hint;self.before=before;self.after=None;self.opened=False;self.box=tk.Frame(parent,bg=parent['bg'])
   self.button=small(parent,'',lambda:self.set(not self.opened),M);self.button.pack(anchor='w',pady=(10,0));self.text()
  def text(self):self.button.config(text=f"{'▾' if self.opened else '▸'}  {self.title}   ({self.hint})",fg=A if self.opened else M)
  def set(self,on):
@@ -43,7 +43,9 @@ class Fold:
   if on:
    self.box.pack(fill='x',pady=(8,0),after=self.button)
    if self.before:self.before()   # for example close another section, so that both fit
-  else:self.box.pack_forget()
+  else:
+   self.box.pack_forget()
+   if self.after:self.after()   # for example show again what was hidden for this section
 
 def shape(size,ratio,crop):
  """Shape of a video, and what happens to it when the finished video has another shape. ratio = width / height."""

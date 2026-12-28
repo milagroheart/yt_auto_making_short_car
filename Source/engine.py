@@ -4,6 +4,7 @@ from watermark import Mark
 from sequence import arrange
 from mix_voice import soundtrack
 import timeline
+import equalizer
 import hyper,layers,titles,quality,carzoom,plate,partcut,reveal,drive,warps,sfx,aefx,spin,cube,orbit,relation
 from music import *
 def read_info(path):
@@ -81,7 +82,7 @@ def plan(o,log=print,progress=lambda p:None,cancel=lambda:False,label=None):
  step=o['step'];grid=timeline.beat_grid(beats,fps,n)
  cuts=[0]+([int(k) for k in grid[step::step] if .15*fps<k<n-.15*fps] if step else [])+[n]
  progress(4)
- shots=arrange(o,info,cuts,finish_audio(o,dict(duration=duration,beats=beats),x),RATE,log,check)
+ shots=arrange(o,info,cuts,finish_audio(dict(o,eq=None),dict(duration=duration,beats=beats),x),RATE,log,check)
  tl=timeline.create(o,beats,cuts,shots)
  if o.get('track_dir'):
   folder=Path(o['track_dir']);folder.mkdir(parents=True,exist_ok=True)
@@ -96,8 +97,8 @@ def load_audio(tl,cache=None):
  return sfx.mix(tl,layers.mix(tl,np.pad(x,((0,RATE*tl['duration']-len(x)),(0,0))),cache),cache)
 
 def finish_audio(o,tl,x):
- """Apply the current volume and ending pause."""
- x=x*(o.get('volume',100)/100);d=tl['duration']
+ """Apply the equalizer, the current volume and the ending pause."""
+ x=equalizer.apply(x,o.get('eq'))*(o.get('volume',100)/100);d=tl['duration']
  if o.get('breakend') and len(tl['beats']):
   b=next((b for b in reversed(tl['beats']) if b<d-.19),d-.4)
   x=x*np.clip(1-(np.arange(len(x))/RATE-b-.07)/.12,0,1)[:,None]
@@ -391,6 +392,8 @@ def run(o,log=print,progress=lambda p:None,cancel=lambda:False,planned=lambda tl
    if tr.auto and not tr.auto.total:log(art.names[key]+'에서 선택한 부품을 찾지 못했습니다.')
   os.replace(mp4,target)
   if tl['mode']==MODES[0]:
+   # The library keeps the song without the equalizer, so using it again does not apply it twice.
+   if equalizer.active(o.get('eq')):writeaudio(wav,finish_audio(dict(o,eq=None),tl,x))
    shutil.move(wav,music_dir(o,out)/(label+'.wav'))   # the shared folder may be on another drive
    from tracks import remember
    try:remember(music_dir(o,out))
