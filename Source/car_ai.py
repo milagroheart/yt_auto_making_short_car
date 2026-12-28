@@ -1,9 +1,9 @@
 """Local YOLO11 car-part masks. Input is the original, uncropped frame."""
 import sys,threading
 from pathlib import Path
-import numpy as np,cv2 as cv
-MODEL=Path('E:/SharedTools/models/BeatCut-CarParts-v1/model.onnx')
-LIB='E:/SharedTools/python/ort-1.23.2-py312'
+import numpy as np,cv2 as cv,shared
+MODEL=shared.find('models/BeatCut-CarParts-v1/model.onnx')   # 프로그램 폴더를 먼저 찾습니다 (shared.py)
+LIB=str(shared.find('python/ort-1.23.2-py312'))
 GROUPS={'바퀴':(22,), '앞뒤 유리':(2,10),'범퍼':(0,8),'헤드라이트':(12,13,15),'후미등':(4,5,7),'보닛':(16,),'거울':(17,19),'문':(1,3,6,9,11,14)}
 MODES=['순차 점등','동시 점등','좌우 교대','윤곽선','부분 반전']
 _session=None

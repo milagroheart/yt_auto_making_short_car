@@ -1,6 +1,6 @@
 """Beat aligned shot selection. Indices refer to rows, including duplicate imports."""
 from collections import Counter
-import random,scenes
+import random,scenes,shared
 from music import Path,np,cv
 
 MODES_ORDER=['순차','랜덤','AI 자동']
@@ -49,8 +49,8 @@ def arrange(o,info,cuts,x,rate,log,check):
     weight=[float(v) for v in o.get('weights',[1]*len(files))]
     net=None;bank={}
     if ai:
-        try:net=cv.dnn.readNetFromONNX('E:/SharedTools/models/mobilenetv2-7.onnx')
-        except cv.error:log('AI 모델 없음 · 선명도와 움직임으로 배치')
+        net=shared.net('models/mobilenetv2-7.onnx')   # 프로그램 폴더를 먼저 찾습니다 (shared.py)
+        if net is None:log('AI 모델 없음 · 선명도와 움직임으로 배치')
     if ai or avoid:
         for j,p in enumerate(files):
             check();log(f'장면 분석 {j+1}/{len(files)}')

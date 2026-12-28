@@ -1,4 +1,5 @@
 import parts
+import version   # 버전 번호와 날짜. 화면 표시에 씁니다
 import tune as tuning
 import equalizer
 import autopilot,hyper,layers,titles,quality,sfx,translate,phrases,sounds
@@ -29,7 +30,7 @@ class UI:
  def __init__(self,root,remember=True):
   self.vocals=normalize_song({});self.playing=self.play_job=self.play_dir=None
   self.search_prefs={};self.session=None
-  self.r=root;root.title('BeatCut   /   리듬 영상 편집기');root.configure(bg=BG)
+  self.r=root;root.title(f'BeatCut {version.label()}   /   리듬 영상 편집기');root.configure(bg=BG)
   root.geometry('1500x940')
   root.minsize(1300,930)
   root.option_add('*Font',('맑은 고딕',20));root.option_add('*TCombobox*Listbox.font',('맑은 고딕',20))
@@ -42,6 +43,7 @@ class UI:
   style.configure('Horizontal.TProgressbar',troughcolor=B,background=A,borderwidth=0,lightcolor=A,darkcolor=A)
   top=tk.Frame(root,bg=BG);top.pack(fill='x',padx=24,pady=(18,14))
   self.txt(top,'BEATCUT',21,A,'bold').pack(side='left')
+  tk.Label(top,text=f'{version.label()}  ·  {version.DATE}',font=('맑은 고딕',12),bg=BG,fg=M).pack(side='left',padx=(8,0),pady=(8,0))   # 설명서와 맞춰 볼 버전
   self.busy=False;self.auto=tk.BooleanVar(value=True);self.vol=tk.IntVar(value=100);self.end=tk.BooleanVar();self.samples=tk.IntVar(value=12);self.extra=tk.StringVar();self.extra_en=tk.StringVar();self.info=tk.StringVar(value='영상 추가 시 음악 추천');self.tmp=None
   # The English text belongs to one Korean text. Changing the Korean text clears it.
   self.extra_from='';self.extra.trace_add('write',lambda *_:self.extra.get()!=self.extra_from and self.extra_en.set(''));self.extra_en.trace_add('write',lambda *_:self.extra_en.get() and setattr(self,'extra_from',self.extra.get()))

@@ -1,5 +1,6 @@
 """BeatCut projects. Store asset paths relative to each project's folder."""
 import copy,json,os,re,shutil,uuid,hashlib,winsound
+import version
 from pathlib import Path
 import tkinter as tk
 from tkinter import simpledialog,messagebox as mb,filedialog as fd
@@ -120,7 +121,7 @@ class Projects:
         a.mode()
         a.result=max((file.parent/'Exports').glob('BeatCut_*.mp4'),key=lambda p:p.stat().st_mtime_ns,default=None)
         a.open.config(state='normal' if a.result else 'disabled')
-        a.r.title('BeatCut   /   '+file.parent.name)
+        a.r.title(f'BeatCut {version.label()}   /   '+file.parent.name)   # 창 제목에 버전 표시
         a.project_name.set('프로젝트 · '+(file.parent.name if len(file.parent.name)<26 else file.parent.name[:25]+'…')+'  ▾')
         lyric_archive.STORE=file.parent/'Lyrics'
     def load(self,file):

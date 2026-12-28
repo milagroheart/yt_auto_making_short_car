@@ -71,7 +71,7 @@
 | `BeatCut-Tools` | 링크 저장용 yt-dlp와 Deno, `hyperframes`는 추가 장면용 Node.js와 HyperFrames |
 | `BeatCut-Private` | 설정과 API 키. 내용을 출력하지 마세요 |
 | `BeatCut-Sounds` | 사용자가 만들면 그 안의 소리가 효과음 목록에 나옵니다. 아직 없습니다 |
-| `E:\SharedTools` | FFmpeg, Python 패키지(`python\beatcut-py312`), onnxruntime(`python\ort-1.23.2-py312`), 차량 부품 모델(`models\BeatCut-CarParts-v1`) |
+| `E:\SharedTools` | FFmpeg, Python 패키지(`python\beatcut-py312`), onnxruntime(`python\ort-1.23.2-py312`), 차량 부품 모델(`models\BeatCut-CarParts-v1`). 프로그램은 `shared.py`의 순서로 찾습니다 |
 
 `Build_BeatCut_Claude.bat`은 사용자가 관리하는 파일입니다. 최신은 `Build_BeatCut.bat`이 아니라 이 파일입니다.
 
@@ -99,6 +99,12 @@
 | 링크 저장 | `link_save.py`, `link_ui.py` |
 | 가사·보컬 | `song.py`, `song_ui.py`, `translate.py`, 추가 요청 예제 `phrases.py`, `voice_bank.py`, `voice_ui.py`, `mix_voice.py`, `lyric_archive.py` |
 | 프로젝트·설정·음원 보관함 | `projects.py`, `preferences.py`, `tracks.py`, `library_ui.py` |
+
+**버전과 설명서**(12월 29일 추가)
+- `shared.py`(v1.1.0): SharedTools의 AI 파일을 프로그램 폴더 → 작업 폴더 → `E:/SharedTools` 순서로 찾습니다. AI 파일 경로를 새로 쓸 때는 `shared.find`, OpenCV 모델은 `shared.net`을 씁니다. 리눅스에서만 시험했고 E 드라이브가 없는 Windows PC에서는 확인하지 못했습니다.
+- `version.py`: 버전 번호와 날짜. 메인 화면, 창 제목, 설명서가 모두 이 값을 읽습니다. 기능을 바꾸면 번호와 날짜를 올립니다(큰 변화.기능 추가.오류 수정).
+- `Manual\manual.html`: 설명서 본문. 기능이 바뀌면 해당 부분과 맨 끝의 버전 정보를 고치고 `Manual\make_manual.py`를 실행하면 새 PDF가 나옵니다(Chrome이나 Edge 필요). 화면이 바뀌면 `Manual\images`의 그림도 바꿉니다.
+- 설명서의 화면은 리눅스 시험 환경에서 찍었습니다. Windows에서 버전 표시와 `make_manual.py`, 새 PC 설치는 아직 확인하지 못했습니다.
 
 ## 7. 고칠 때 꼭 알아 둘 점
 

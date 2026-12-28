@@ -1,8 +1,7 @@
-import vocal,sounds
+import vocal,sounds,shared
 from pathlib import Path
 import os,re,subprocess as sp,time,tempfile,threading,random
-ROOT=Path('E:/SharedTools')
-EXE=ROOT/'bin/llama-b13604-vulkan/llama-completion.exe'
+EXE=shared.find('bin/llama-b13604-vulkan/llama-completion.exe')   # 프로그램 폴더를 먼저 찾습니다 (shared.py)
 MODELS={'4B':2497280256,'8B':5027783488,'14B':9001752960}
 LANG={'한국어':'Korean','영어':'English','일본어':'Japanese','스페인어':'Spanish','중국어':'Mandarin Chinese'}
 VOICE={'남성':'male lead','여성':'female lead','혼성':'male and female duet'}
@@ -56,7 +55,7 @@ def intro(s):
     return [0,3,5,8][START.index(s['start'])]
 def model_path(name):
     if name not in MODELS:raise ValueError('잘못된 모델입니다.')
-    return ROOT/'models/Qwen3'/f'Qwen3-{name}-Q4_K_M.gguf'
+    return shared.find(f'models/Qwen3/Qwen3-{name}-Q4_K_M.gguf')
 def available(name):
     p=model_path(name)
     return EXE.exists() and p.is_file() and p.stat().st_size==MODELS[name]
@@ -196,7 +195,7 @@ def generate(name,prompt,device,work,stop,status=lambda s:None,seed=None,temp='0
     if not available(name):raise ValueError(f'Qwen3 {name} 파일 또는 실행기가 없습니다.')
     work=Path(work);work.mkdir(parents=True,exist_ok=True)
     begin=time.perf_counter()
-    env=dict(os.environ,LLAMA_CACHE=str(ROOT/'cache/llama'),TEMP=str(work),TMP=str(work),TMPDIR=str(work))
+    env=dict(os.environ,LLAMA_CACHE=str(EXE.parents[2]/'cache/llama'),TEMP=str(work),TMP=str(work),TMPDIR=str(work))
     with tempfile.TemporaryDirectory(dir=work) as td:
         f=Path(td)/'lyrics.txt';f.write_text(prompt,encoding='utf8')
         args=[str(EXE),'-m',str(model_path(name)),'-f',str(f),'-no-cnv','--no-display-prompt','--simple-io','--offline','--no-escape','--perf','-lv','4','-c','2048','-n','640','--no-warmup','--temp',temp,'--top-p','0.85','--seed',str(seed if seed is not None else random.randrange(1,100000000))]

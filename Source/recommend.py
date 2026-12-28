@@ -1,8 +1,8 @@
 from music import *
+import shared
 def recommend(files,count=12,describe=False,ranked=False):
- model=Path('E:/SharedTools/models/mobilenetv2-7.onnx')
- try:net=cv.dnn.readNetFromONNX(str(model))
- except cv.error:net=None
+ # 프로그램 폴더를 먼저 찾습니다. 모델이 없으면 None이고 밝기와 움직임으로 고릅니다.
+ model=shared.find('models/mobilenetv2-7.onnx');net=shared.net('models/mobilenetv2-7.onnx')
  motions=[];light=[];cars=[];hits=[]
  for p in files:
   c=cv.VideoCapture(p)

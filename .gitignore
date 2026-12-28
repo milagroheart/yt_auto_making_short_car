@@ -46,3 +46,9 @@ BeatCut-AI/
 
 # 링크 저장에 쓰는 내려받기 도구
 BeatCut-Tools/
+
+# 지난 버전 설명서 (최신 PDF와 설명서 원본은 올림)
+Manual/이전 버전/
+
+# 직접 복사해 쓰는 AI 파일 (용량이 큼)
+SharedTools/
