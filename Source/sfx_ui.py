@@ -28,7 +28,7 @@ class SoundLane:
   self.name=tk.Label(area,text='효과음',font=(F,11,'bold'),bg=P,fg='#ff9f6b',anchor='w',padx=8);self.name.grid(row=4,column=0,sticky='nsew')
   c=self.canvas=win.noises=tk.Canvas(area,height=LINE,bg='#1b1613',highlightthickness=0);c.grid(row=4,column=1,sticky='ew')
   c.bind('<ButtonPress-1>',self.press);c.bind('<B1-Motion>',self.motion);c.bind('<ButtonRelease-1>',self.release)
-  c.bind('<Button-3>',self.menu);c.bind('<Double-Button-1>',lambda e:self.find(e)[0] is None and win.add_sounds())
+  c.bind('<Button-3>',self.menu);c.bind('<Double-Button-1>',self.listen)
   c.bind('<Motion>',lambda e:c.config(cursor={'b':'sb_h_double_arrow','move':'fleur'}.get(self.find(e)[1],'')))
  @property
  def rows(self):return self.win.tl.get('sounds',[])
@@ -59,6 +59,11 @@ class SoundLane:
    a=r['at']*px;b=max(a+6,(r['at']+self.size(r))*px)
    if k==int(e.y//LINE) and a-2<=x<=b+3:return n,'b' if b-x<min(8,(b-a)/3) else 'move'
   return None,None
+ def listen(self,e):
+  """Double-click: hear the sound under the pointer, or add one on an empty place."""
+  n,_=self.find(e)
+  if n is None:self.win.add_sounds()
+  else:self.n=n;self.draw();self.win.hear_sound(self.rows[n])
  def frame(self,x):
   """Frame at x, pulled to a beat close by."""
   px=self.win.px;k=round(x/px);near=min(self.win.tl['marks'],key=lambda m:abs(m-k));return near if abs(near-k)*px<8 else k
@@ -66,7 +71,7 @@ class SoundLane:
   w=self.win;w.w.focus_set();n,part=self.find(e);self.n=n
   if n is None:self.draw();return
   w.stop();w.remember();r=self.rows[n];self.grab=dict(part=part,x=self.canvas.canvasx(e.x),at=r['at'],size=self.size(r),moved=False);self.draw()
-  w.msg.set('끌면 이동하고, 오른쪽 끝을 끌면 길이가 줄어듭니다. 오른쪽 클릭으로 음량과 삭제를 고릅니다.')
+  w.msg.set('더블클릭하면 들립니다. 끌면 이동하고, 오른쪽 끝을 끌면 길이가 줄어듭니다. 오른쪽 클릭으로 음량과 삭제를 고릅니다.')
  def motion(self,e):
   g=self.grab;w=self.win
   if not g:return

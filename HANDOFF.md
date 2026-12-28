@@ -39,6 +39,8 @@
 | ElevenLabs **목소리 · 노래 방식**(12월 27일 추가) | 짧게 반복은 `song.chop_plan`(music_v1), 멜로디로 이어지게는 `song.melody_plan`(music_v2_5)입니다. 사용자가 짧게 반복은 단조롭다고 했습니다. 멜로디 쪽은 크레딧이 들어 보내는 내용만 확인했습니다. |
 | 원본 장면 띠와 자동차 장면 찾기(12월 27일 추가) | `scenes.py`(찾기와 저장), `strip_ui.py`(띠), `sequence.arrange`. 리눅스에서 실제 모델로 시험했고 사용자의 자동차 영상으로는 확인하지 못했습니다. |
 | 클립 간격 바꾸기(12월 27일 추가) | `timeline.py`의 `recut`, `even`, `faster`, `by_music`과 `timeline_ui.py`의 `pace`. 새 클립은 다른 영상(나누기 포함)은 `fresh`, `split_other`, `recut(other=)`. 리눅스 시험만 통과했습니다. |
+| AI 자동 완성(12월 28일 추가) | `autopilot.py`(음악·컷·효과·장면 결정), `auto_ui.py`(창), `director.py`(선택할 때만 OpenAI·Claude에 장면 사진을 보내 구상을 받음. 모델과 단가는 `SERVICES`), `hyper.py`(HyperFrames 설치, 장면 HTML, 합치기). 결과는 `tl['films']`, 그림은 프로젝트의 `Timeline\film_*` 폴더(WebP). 리눅스에서 TEST05·TEST06의 영상으로 완성까지 확인했습니다. HyperFrames는 ffprobe가 없으면 바로 끝나므로 함께 설치합니다(처음 버전에는 빠져 있어 추가 장면이 나오지 않았습니다). Windows에서의 장면 렌더링과 OpenAI·Claude·ElevenLabs의 실제 응답은 아직 확인하지 못했습니다. 유료 호출은 가짜 응답으로 시험했습니다. 실패 기록은 `BeatCut-Tools\hyperframes\last-error.txt`입니다. |
+| 비슷한 장면 잇기와 관계로 효과 고르기(12월 28일 추가) | `relation.py`(장면 측정, 비교 `compare`, 순서 `link`, 전환 `joins`, 박자 효과 `accents`), `spin.py`(회전 매치 컷), `cube.py`(좌우 · 위아래 회전), `orbit.py`(차 주위 돌기), `engine.py`의 `turned`와 `rolled`. 차의 각도는 `relation.view`가 차량 부품 모델로 어림하고 `relation.circle`이 순서를 만듭니다. 각도 범위는 TEST03 약 229도, TEST05 약 205도, TEST06 약 214도, 자동차 영상 00 약 237도였습니다. 장면 연결의 선택지는 `relation.WAYS`입니다. 사용자가 AI 자동 완성에 회전이 많으면 정신없다고 해서 AI가 판단에서는 회전을 빼고, 회전을 골라도 `ROW`, `REST`로 줄였습니다. 편집에서는 `timeline_ui.py`의 `turn_menu`로 고릅니다. 닮음 기준은 `ALIKE`입니다. 측정값은 `.cache\relations.json`에 남습니다. 리눅스에서 TEST06의 영상으로 확인했습니다. 결과가 마음에 드는지는 답이 없습니다. |
 | 번호판 문구(12월 27일 추가) | `plate.py`(찾기, 따라가기, 그리기), `plate_ui.py`(설정 줄), `engine.py`의 `plated`. 설정은 `tl['plate']`입니다. 모델은 `BeatCut-AI/models/plate-yolov9t-640.onnx`(MIT)로 처음 쓸 때 받습니다. 리눅스에서 사진으로 만든 시험 영상만 확인했습니다. |
 | 타임라인 클립 여러 개 선택(12월 27일 추가) | `timeline_ui.py`의 `many`, `share`, `band`. `share`가 바꾼 항목만 다른 클립에 옮깁니다. 리눅스 시험만 통과했습니다. |
 | 영상 목록 두 번 클릭 재생 | `clip_player.py`. 리눅스 시험만 통과했습니다. |
@@ -63,7 +65,7 @@
 | `Projects\이름\project.json` | 프로젝트. `Media`는 복사한 음악·효과음, `Exports`는 완성·변환·링크 저장 영상 |
 | `Exports\music` | 모든 프로젝트의 음악(`tracks.MUSIC`). project.json의 `Exports/...`는 프로젝트 폴더, 이 폴더 순서로 찾습니다(`projects.paths`). 옮긴 기록은 `Exports\음악 옮긴 기록.csv` |
 | `BeatCut-AI` | 업스케일 프로그램과 모델, `rife`는 프레임 늘리기, `models\yolo11n-seg.onnx`는 차 오려 내기 |
-| `BeatCut-Tools` | 링크 저장용 yt-dlp와 Deno |
+| `BeatCut-Tools` | 링크 저장용 yt-dlp와 Deno, `hyperframes`는 추가 장면용 Node.js와 HyperFrames |
 | `BeatCut-Private` | 설정과 API 키. 내용을 출력하지 마세요 |
 | `BeatCut-Sounds` | 사용자가 만들면 그 안의 소리가 효과음 목록에 나옵니다. 아직 없습니다 |
 | `E:\SharedTools` | FFmpeg, Python 패키지(`python\beatcut-py312`), onnxruntime(`python\ort-1.23.2-py312`), 차량 부품 모델(`models\BeatCut-CarParts-v1`) |
@@ -75,6 +77,11 @@
 | 하려는 일 | 파일 |
 |---|---|
 | 메인 화면, 전체 흐름 | `BeatCut.py`, `main_ui.py`, 원본 영상 재생 `clip_player.py` |
+| 앞뒤 붙이기 · 자르기 | `ends.py`(음악·박자·클립 계산), `ends_ui.py`(창). 길이도 실행 취소에 포함됨 |
+| 가사 있는 ElevenLabs 곡 | `song.py`의 `lyric_plan`. 한 구간에 짧은 가사를 넣으면 60초 곡이 중간에 끝났다 다시 시작해서 절·후렴으로 나눔. 실제 요청은 시험하지 않음. `chop_plan`은 아직 `music_v1`이고 이 모델은 2027년 1월 31일에 없어질 예정 |
+| 장면 관계, 회전 매치 컷 | `relation.py`, `spin.py`, `cube.py`, `orbit.py` |
+| 추가 장면 디자인 | `designs.py`(디자인 묶음 `SETS`, 분위기별 후보 `FITS`, 최근 사용 기록은 `BeatCut-Tools\hyperframes\designs.json`) |
+| AI 자동 완성, 추가 장면 | `autopilot.py`(분위기표 `LOOKS`, 장르 묶음 `FAMILY`), `auto_ui.py`, `director.py`(외부 AI, 장면 순서 `arrange`), `hyper.py`(장면 종류 `KINDS`) |
 | 자동 컷 배치, 영상 출력 | `sequence.py`, `engine.py`(`plan`, `Composer`, `run`, `load_audio`) |
 | 타임라인 자료와 화면 | `timeline.py`(자료 검사 `clean`), `timeline_ui.py`(화면), `timeline_player.py`(재생) |
 | 효과 이름·묶음·계산 | `effects.py`, 고르는 화면 `effect_picker.py`, 구간별 `range_ui.py` |
@@ -96,6 +103,7 @@
 - **전환 효과**는 컷 앞의 클립에 저장됩니다. 마지막 클립에서는 보이지 않습니다.
 - **타임라인에 새 자료 추가**: `timeline.clean`에서 검사해 남기고, 파일 경로가 있으면 `projects.py`에서도 처리합니다. 다시 자동 배치해도 남아야 하면 `BeatCut.py`에서 옮겨 줍니다.
 - **새 장르**는 `PRESETS` 맨 끝에만 추가합니다. 앞쪽 순서를 추천과 작곡 코드가 번호로 사용합니다.
+- **추가한 음악의 위치**는 `layers.py`의 `start`(프레임)입니다. 0보다 작으면 노래 앞부분을 그만큼 건너뜁니다. 소리는 `layers.source`로 읽고, 앞뒤 붙이기·자르기(`ends.py`)에서도 함께 옮깁니다.
 - **취소 처리**: `InterruptedError`는 `OSError`의 한 종류입니다. `except OSError`보다 먼저 다시 던져야 취소가 오류로 바뀌지 않습니다.
 - **영상 변환**은 원본보다 작은 크기를 골라도 줄이지 않습니다. 새 프레임은 전체 화면으로 먼저 만들고, 실패하면 2, 4, 8조각으로 나눕니다. 화질 개선은 짧은 변 1080(강하게는 720)으로 줄인 뒤 AI로 다시 키웁니다.
 - **줄바꿈**: `BeatCut.py`와 `projects.py`는 LF입니다. `car_ai.py`, `library_ui.py`, `sequence.py`, `voice_bank.py`, `voice_ui.py`, `watermark.py`는 LF가 대부분이고 CRLF가 몇 줄 섞여 있습니다. 나머지 소스와 README는 CRLF입니다. 그대로 유지해야 Git 변경 내역이 커지지 않습니다.

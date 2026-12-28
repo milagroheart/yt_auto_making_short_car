@@ -4,7 +4,7 @@ from watermark import Mark
 from sequence import arrange
 from mix_voice import soundtrack
 import timeline
-import layers,titles,quality,carzoom,plate,partcut,reveal,drive,warps,sfx,aefx
+import hyper,layers,titles,quality,carzoom,plate,partcut,reveal,drive,warps,sfx,aefx,spin,cube,orbit,relation
 from music import *
 def read_info(path):
  v=cv.VideoCapture(str(path))
@@ -106,7 +106,7 @@ def finish_audio(o,tl,x):
 class Composer:
  """Draw output frames. The final render and the timeline preview both use this."""
  def __init__(self,o,tl,w,h,a=0,b=None,check=lambda:None,log=lambda s:None):
-  self.o=o;self.tl=tl;self.w=w;self.h=h;self.check=check;self.log=log;self.first=None;self.next=None;self.car=None;self.plates={};self.told=set()
+  self.o=o;self.tl=tl;self.w=w;self.h=h;self.check=check;self.log=log;self.first=None;self.next=None;self.car=None;self.plates={};self.pairs={};self.past=None;self.told=set()
   self.fps=tl['fps'];self.n=self.fps*tl['duration'];b=self.n if b is None else b
   self.cuts=timeline.cuts(tl);self.grid=timeline.beat_grid(tl['beats'],self.fps,self.n)
   used=self.grid[self.grid<self.n-.19*self.fps];self.lastbeat=used[-1] if len(used) else self.n-1
@@ -205,6 +205,47 @@ class Composer:
   edge=min(round(warps.INN*self.fps),half)
   if edge and ci and name in self.configs[ci-1]['names'] and i<a+edge:return warps.jump(g,1-(i-a)/edge,effects.power(self.configs[ci-1],name)*.01,True)
   return g
+ def turned(self,g,ci,i):
+  """Turning match cut and the walk around the car. They belong to the clip before the cut and are finished by the next clip."""
+  half=(self.cuts[ci+1]-self.cuts[ci])//2
+  for way in (spin,orbit):g=self.turn_by(way,g,ci,i,half)
+  return g
+ def turn_by(self,way,g,ci,i,half):
+  name=way.NAME;edge=min(round(way.OUT*self.fps),half)
+  if edge and ci+1<len(self.configs) and name in self.configs[ci]['names'] and i>=self.cuts[ci+1]-edge:
+   if self.next is None or self.next[0]!=(ci+1,name):self.next=(ci+1,name),self.opening(ci+1)[0]
+   a,b,turn=self.partners(ci,name);return way.draw(g,a,b,(i-(self.cuts[ci+1]-edge)+1)/(edge+1),effects.power(self.configs[ci],name)*.01,turn,self.next[1])
+  edge=min(round(way.INN*self.fps),half)
+  if edge and ci and name in self.configs[ci-1]['names'] and i<self.cuts[ci]+edge:
+   a,b,turn=self.partners(ci-1,name);return way.draw(g,b,a,1-(i-self.cuts[ci]+1)/(edge+1),effects.power(self.configs[ci-1],name)*.01,turn)
+  return g
+ def rolled(self,g,ci,i):
+  """Block turning sideways or up and down. It belongs to the clip before the cut and is finished by the next clip."""
+  a,b=self.cuts[ci],self.cuts[ci+1];half=(b-a)//2
+  def edges(n):return tuple(min(round(v*self.fps),(self.cuts[k+1]-self.cuts[k])//2) for v,k in ((cube.OUT,n),(cube.INN,n+1)))
+  if ci+1<len(self.configs) and (name:=cube.chosen(self.configs[ci])):
+   out,_=edges(ci)
+   if out and i>=b-out:
+    if self.next is None or self.next[0]!=(ci+1,name):self.next=(ci+1,name),self.opening(ci+1)[0]
+    return cube.draw(g,self.next[1],.5*(i-(b-out)+.5)/out,.5/out,name,cube.way(self.configs,ci),effects.power(self.configs[ci],name)*.01)
+  if ci and (name:=cube.chosen(self.configs[ci-1])):
+   _,inn=edges(ci-1)
+   if inn and i<a+inn:
+    if self.past is None or self.past[0]!=ci-1:self.past=ci-1,self.opening(ci-1,last=True)[0]
+    return cube.draw(self.past[1],g,.5+.5*(i-a+.5)/inn,.5/inn,name,cube.way(self.configs,ci-1),effects.power(self.configs[ci-1],name)*.01)
+  return g
+ def partners(self,ci,name):
+  """Places of the cars before and after the cut behind clip ci, and the way to turn. The turn follows the movement of the picture, or for the walk around the car the angles from which it is seen."""
+  key=ci,name
+  if key not in self.pairs:
+   rows=[]
+   for s,k in ((self.tl['shots'][ci],-1),(self.tl['shots'][ci+1],0)):
+    try:rows.append(relation.moment(s['file'],s['start']+(s['frames']-1 if k else 0),read_info(s['file']),(self.w,self.h),self.o['fit'],self.check))
+    except (ValueError,OSError,cv.error):rows.append(relation.PLAIN)   # turns around the middle instead
+   if name==orbit.NAME:turn=relation.direction(*(relation.view(s['file'],s['start']+s['frames']//2,read_info(s['file']),self.check) for s in self.tl['shots'][ci:ci+2]))
+   else:turn=-1 if rows[0]['flow'][0]>=0 else 1
+   self.pairs[key]=*(spin.place(m['car']) for m in rows),turn
+  return self.pairs[key]
  def rushing(self,g,now,ci,i,beat,dt):
   """Streaks behind the car. The car is looked for a few times per second, because that is the slow part."""
   v=drive.level(now,beat,dt)*effects.power(now,drive.RUSH)*.01
@@ -218,15 +259,17 @@ class Composer:
     else:mask,found=self.car[1:]
    self.car=key,mask,found
   return drive.rush(g,self.car[1],v)
- def opening(self,ci,part=None):
+ def opening(self,ci,part=None,last=False):
   """First picture of clip ci with its colours and beat zoom, but without its other effects.
-  Also the same picture before a change of colour, or with part the place of the car part as a mask."""
-  s=self.tl['shots'][ci];i=self.cuts[ci];file,ai=quality.source(s['file'],self.o.get('quality'));cap=cv.VideoCapture(file)
+  Also the same picture before a change of colour, or with part the place of the car part as a mask. last = the last picture of the clip instead."""
+  s=self.tl['shots'][ci];i=self.cuts[ci];k=s['start']
+  if last:size=self.cuts[ci+1]-i;i+=size-1;k+=int((size-1)*s['frames']/size)
+  file,ai=quality.source(s['file'],self.o.get('quality'));cap=cv.VideoCapture(file)
   try:
-   cap.set(cv.CAP_PROP_POS_FRAMES,s['start']);ok,f=cap.read()
+   cap.set(cv.CAP_PROP_POS_FRAMES,k);ok,f=cap.read()
   finally:cap.release()
   if not ok:raise ValueError('프레임을 읽을 수 없습니다. '+Path(s['file']).name)
-  f=self.plated(s,f,s['start'])
+  f=self.plated(s,f,k)
   beat=max(0,int(np.searchsorted(self.grid,i,side='right'))-1)
   g=corrected(f,self.w,self.h,self.o,ai);cfg=self.configs[ci];plain=dict(cfg,names=[]);dt=(i-self.grid[beat])/self.fps
   first=[k for k in reveal.NAMES if k in cfg['names']];clear=motion(g,plain,beat,dt,self.o)
@@ -284,7 +327,7 @@ class Composer:
     if drive.GAUGE in now['names']:
      period=(grid[beat]-grid[beat-1])/fps if beat else 60/o['bpm']
      g=drive.gauge(g,drive.rpm(beat,dt,period),ci%drive.GEARS+1,effects.power(now,drive.GAUGE)*.01,self.tl.get('gauge'))
-    g=self.slide_in(self.jump(self.through_part(self.zoom_car(g,ci,i),ci,i),ci,i),ci,i)
+    g=self.rolled(self.turned(self.slide_in(self.jump(self.through_part(self.zoom_car(g,ci,i),ci,i),ci,i),ci,i),ci,i),ci,i)
     if o['flash']:
      alpha=.93*math.exp(-((i-self.lastbeat)/(.067*fps))**2)
      if alpha>.001:g=cv.convertScaleAbs(g,alpha=1-alpha,beta=255*alpha)
@@ -296,6 +339,8 @@ class Composer:
       self.first=opening.first
      v=(n-1-i)/(.14*fps);v=v*v*(3-2*v)
      g=cv.addWeighted(g,v,self.first,1-v,0)
+    # Extra scenes made with HyperFrames cover the clips and their effects.
+    if self.tl.get('films'):g=hyper.draw(g,self.tl['films'],i)
     # Text stays on top of every effect. The logo is drawn last.
     if self.tl.get('titles'):g=titles.draw(g,self.tl['titles'],i,fps,dt if dt>=0 else 9)
     if self.mark:g=self.mark.apply(g.copy() if g is frame else g,i/n)
@@ -312,6 +357,7 @@ def run(o,log=print,progress=lambda p:None,cancel=lambda:False,planned=lambda tl
  if tl:
   lost=sorted({Path(s['file']).name for s in tl['shots'] if not Path(s['file']).is_file()})
   if lost:raise ValueError('타임라인의 원본 영상을 찾을 수 없습니다. '+', '.join(lost)[:200])
+  if any(not Path(r['dir']).is_dir() for r in tl.get('films',()) if r['on']):log('추가 장면 파일이 없어 그 장면은 빼고 만듭니다.')
   log('타임라인 음원 준비 중');x=load_audio(tl)
  else:
   tl,x=plan(o,log,progress,cancel,label);planned(tl)

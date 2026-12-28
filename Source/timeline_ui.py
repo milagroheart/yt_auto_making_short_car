@@ -5,7 +5,7 @@ from tkinter import ttk,messagebox as mb
 from pathlib import Path
 import cv2 as cv,numpy as np
 from PIL import Image,ImageTk
-import aefx,carzoom,drive,effects,part_ui,partcut,plate,quality,scenes,sfx,spot_ui,timeline,titles,warps
+import aefx,carzoom,cube,drive,effects,hyper,orbit,part_ui,partcut,plate,quality,relation,scenes,sfx,spin,spot_ui,timeline,titles,warps
 from effect_picker import Board,Slider
 from range_ui import RangeBox
 from strip_ui import Strip
@@ -14,6 +14,8 @@ from grade_ui import GradeBox
 from title_ui import TitleBox,TitleLane
 from plate_ui import PlateBox
 from sfx_ui import Picker,SoundLane,Speaker
+from main_ui import SideBar
+from ends_ui import Ends
 from timeline_player import Player,FPS,pack,photo
 from engine import Composer,read_info,dims,finish_audio,load_audio
 from music import RATE
@@ -24,10 +26,10 @@ LANES=['#3d6f8f','#7a5a94','#8a6a3b','#3f7d62','#94566a','#5a68a0','#7b7b45','#3
 RULER=26;GUTTER=150;DIVIDER=6;FRAME=16,16
 PLAY_H=1080   # playback is drawn up to this height and enlarged to fit
 RIGHT=880   # smallest width for the settings and tracks
-LANE_MIN,LANE_MAX=27,100;THUMB=LANE_MAX-14
+LANE_MIN,LANE_BIG,LANE_MAX=27,72,100;THUMB=LANE_MAX-14
 HEAD=dict(width=GUTTER,bg=P,highlightthickness=0)
 
-KEPT=('layers','base','titles','sounds','gauge','plate')   # what the timeline holds besides the clips
+KEPT=('layers','base','titles','sounds','gauge','plate','films','marks','beats','duration','audio')   # what the timeline holds besides the clips
 
 class Timeline:
  def __init__(self,app):
@@ -42,7 +44,7 @@ class Timeline:
   x=app.r.winfo_rootx()+(app.r.winfo_width()-width)//2;y=max(10,app.r.winfo_rooty()+(app.r.winfo_height()-height)//2)
   if 0<=app.r.winfo_rootx()<w.winfo_screenwidth():x=max(0,min(x,w.winfo_screenwidth()-width-16));y=min(y,max(10,w.winfo_screenheight()-height-80))
   w.geometry(f'{width}x{height}+{x}+{y}');w.minsize(1100,700)
-  self.head=tk.StringVar();self.msg=tk.StringVar(value='클립을 끌면 순서가, 오른쪽 끝을 끌면 길이가 바뀝니다. 여러 개는 Ctrl+클릭이나 빈 곳을 끌어 선택하세요.')
+  self.head=tk.StringVar();self.msg=tk.StringVar(value='클립을 끌면 순서가, 오른쪽 끝을 끌면 길이가 바뀝니다. 여러 개는 Ctrl+클릭이나 빈 곳을 끌어 선택하세요. 왼쪽 영상 이름을 두 번 누르면 선택한 클립이 그 영상으로 바뀝니다.')
   main=self.main=tk.Frame(w,bg=BG);main.pack(fill='both',expand=True)
   self.build_preview(main)
   right=tk.Frame(main,bg=BG);right.pack(side='left',fill='both',expand=True)
@@ -53,7 +55,7 @@ class Timeline:
   self.build_panel(area);self.build_tracks(area)
   self.grip=self.divider(area,'sb_v_double_arrow',self.drag_split,'panel')
   area.bind('<Configure>',lambda e:self.layout());main.bind('<Configure>',lambda e:self.layout_side())
-  for text,fn in [('실행 취소  Ctrl+Z',self.undo_last),('다시 자동 배치',self.again)]:self.btn(bar,text,fn).pack(side='left',padx=(0,6))
+  for text,fn in [('실행 취소  Ctrl+Z',self.undo_last),('앞뒤 붙이기 · 자르기',lambda:(self.stop(),Ends(self))),('다시 자동 배치',self.again)]:self.btn(bar,text,fn).pack(side='left',padx=(0,6))
   self.btn(bar,'이 타임라인으로 영상 만들기',self.export,True).pack(side='right')
   self.btn(bar,'닫기',self.close).pack(side='right',padx=6)
   w.bind('<F11>',lambda e:self.toggle_max());w.bind('<Configure>',self.sized)
@@ -166,6 +168,9 @@ class Timeline:
   self.grade_btn=self.btn(row,'속도 · 색',self.open_grade);self.grade_btn.config(font=(F,11,'bold'),pady=2);self.grade_btn.pack(side='right',padx=4)
   self.title_btn=self.btn(row,'제목 글자',self.open_titles);self.title_btn.config(font=(F,11,'bold'),pady=2);self.title_btn.pack(side='right')
   self.plate_btn=self.btn(row,'번호판',self.open_plate);self.plate_btn.config(font=(F,11,'bold'),pady=2);self.plate_btn.pack(side='right',padx=4)
+  self.film_btn=self.btn(row,'추가 장면 ▼',self.film_menu);self.film_btn.config(font=(F,11,'bold'),pady=2);self.film_btn.pack(side='right')
+  # Turns can be chosen here for the selected clips.
+  self.turn_btn=self.btn(row,'회전 ▼',self.turn_menu);self.turn_btn.config(font=(F,11,'bold'),pady=2);self.turn_btn.pack(side='right',padx=4)
   self.about=tk.StringVar();tk.Label(row,textvariable=self.about,font=(F,12,'bold'),bg=P,fg=A).pack(side='left',padx=8)
   board=self.board=Board(p,self.names,self.powers,self.changed,self.drag_power,self.drop_power);board.pack(fill='x',pady=(3,6));self.build_parts(board.spare)
   self.gauge_btn=tk.Button(board.boxes['비트'],text='위치',command=self.gauge_menu,font=(F,10),bg=B,fg=T,relief='flat',padx=8,pady=0)   # shown while the gauge is on
@@ -212,6 +217,40 @@ class Timeline:
   else:self.plates.pack_forget()
   self.select(self.i);self.layout_later()
   if self.plating:self.plates.entry.focus_set()
+ def turned(self):
+  """Turn after the shown clip, or None."""
+  return next((k for k in relation.TURNS if self.names[k].get()),None)
+ def turn_menu(self):
+  """Choose how the picture turns into the next clip."""
+  m=self.popup=tk.Menu(self.w,tearoff=0,bg=B,fg=T,activebackground=A,activeforeground=BG,selectcolor=A,font=(F,11));self.turn_now=tk.StringVar(value=self.turned() or '')
+  for k,text in (('','회전 없음'),(relation.TURNS[0],'회전 매치 컷  (한 바퀴)'),(relation.TURNS[1],'좌우 회전'),(relation.TURNS[2],'위아래 회전'),(relation.TURNS[3],'차 주위 돌기')):
+   m.add_radiobutton(label=text,variable=self.turn_now,value=k,command=lambda k=k:self.set_turn(k,(self.shot,*self.others())))
+  m.add_separator();m.add_command(label='모든 클립에서 회전 빼기',command=lambda:self.set_turn('',self.tl['shots']))
+  m.tk_popup(self.turn_btn.winfo_rootx(),self.turn_btn.winfo_rooty()+self.turn_btn.winfo_height())
+ def set_turn(self,name,shots):
+  """Give clips this turn, or none. It takes the place of other transitions, because two at once would only be a muddle."""
+  o=self.job();gone={*relation.TURNS,*(('휩 팬',carzoom.NAME,*partcut.NAMES,warps.JUMP,*aefx.OUT) if name else ())};rows=[]
+  for s in shots:
+   c=timeline.config(o,s);names=[k for k in c['names'] if k not in gone]+([name] if name else [])
+   if set(names)!=set(c['names']):rows.append((s,timeline.override({**c,'names':names,'powers':{**c['powers'],**({name:c['powers'].get(name,80)} if name else {})}})))
+  if not rows:self.msg.set('바꿀 클립이 없습니다.');return
+  def fn():
+   for s,cfg in rows:s['effects']=cfg
+  if not self.edit(fn):return
+  alone=name and self.i==len(self.tl['shots'])-1 and len(shots)==1
+  self.msg.set('마지막 클립 뒤에는 이어질 장면이 없어 회전이 보이지 않습니다.' if alone else f'클립 {len(rows)}개에 {name}을(를) 넣었습니다. 컷을 넘어갈 때 보입니다.' if name else f'클립 {len(rows)}개에서 회전을 뺐습니다.')
+  # Play one second on each side of the cut.
+  if name and not alone and self.auto.get() and self.i+1<len(self.tl['shots']):b=timeline.cuts(self.tl)[self.i+1];fps=self.tl['fps'];self.play((max(0,b-fps),min(self.total,b+fps)))
+ def film_menu(self):
+  """Switch the extra scenes of the AI on and off, or remove them."""
+  rows=self.tl.get('films',[])
+  if not rows:self.msg.set("추가 장면이 없습니다. 메인 화면의 'AI 자동 완성'이 만들어 넣습니다.");return
+  m=self.popup=tk.Menu(self.w,tearoff=0,bg=B,fg=T,activebackground=A,activeforeground=BG,selectcolor=A,font=(F,11));fps=self.tl['fps'];self.film_on=[]
+  def flip(n):self.edit(lambda:self.tl['films'][n].update(on=not self.tl['films'][n]['on']))
+  for n,r in enumerate(rows):
+   v=tk.BooleanVar(value=r['on']);self.film_on.append(v);m.add_checkbutton(label=f"{hyper.KINDS[r['kind']]}   {r['a']/fps:.1f}~{(r['a']+r['n'])/fps:.1f}초",variable=v,command=lambda n=n:flip(n))
+  m.add_separator();m.add_command(label='추가 장면 모두 빼기',command=lambda:self.edit(lambda:self.tl.pop('films') and None))
+  m.tk_popup(self.film_btn.winfo_rootx(),self.film_btn.winfo_rooty()+self.film_btn.winfo_height())
  def name_plate(self):
   on=plate.active(self.tl,self.shot['file'])
   self.plate_btn.config(text=f"번호판{' ●' if on else ''}  {'▲' if self.plating else '▼'}",bg=A if self.plating else B,fg=BG if self.plating else T)
@@ -294,6 +333,7 @@ class Timeline:
   tool=tk.Frame(box,bg=BG);tool.pack(fill='x',pady=(6,0))
   for text,k in [('+',1.4),('맞춤',0),('−',1/1.4)]:self.btn(tool,text,lambda v=k:self.zoom(v)).pack(side='right',padx=(4,0))
   self.label(tool,'확대').pack(side='right')
+  self.tall_btn=self.btn(tool,'',self.toggle_tall);self.tall_btn.pack(side='right',padx=(4,12));self.name_tall()
   self.btn(tool,'▶ 전체',lambda:self.play('all'),True).pack(side='left')
   for text,fn in [('▶ 여기부터',lambda:self.play('onward')),('▶ 이 클립',self.play),('정지',self.stop)]:self.btn(tool,text,fn).pack(side='left',padx=(4,0))
   auto=self.check(tool,'바꾸면 바로 재생',self.auto,lambda:None);auto.config(bg=BG,activebackground=BG,font=(F,11));auto.pack(side='left',padx=(8,0))
@@ -307,7 +347,7 @@ class Timeline:
   self.bars=TitleLane(self,area)   # also creates self.heads
   self.lines=MusicLanes(self,area,bar)   # also creates self.music
   tk.Label(area,text='시간',font=(F,10),bg=P,fg=M,anchor='w',padx=8).grid(row=0,column=0,sticky='nsew')
-  self.vbar=ttk.Scrollbar(area,command=self.yview);self.vbar.grid(row=1,column=2,sticky='ns')
+  self.vbar=SideBar(area,self.yview);self.vbar.grid(row=1,column=2,sticky='ns')
   self.noise=SoundLane(self,area,self.lines.cache)   # also creates self.noises
   self.hbar=ttk.Scrollbar(area,orient='horizontal',command=self.xview);self.hbar.grid(row=5,column=1,sticky='ew')
   self.lanes.configure(yscrollcommand=lambda a,b:self.scrolled(self.vbar,a,b),xscrollcommand=lambda a,b:self.scrolled(self.hbar,a,b))
@@ -317,6 +357,7 @@ class Timeline:
   for k in ('Control','Shift'):self.lanes.bind(f'<{k}-Double-Button-1>',self.press)
   self.lanes.bind('<Double-Button-1>',lambda e:self.play());self.lanes.bind('<Motion>',self.hover)
   self.ruler.bind('<ButtonPress-1>',lambda e:self.only(timeline.at(self.tl,self.frame_at(e.x))))
+  self.gutter.bind('<Double-Button-1>',self.put_video)
   for c in (self.lanes,self.gutter):
    c.bind('<MouseWheel>',lambda e:self.yview('scroll',-1 if e.delta>0 else 1,'units'))
   for c in (self.lanes,self.ruler,self.music,self.heads,self.noises):c.bind('<Shift-MouseWheel>',lambda e:self.xview('scroll',-1 if e.delta>0 else 1,'units'))
@@ -354,9 +395,10 @@ class Timeline:
   if not self.undo:self.msg.set('되돌릴 작업이 없습니다.');return
   # Keep the selection only while its numbers still mean the same clips.
   order=lambda:[(s['file'],s['slots']) for s in self.tl['shots']]
-  old=order();self.stop();self.restore(self.undo.pop());i=min(self.i,len(self.tl['shots'])-1)
+  old=order();song=self.tl['audio'];self.stop();self.restore(self.undo.pop());i=min(self.i,len(self.tl['shots'])-1)
   if order()==old:self.select(i)
   else:self.only(i)
+  if self.tl['audio']!=song:self.load_wave();self.draw()   # the length was changed back
  def load_wave(self):
   """Peak levels for the music lane."""
   self.levels=None
@@ -638,7 +680,7 @@ class Timeline:
    self.peek=None;self.grade.lines.sel=None;self.words.follow(i)
    if self.titled:self.words.look_at()
   s=self.shot;o=self.job()
-  self.head.set(f"{self.tl['duration']}초  ·  {len(self.tl['shots'])}개 클립  ·  {self.tl['fps']}fps   |   음악과 길이는 고정되며, 바꾸려면 다시 자동 배치하세요.")
+  self.head.set(f"{self.tl['duration']}초  ·  {len(self.tl['shots'])}개 클립  ·  {self.tl['fps']}fps   |   길이는 '앞뒤 붙이기 · 자르기'에서 바꿉니다.")
   self.filling=True
   files=self.app.files;self.source['values']=[f'{n+1:02}   {Path(f).name}' for n,f in enumerate(files)]
   row=timeline.row_of(files,s)
@@ -661,6 +703,7 @@ class Timeline:
   n=len(s.get('ranges',[]));self.ranges_btn.config(text=f"구간별{f' {n}' if n else ''}  {'▲' if self.ranged else '▼'}",bg=A if self.ranged else B,fg=BG if self.ranged else T)
   if self.ranged:self.ranges.refresh()
   self.grade.fill(cfg);self.grade_btn.config(text=f"속도 · 색{' ●' if self.grade.changed() else ''}  {'▲' if self.graded else '▼'}",bg=A if self.graded else B,fg=BG if self.graded else T)
+  on=self.turned();self.turn_btn.config(text='회전 ● ▼' if on else '회전 ▼',bg=A if on else B,fg=BG if on else T)
   self.name_plate()
   if self.plating:self.plates.refresh()
   self.lines.fill();self.words.refresh();n=len(self.tl.get('titles',[]))
@@ -736,9 +779,13 @@ class Timeline:
   # The gear in the gauge counts the clips.
   sig=[q+(f"gear{n%drive.GEARS}{tl.get('gauge')}" if drive.GAUGE in timeline.config(o,s)['names'] or any(r['name']==drive.GAUGE for r in s.get('ranges',[])) else '') for n,(q,s) in enumerate(zip(sig,tl['shots']))]
   # Whip pans, car zooms and part transitions also change the clip after them, and the last clip has none. All but the whip pan show the next clip too.
-  joins=[[effects.power(c,k) if k in c['names'] else 0 for k in ('휩 팬',carzoom.NAME,*partcut.NAMES,warps.JUMP,*aefx.OUT)] for c in (timeline.config(o,s) for s in tl['shots'])]
-  sig=[q+(sig[n+1] if any(joins[n][1:]) and n+1<len(sig) else '') for n,q in enumerate(sig)]
-  text=[[r for r in tl.get('titles',[]) if r['a']<b and r['b']>a] for a,b in zip(c,c[1:])]
+  joins=[[effects.power(c,k) if k in c['names'] else 0 for k in ('휩 팬',carzoom.NAME,*partcut.NAMES,warps.JUMP,spin.NAME,orbit.NAME,*cube.NAMES,*aefx.OUT)] for c in (timeline.config(o,s) for s in tl['shots'])]
+  own=sig;sig=[q+(sig[n+1] if any(joins[n][1:]) and n+1<len(sig) else '') for n,q in enumerate(sig)]
+  # Turns are finished in the clip after them, so that clip also depends on the one before and on the direction.
+  setup=[timeline.config(o,s) for s in tl['shots']];turns=[cube.way(setup,n) or spin.NAME in c['names'] or orbit.NAME in c['names'] for n,c in enumerate(setup)]
+  sig=[q+repr((turns[n],turns[n-1] if n else 0))+(own[n-1] if n and turns[n-1] else '') for n,q in enumerate(sig)]
+  # Titles and extra scenes that can be seen during the clip.
+  text=[[r for r in tl.get('titles',[]) if r['a']<b and r['b']>a]+hyper.active(tl.get('films'),a,b) for a,b in zip(c,c[1:])]
   sig=[q+repr((text[n],joins[n-1] if n else 0,n==len(sig)-1)) for n,q in enumerate(sig)]
   if tl['loop'] and not tl['closed']:sig[-1]+=sig[0]
   return sig
@@ -809,23 +856,36 @@ class Timeline:
   fit=max(200,self.lanes.winfo_width()-4)/self.total
   return max(fit,self.scale_px or fit)
  def rows(self):
-  order=[str(f) for f in self.app.files];used=list(dict.fromkeys(s['file'] for s in self.tl['shots']))
-  return sorted(used,key=lambda f:order.index(f) if f in order else len(order))
+  """One lane for every video of the list, also for those without a clip, then videos that were taken off the list."""
+  return list(dict.fromkeys([str(f) for f in self.app.files]+[s['file'] for s in self.tl['shots']]))
+ @property
+ def tall(self):return self.app.tl_view.get('tall',True)
+ def name_tall(self):self.tall_btn.config(text='한눈에 보기' if self.tall else '크게 보기')   # what a click will do
+ def toggle_tall(self):
+  """Switch between tall lanes with a scroll bar and all lanes at once."""
+  self.app.tl_view['tall']=not self.tall;self.name_tall();self.draw();self.w.update_idletasks();self.show_selected()
+ def put_video(self,e):
+  """Double-click on a name: the selected clip shows that video."""
+  n=int(self.gutter.canvasy(e.y)//self.lane);rows=self.rows();i=self.i
+  if not 0<=n<len(rows) or rows[n]==self.shot['file']:return
+  row=next((k for k,f in enumerate(self.app.files) if str(f)==rows[n]),None)
+  if row is not None and self.edit(lambda:timeline.replace(self.tl,i,rows[n],row,self.info)):self.msg.set(f'클립 {i+1}을 {Path(rows[n]).name}(으)로 바꿨습니다.')
  def draw(self,shift=None):
   """shift=(clip, dx) draws a clip while it is being dragged."""
   tl=self.tl;px=self.px;fps=tl['fps'];cuts=timeline.cuts(tl);rows=self.rows();c=self.lanes
-  # Lanes shrink or grow to fill the space, and scroll only below the smallest size.
-  room=c.winfo_height();LANE=max(LANE_MIN,min(LANE_MAX,room//len(rows)))
+  # Lanes grow to fill the space. The large view keeps them tall and scrolls, the other one shrinks them until all fit.
+  room=c.winfo_height();LANE=max(LANE_BIG if self.tall else LANE_MIN,min(LANE_MAX,room//len(rows)))
   if LANE!=self.lane:self.lane=LANE;self.thumb_pics={}
   height=max(room,len(rows)*LANE);width=self.total*px;tight=LANE<48
   for q in (c,self.gutter,self.ruler):q.delete('all')
   for q,h in ((c,height),(self.gutter,height),(self.ruler,RULER)):q.configure(scrollregion=(0,0,GUTTER if q is self.gutter else width,h))
   for k in tl['marks']:c.create_line(k*px,0,k*px,height,fill='#1d242c')
+  used={s['file'] for s in tl['shots']}
   for n,f in enumerate(rows):
    y=n*LANE;c.create_line(0,y+LANE,width,y+LANE,fill='#252d36')
    lost=not Path(f).is_file()
    name=Path(f).name;self.gutter.create_rectangle(0,y+6,5,y+LANE-6,fill=LANES[n%len(LANES)],width=0)
-   self.gutter.create_text(12,y+LANE/2,anchor='w',width=GUTTER-18,font=(F,10),fill='#ff9d8a' if lost else T,text=('[누락] ' if lost else '')+(name if len(name)<30 else name[:27]+'…'))
+   self.gutter.create_text(12,y+LANE/2,anchor='w',width=GUTTER-18,font=(F,10),fill='#ff9d8a' if lost else T if f in used else '#74808d',text=('[누락] ' if lost else '')+(name if len(name)<30 else name[:27]+'…'))
   order=sorted(range(len(tl['shots'])),key=lambda n:(n==self.i,n in self.many))
   for n in order:
    s=tl['shots'][n];a,b=cuts[n]*px,cuts[n+1]*px

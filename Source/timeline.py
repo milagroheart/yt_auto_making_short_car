@@ -11,11 +11,12 @@ sounds : optional. Sound effects, see sfx.py
 gauge  : optional. Place and size of the rpm gauge, see drive.py
 plate  : optional. Text on licence plates, see plate.py
 titles : optional. Animated text, see titles.py
+films  : optional. Extra scenes made with HyperFrames, see hyper.py
 """
 import copy,wave
 from bisect import bisect_right
 import numpy as np
-import drive,effects,layers,partcut,plate,sfx,titles
+import drive,effects,hyper,layers,partcut,plate,sfx,titles
 
 KEYS=('names','power','powers','interval','mute','zoom','shake','curve','points','color')
 
@@ -64,7 +65,7 @@ def clean(d):
         if sum(s['slots'] for s in shots)!=len(marks)-1:return None
         text=titles.clean(d.get('titles'),marks[-1])
         return dict(version=1,fps=fps,duration=duration,loop=bool(d['loop']),closed=bool(d['closed']),mode=str(d['mode']),
-                    beats=beats,marks=marks,audio=str(d['audio']),shots=shots,**layers.clean(d,marks[-1]),**{k:v for k,v in (('titles',text),('sounds',sfx.clean(d.get('sounds'),marks[-1])),('gauge',drive.clean(d.get('gauge'))),('plate',plate.clean(d.get('plate')))) if v})
+                    beats=beats,marks=marks,audio=str(d['audio']),shots=shots,**layers.clean(d,marks[-1]),**{k:v for k,v in (('titles',text),('films',hyper.clean(d.get('films'),marks[-1])),('sounds',sfx.clean(d.get('sounds'),marks[-1])),('gauge',drive.clean(d.get('gauge'))),('plate',plate.clean(d.get('plate')))) if v})
     except (KeyError,TypeError,ValueError,IndexError,AttributeError):return None
 
 def override(cfg):

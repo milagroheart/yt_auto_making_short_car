@@ -69,6 +69,8 @@ def paths(state,folder,loading=False):
         for row in d['timeline'].get('layers',[]):row['file']=path(row['file'])
         for row in d['timeline'].get('plate',[]):
             if row['file']:row['file']=path(row['file'])
+        # 추가 장면은 그림이 든 폴더로 저장
+        for row in d['timeline'].get('films',[]):row['dir']=path(row['dir'])
         for row in d['timeline'].get('sounds',[]):
             if not row['sound'].startswith('*'):row['sound']=path(row['sound'])
     d['edit']['out']=str(folder/'Exports') if loading else 'Exports'

@@ -1,6 +1,6 @@
 import parts
 import tune as tuning
-import layers,titles,quality,sfx,translate,phrases
+import autopilot,hyper,layers,titles,quality,sfx,translate,phrases
 from effect_picker import Slider
 import effects
 from main_ui import Choice,Length,Fold,ClipList,WEIGHTS,shape,shares,small
@@ -56,12 +56,14 @@ class UI:
   self.mark=DEFAULT.copy();self.mark_label=tk.StringVar(value='워터마크  OFF')
   small(top,'',lambda:Editor(self),size=14,pady=7).pack(side='right',padx=8);top.winfo_children()[-1].config(textvariable=self.mark_label)
   small(top,'영상 변환',self.convert,size=14,pady=7).pack(side='right')
-  self.manual_style=False
+  self.manual_style=False;self.auto_note=''
   self.after_stock=False
   bot=tk.Frame(root,bg=BG);bot.pack(side='bottom',fill='x',padx=24,pady=(12,18))
   self.create=tk.Button(bot,text='영상 만들기',command=self.start,width=9,font=('맑은 고딕',20,'bold'),bg=A,fg=BG,activebackground='#c6fac4',activeforeground=BG,relief='flat',bd=0,padx=16,pady=9,cursor='hand2');self.create.pack(side='right')
   self.timeline=None;self.tl_view={}
   self.edit=self.btn(bot,'타임라인 편집 · 효과',self.open_timeline);self.edit.config(font=('맑은 고딕',17),pady=13);self.edit.pack(side='right',padx=10)
+  # From the videos alone to a finished short, see autopilot.py.
+  self.ai=self.btn(bot,'AI 자동 완성',self.autopilot);self.ai.config(font=('맑은 고딕',17,'bold'),fg=A,pady=13);self.ai.pack(side='right')
   side=tk.Frame(bot,bg=BG);side.pack(side='left',fill='both',expand=True,padx=(0,14))
   line=tk.Frame(side,bg=BG);line.pack(fill='x')
   small(line,'저장 폴더',self.folder,size=12,pady=3).pack(side='right',padx=(6,0))
@@ -369,22 +371,27 @@ class UI:
   field(self.extra);panel=translate.Panel(self,w,row(),field)
   self.txt(w,'생성곡은 MP3, 기존 반주와 보컬을 합친 결과는 WAV로 저장합니다.',9,M).pack(anchor='w',pady=4)
   a=row();button(a,'생성 / 듣기',lambda:self.listen(w));button(a,'음원 보관함',lambda:self.library(w));button(a,'정지',lambda:winsound.PlaySound(None,0))
-  title('03   ElevenLabs API 키')
-  msg=tk.StringVar(value='등록 상태 확인 중…')
-  tk.Label(w,textvariable=msg,bg=P,fg=T).pack(anchor='w')
-  val=tk.StringVar();entry=field(val,'●')
-  def refresh():
-   try:msg.set(('BeatCut 전용' if vault().exists() else 'yt_automation')+'   ••••••••'+getkey()[-4:]+'   /   로컬 등록 확인')
-   except Exception:msg.set('미등록 또는 읽기 실패')
-  def save():
-   try:setkey(val.get().strip());refresh()
-   except Exception:msg.set('저장 실패 · 키와 Windows 계정을 확인하세요.')
-   finally:val.set('')
-  def reset():
-   if vault().exists() and mb.askyesno('전용 키 삭제','BeatCut 전용 키를 지우고 기존 연동으로 돌아갈까요?',parent=w):
-    vault().unlink();refresh()
-  a=row();button(a,'암호화 저장',save);button(a,'기존 연동 복원',reset);button(a,'닫기',w.destroy)
-  center(w,self.r);w.after(100,refresh)
+  title('03   API 키')
+  self.txt(w,'ElevenLabs는 음악, OpenAI와 Claude는 AI 자동 완성의 구상에 씁니다. 이 PC에 암호화해 저장합니다.',9,M).pack(anchor='w')
+  # One line for each service. The key itself is never shown, only its last four letters.
+  def service(label,name):
+   a=row();tk.Label(a,text=label,bg=P,fg=T,width=11,anchor='w').pack(side='left');val=tk.StringVar();msg=tk.StringVar(value='확인 중…')
+   tk.Entry(a,textvariable=val,show='●',bg=BG,fg=T,insertbackground=T,width=24,bd=0).pack(side='left',ipady=6,padx=(0,6))
+   def refresh():
+    if name!='eleven' and not vault(name).exists():msg.set('미등록');return
+    try:msg.set(('' if vault(name).exists() else 'yt_automation ')+'••••'+getkey(name)[-4:]+' 등록됨')
+    except Exception:msg.set('미등록 또는 읽기 실패')
+   def save():
+    try:setkey(val.get().strip(),name);refresh()
+    except Exception:msg.set('저장 실패 · 키를 확인하세요.')
+    finally:val.set('')
+   def reset():
+    ask='BeatCut 전용 키를 지우고 기존 연동으로 돌아갈까요?' if name=='eleven' else f'{label} 키를 이 PC에서 지울까요?'
+    if vault(name).exists() and mb.askyesno('키 삭제',ask,parent=w):vault(name).unlink();refresh()
+   button(a,'저장',save);button(a,'삭제',reset);tk.Label(a,textvariable=msg,bg=P,fg=M).pack(side='left');w.after(100,refresh)
+  for label,name in (('ElevenLabs','eleven'),('OpenAI','openai'),('Claude','claude')):service(label,name)
+  a=row();button(a,'닫기',w.destroy)
+  center(w,self.r)
  def listen(self,w):
   if self.busy or self.running:return
   o={k:v.get() for k,v in self.var.items()};mode=MODES.index(o['mode'])
@@ -613,6 +620,12 @@ class UI:
   self.hush();winsound.PlaySound(None,0)
   from timeline_ui import Timeline
   return Timeline(self)
+ def autopilot(self):
+  if self.busy or self.running:self.status.config(text='현재 작업이 끝나면 다시 눌러 주세요.');return
+  if not self.files:mb.showinfo('AI 자동 완성','영상을 먼저 추가하세요.',parent=self.r);return
+  self.hush()
+  from auto_ui import Auto
+  return Auto(self)
  def job(self):
   """Settings shared by the preview and the export. Raises ValueError on bad numbers."""
   o={k:v.get() for k,v in self.var.items()};o['files']=self.files.copy();o.update(volume=self.vol.get(),breakend=self.end.get(),extra=self.request())
@@ -621,7 +634,7 @@ class UI:
   o['song']=self.vocals.copy();o['tune']=self.tune()
   o.update(self.order_config());o['watermark']=self.mark.copy()
   return o
- def start(self,kind='auto'):
+ def start(self,kind='auto',wish=None):
   if self.busy:self.status.config(text="분석 또는 음원 준비가 끝나면 다시 눌러 주세요.");return
   self.hush();winsound.PlaySound(None,0)
   if self.running:self.stop.set();self.status.config(text='취소 중…');return
@@ -639,6 +652,7 @@ class UI:
   if any(not Path(f).is_file() for f in o['files']):mb.showerror('영상 누락','원본 파일을 복구하거나 누락된 영상을 제외하세요.',parent=self.r);return
   if not o['step'] and None not in self.pins and self.pins[0]!=self.pins[1]:
    mb.showinfo('장면 고정','첫 장면과 끝 장면이 다르면 컷 간격을 1~8박으로 선택하세요.',parent=self.r);return
+  if kind=='ai':o['wish']=wish;self.launch(kind,o);return   # never uses paid music
   if o['mode']==MODES[3]:
    if not (self.vocals['enabled'] and self.vocals['arrangement']=='기존 반주 + 보컬 파일' and not self.vocals.get('voice_id')) and not vault().exists() and not DB.is_file():mb.showerror('계정 설정','기존 yt_automation 키 저장소를 찾지 못했습니다.',parent=self.r);return
    if not self.paid_check(o,self.r):return
@@ -646,11 +660,15 @@ class UI:
  def launch(self,kind,o):
   o['music_dir']=str(MUSIC)   # music of all projects is kept together
   o['track_dir']=str((self.session.file.parent if self.session and self.session.file else Path(o['out']))/'Timeline')
-  self.stop.clear();self.running=True;self.create.config(text='작업 취소');self.edit.config(state='disabled');self.open.config(state='disabled');self.bar['value']=0
+  self.stop.clear();self.running=True;self.create.config(text='작업 취소');self.edit.config(state='disabled');self.ai.config(state='disabled');self.open.config(state='disabled');self.bar['value']=0
   def work():
    log=lambda x:self.q.put(('msg',x));pct=lambda x:self.q.put(('pct',x));keep=lambda tl:self.q.put(('timeline',tl))
    try:
     if kind=='plan':keep(plan(o,log,pct,self.stop.is_set)[0]);self.q.put(('planned',None))
+    elif kind=='ai':
+     # Plan everything, show it in the window, then export that timeline.
+     used,tl,report,note=autopilot.run(o,o['wish'],log,pct,self.stop.is_set,lambda p:self.q.put(('bought',str(p))));self.q.put(('auto',(used,copy.deepcopy(tl),report,note)))
+     self.q.put(('done',run(dict(used,timeline=tl),log,lambda x:pct(60+.4*x),self.stop.is_set)))
     else:self.q.put(('done',run(o,log,pct,self.stop.is_set,keep)))
    except InterruptedError:self.q.put(('cancel',None))
    except Exception as e:self.q.put(('error',str(e)[:440]))
@@ -690,23 +708,37 @@ class UI:
    elif k=='msg':self.status.config(text=x)
    elif k=='pct':self.bar['value']=x
    elif k=='timeline':self.keep_timeline(x)
+   elif k=='auto':self.keep_auto(*x)
+   elif k=='bought':self.var['music'].set(x);self.var['mode'].set(MODES[1])   # a paid song stays chosen, whatever happens next
    else:
-    self.running=False;self.create.config(text='영상 만들기');self.edit.config(state='normal')
+    self.running=False;self.create.config(text='영상 만들기');self.edit.config(state='normal');self.ai.config(state='normal')
     if k=='planned':
      self.bar['value']=0;self.status.config(text='타임라인 준비 완료');self.r.after_idle(self.open_timeline)
-    elif k=='done':self.result=x;self.open.config(state='normal')
+    elif k=='done':
+     self.result=x;self.open.config(state='normal');note,self.auto_note=self.auto_note,''
+     if note:mb.showwarning('AI 자동 완성',note,parent=self.r)   # say what was left out and why
     else:
      self.status.config(text='취소됨' if k=='cancel' else '작업 중단')
      if k=='error':mb.showerror('편집 오류',x,parent=self.r)
   self.r.after(120,self.pump)
- def keep_timeline(self,tl):
+ def keep_auto(self,o,tl,report,note):
+  """Show the choices of the AI in the window, so that the timeline can be edited and exported like any other."""
+  if o['wish']['music']!=autopilot.OWN:
+   if o['wish']['music']==autopilot.AI:self.var['mode'].set(MODES[0]);self.tunes[o['style']]=tuning.clean(o['tune'])
+   self.var['style'].set(o['style']);self.apply_style()
+  elif o['step']:self.var['step'].set(f"{o['step']}박")
+  self.keep_timeline(tl,True);self.info.set(report);self.auto_note=note
+ def keep_timeline(self,tl,fresh=False):
   # 직전 음원까지만 남기고 사용하지 않는 타임라인 음원을 정리
   old=self.timeline['audio'] if self.timeline else ''
-  layers.carry(self.timeline,tl);titles.carry(self.timeline,tl);sfx.carry(self.timeline,tl)
+  if not fresh:layers.carry(self.timeline,tl);titles.carry(self.timeline,tl);sfx.carry(self.timeline,tl);hyper.carry(self.timeline,tl)
   # 계기판 위치와 번호판 문구는 다시 배치해도 유지
   for k in ('gauge','plate'):
    if self.timeline and self.timeline.get(k):tl[k]=self.timeline[k]
-  self.timeline=tl
+  used={r['dir'] for t in (tl,self.timeline) if t for r in t.get('films',())};self.timeline=tl
+  # 쓰지 않는 추가 장면 폴더 정리 (직전 것까지는 남김)
+  for f in Path(tl['audio']).parent.glob('film_*'):
+   if str(f) not in used:shutil.rmtree(f,ignore_errors=True)
   for f in Path(tl['audio']).parent.glob('track_*.wav'):
    if str(f) not in (tl['audio'],old):
     try:f.unlink()

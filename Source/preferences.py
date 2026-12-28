@@ -62,6 +62,7 @@ def restore(a,d):
         for k in ('panel','wide','strip'):
             if type(view.get(k))==float and 0<view[k]<1:a.tl_view[k]=view[k]
         if type(view.get('other')) in (bool,str):a.tl_view['other']=view['other']   # video for new clips: automatic, the same one, or a path
+        if type(view.get('tall'))==bool:a.tl_view['tall']=view['tall']   # tall lanes with a scroll bar, or all lanes at once
         if type(view.get('max'))==bool and 'split' not in view:a.tl_view['max']=view['max']
     a.fx=effects.clean(d.get('fx'));rows=d.get('fx_rows',[])
     if not isinstance(rows,list):rows=[]

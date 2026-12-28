@@ -100,14 +100,34 @@ def payload(o,style,prompt):
     if len(lines)>30 or max(map(len,lines))>200:raise ValueError('가사는 최대 30줄, 한 줄당 200자까지 입력하세요.')
     delay=intro(s);seconds=o['duration']-delay
     if seconds<3:raise ValueError('인트로 뒤 노래 구간이 3초 이상 남도록 시작 시간을 조정하세요.')
-    base=[style,f"{o['bpm']} BPM, 4/4", 'strong downbeat, loopable ending']
-    extra=o.get('extra','').strip()[:400]
-    if extra:base.append(extra)
-    sections=[]
-    if delay:sections.append(dict(section_name='Intro',positive_local_styles=['instrumental intro'],negative_local_styles=['vocals'],duration_ms=delay*1000,lines=[]))
-    vocals=[VOICE[s['voice']],STYLE[s['sing']],LANG[s['language']]+' vocals','vocals start immediately']
-    sections.append(dict(section_name='Chorus',positive_local_styles=vocals,negative_local_styles=[],duration_ms=seconds*1000,lines=lines))
-    return dict(model_id='music_v1',composition_plan=dict(positive_global_styles=base,negative_global_styles=[],sections=sections),respect_sections_durations=True)
+    return lyric_plan(o,s,style,lines,delay)
+
+def lyric_plan(o,s,style,lines,delay):
+    """Song with verses and a chorus that comes back. One long section with few lines ended early and began again in the middle."""
+    seconds=o['duration']-delay
+    order=['Chorus'] if seconds<16 else ['Verse 1','Chorus'] if seconds<30 else ['Verse 1','Chorus','Verse 2','Final Chorus'] if seconds<50 else ['Verse 1','Chorus','Break','Verse 2','Final Chorus']
+    share={'Break':.6,'Final Chorus':1.2};total=sum(share.get(n,1) for n in order);bar=240/o['bpm'];edges=[0.];done=0
+    for name in order[:-1]:done+=share.get(name,1);edges.append(max(edges[-1]+3,round(seconds*done/total/bar)*bar))
+    edges.append(seconds);edges=[round(1000*(e+delay)) for e in edges]
+    # Every line is given once in order, only the chorus is sung again at the end.
+    names=[n for n in order if n in ('Verse 1','Chorus','Verse 2')];parts=dict(zip(names,(list(q) for q in split_lines(lines,len(names)))))
+    parts['Final Chorus']=parts['Chorus'] or lines
+    voice=[VOICE[s['voice']]+' vocals',STYLE[s['sing']],LANG[s['language']]+' vocals']
+    base=[p.strip() for p in style.split(',') if p.strip()]+[f"{o['bpm']} BPM, 4/4",'strong downbeat','polished modern production']
+    base+=[p.strip()[:100] for p in re.split(r'[,.\n]',o.get('extra','')[:400]) if p.strip()][:24]
+    moves={'Intro':['instrumental intro','anticipation'],'Verse 1':['vocals start immediately','steady groove'],'Chorus':['full energy','catchy hook'],'Break':['instrumental break','the beat keeps going'],'Verse 2':['new variation of the groove','rising energy'],'Final Chorus':['biggest energy of the song','ending exactly on the last beat']}
+    rows=([('Intro',0,1000*delay)] if delay else [])+list(zip(order,edges,edges[1:]));chunks=[]
+    for n,(name,a,b) in enumerate(rows):
+        words=parts.get(name,[]);sung=bool(words)
+        chunks.append(dict(text='\n'.join([f'[{name}]']+(words or ['{instrumental}'])),duration_ms=b-a,positive_styles=(base if not n else base[:3])+(voice if sung else [])+moves[name],
+            negative_styles=([] if n==len(rows)-1 else ['ending','fade out','silence','song starting over'])+([] if sung else ['vocals'])))
+    return dict(model_id='music_v2_5',composition_plan=dict(chunks=chunks))
+
+def split_lines(lines,count):
+    """Lines in count groups as even as possible, the first groups get more."""
+    out=[];k=0
+    for n in range(count):size=-(-(len(lines)-k)//(count-n));out.append(lines[k:k+size]);k+=size
+    return out
 
 def lyric_prompt(song,summary,style,bpm,duration):
     length=duration-intro(song)

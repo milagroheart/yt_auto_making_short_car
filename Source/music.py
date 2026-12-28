@@ -157,21 +157,23 @@ def legacy_key():
  except Exception:raise RuntimeError('yt_automation에 등록된 ElevenLabs 키를 열 수 없습니다.') from None
  return key
 
-def vault():
- return APP.parent/'BeatCut-Private'/'eleven.dpapi'
+def vault(name='eleven'):
+ # One encrypted file for each service: eleven, openai, claude.
+ return APP.parent/'BeatCut-Private'/(name+'.dpapi')
 def protect(value,save):
  cmd='$ErrorActionPreference="Stop"; $s=[Console]::ReadLine(); '+('ConvertTo-SecureString $s -AsPlainText -Force | ConvertFrom-SecureString' if save else 'ConvertTo-SecureString $s | ForEach-Object { [Net.NetworkCredential]::new("",$_).Password }')
  return sp.check_output([os.environ['SystemRoot']+'/System32/WindowsPowerShell/v1.0/powershell.exe','-NoProfile','-NonInteractive','-Command',cmd],input=(value+chr(10)).encode(),stderr=sp.DEVNULL,creationflags=HIDE,timeout=15,env={k:v for k,v in os.environ.items() if k.upper()!='PSMODULEPATH'}).decode().strip()
-def setkey(value):
+def setkey(value,name='eleven'):
  if len(value)<12 or not value.isascii() or not value.isprintable() or ' ' in value:raise ValueError()
  token=protect(value,True)
  if not token or protect(token,False)!=value:raise ValueError()
- f=vault();f.parent.mkdir(parents=True,exist_ok=True)
+ f=vault(name);f.parent.mkdir(parents=True,exist_ok=True)
  tmp=f.with_suffix('.new');tmp.write_text(token,encoding='ascii');tmp.replace(f)
-def getkey():
- if vault().exists():
-  try:return protect(vault().read_text(encoding='ascii'),False)
+def getkey(name='eleven'):
+ if vault(name).exists():
+  try:return protect(vault(name).read_text(encoding='ascii'),False)
   except Exception:raise RuntimeError('저장된 키를 열 수 없습니다. 설정에서 다시 등록하세요.') from None
+ if name!='eleven':raise RuntimeError('API 키가 없습니다. 설정에서 등록하세요.')
  return legacy_key()
 def eleven(path,o):
  from song import payload

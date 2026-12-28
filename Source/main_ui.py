@@ -60,6 +60,27 @@ def shares(weights,pins,exclusive):
  total=sum(weights[i] for i in pool) or 1
  return [weights[i]/total if i in pool else None for i in range(len(weights))]
 
+class SideBar(tk.Canvas):
+ """Wide scroll bar in the colours of the program. It replaces the thin grey one where long file lists are moved up and down."""
+ def __init__(self,parent,command,width=16):
+  super().__init__(parent,width=width,bg='#151a20',highlightthickness=0,cursor='hand2');self.command=command;self.part=(0.,1.);self.hold=None
+  self.bind('<Configure>',lambda e:self.paint());self.bind('<ButtonPress-1>',self.press);self.bind('<B1-Motion>',self.drag);self.bind('<ButtonRelease-1>',lambda e:self.drop())
+ def set(self,a,b):self.part=float(a),float(b);self.paint()
+ def thumb(self):
+  """Top and bottom of the handle. It never gets too small to grab."""
+  h=max(1,self.winfo_height());a,b=self.part;size=max(36,(b-a)*h);top=a/max(1e-6,1-(b-a))*(h-size) if b-a<1 else 0;return top,min(h,top+size)
+ def paint(self):
+  self.delete('all');top,end=self.thumb()
+  if self.part[1]-self.part[0]<1:self.create_rectangle(3,top+2,self.winfo_width()-3,end-2,fill=A if self.hold is not None else '#7fae80',width=0)
+ def press(self,e):
+  top,end=self.thumb()
+  if top<=e.y<=end:self.hold=e.y-top;self.paint()
+  else:self.command('scroll',-1 if e.y<top else 1,'pages')
+ def drag(self,e):
+  if self.hold is None:return
+  top,end=self.thumb();a,b=self.part;room=max(1,self.winfo_height()-(end-top));self.command('moveto',max(0,min(1,(e.y-self.hold)/room))*(1-(b-a)))
+ def drop(self):self.hold=None;self.paint()
+
 class ClipList(ttk.Treeview):
  """The videos with their shape and share. Rows are numbered from 0."""
  def __init__(self,parent):
@@ -67,8 +88,13 @@ class ClipList(ttk.Treeview):
   s.map('Clips.Treeview',background=[('selected','#385444')],foreground=[('selected',T)]);s.map('Clips.Treeview.Heading',background=[('active',B)])
   s.layout('Clips.Treeview',[('Treeview.treearea',{'sticky':'nswe'})])
   super().__init__(parent,style='Clips.Treeview',columns=('name','shape','share'),show='headings',selectmode='browse',height=4)
+  self.side=SideBar(self,self.yview);self.configure(yscrollcommand=self.scrolled)   # shown only when the list is longer than its place
   for c,t,w,grow in (('name','영상',250,True),('shape','화면 비율',130,False),('share','사용 비중',130,False)):
    self.heading(c,text=t,anchor='w' if c=='name' else 'center');self.column(c,width=w,minwidth=60,stretch=grow,anchor='w' if c=='name' else 'center')
+ def scrolled(self,a,b):
+  self.side.set(a,b)
+  if float(a)<=0 and float(b)>=1:self.side.place_forget()
+  else:self.side.place(relx=1,y=26,anchor='ne',relheight=1,height=-26)
  def fill(self,rows,chosen):
   """rows = (name, shape, share). Rows are changed in place, so the list does not jump."""
   have=len(self.get_children())

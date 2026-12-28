@@ -1,0 +1,270 @@
+"""'AI 자동 완성': from the videos alone to a finished timeline.
+
+Looks at the videos (movement, light, cars, colour), chooses the free music, the length of every clip, effects, transitions,
+sounds and texts, and has extra scenes made with HyperFrames (hyper.py). Everything runs on this PC and costs nothing.
+Every choice ends up on the normal timeline, where it can be changed.
+"""
+import colorsys,random
+from pathlib import Path
+import cv2 as cv
+import numpy as np
+import aefx,carzoom,designs,drive,effects,director,hyper,orbit,partcut,relation,scenes,sfx,spin,timeline,warps
+import tune as tuning
+from engine import Composer,dims,fit,music_dir,new_label,plan,read_info
+from mix_voice import soundtrack
+from music import MODES,PRESETS,RATE
+from recommend import recommend
+
+OWN='지금 음악 설정 그대로';AI='무료 자동 작곡';PAID='새 노래 (ElevenLabs · 유료)'
+SING={'질주':'강렬한 보컬','네온':'팝','시네마':'부드러운 보컬'}   # way of singing that fits a mood
+# Music that fits as well as the recommended one, so that another run gives another result.
+FAMILY=(('다크 퐁크','드리프트 퐁크 (남녀)','드리프트 퐁크 (여성)','브라질리언 퐁크 (남녀)','보컬 퐁크 (남성)','트랩'),
+ ('네온 하우스','슬랩 하우스 (여성)','슬랩 하우스 (남성)','보컬 하우스 (여성)','남녀 주고받기 하우스'),
+ ('EDM','퓨처 베이스 (여성)','사이버 트랜스'),('하드 테크노','하이퍼 테크노 (여성)'),('드럼앤베이스','하드 테크노'),('힙합','트랩 보컬 (남성)'),
+ ('시네마틱','사이버 드림','딥 하우스 (남성)'),('로파이','사이버 칠','사이버 선셋'),('록','드럼앤베이스'),('사이버펑크','사이버 트랜스'))
+# How a mood looks. beat: on strong beats, cut: between clips, tone: on every clip. The first list of titles is for bright videos, the second for dark ones.
+LOOKS={
+ '질주':dict(soft=False,accent='#ff3b1f',beat=('카메라 흔들림','충격파',drive.RUSH,'RGB 분리','글리치','줌 블러','반전 플래시'),calm=('빛 훑기',),cut=(carzoom.NAME,'휩 팬',warps.JUMP,aefx.SLICE),tone=('비네팅',),color=dict(contrast=18,rich=12,sharp=15),
+  titles=(('FULL THROTTLE','NO LIMITS','BORN TO DRIVE'),('NIGHT RUN','NO LIMITS','FULL THROTTLE')),small='FEEL THE POWER',words=('POWER','SPEED','CONTROL'),end='SEE YOU ON THE ROAD'),
+ '네온':dict(soft=False,accent='#21d4fd',beat=('RGB 분리','거울 타일','방사형 블러','빛 번짐','어안 렌즈','좌우 스윙'),calm=('빛 훑기','잔상'),cut=(warps.JUMP,'휩 팬',carzoom.NAME,aefx.SLICE),tone=('할레이션','비네팅'),color=dict(contrast=12,rich=22),
+  titles=(('CITY DRIVE','PURE MOTION','FEEL THE BEAT'),('NIGHT DRIVE','AFTER DARK','CITY LIGHTS')),small='DRIVE THE VIBE',words=('LIGHT','MOTION','RHYTHM'),end='DRIVE WITH ME'),
+ '시네마':dict(soft=True,accent='#f2c27b',beat=('빛 번짐','빛 훑기'),calm=('빛 훑기',),cut=('모션 블러','페이지 넘김','휩 팬'),tone=('비네팅','필름 그레인'),color=dict(contrast=10,warm=10),
+  titles=(('THE ART OF DRIVE','TIMELESS','PURE DESIGN'),('AFTER MIDNIGHT','TIMELESS','PURE DESIGN')),small='EVERY DETAIL MATTERS',words=('LINE','LIGHT','SOUL'),end='DRIVE BEAUTIFUL')}
+
+def mood(style):
+    """Look that belongs to a genre."""
+    if any(k in style for k in ('로파이','시네마틱','칠','앰비언트','레인','선셋','드림','딥')):return '시네마'
+    if any(k in style for k in ('하우스','사이버','퓨처','트랜스')):return '네온'
+    return '질주'
+
+def choose_music(files,rng,last=''):
+    """Genre for these videos, and why. last = genre of the video before, which is left out to get some change."""
+    picks,why=recommend(files,max(12,min(24,len(files)*2)),ranked=True)
+    # The best fit comes most often, the next ones sometimes. Relatives of the genre bring more change.
+    pick=rng.choices(picks,(5,3,2)[:len(picks)])[0];rows=[r for r in FAMILY if r[0]==pick] or [r for r in FAMILY if pick in r] or [(pick,)]
+    return rng.choice([k for k in rng.choice(rows) if k in PRESETS and k!=last] or [pick]),why
+
+def energies(x,cuts,fps):
+    """Loudness of the music in every clip, 0 to 1."""
+    e=[float(np.sqrt(np.mean(x[int(a*RATE/fps):max(int(a*RATE/fps)+1,int(b*RATE/fps))]**2)+1e-12)) for a,b in zip(cuts,cuts[1:])];lo,hi=min(e),max(e)
+    return [(v-lo)/(hi-lo) if hi-lo>.08*hi else .5 for v in e]
+
+def pace(tl,files,info,soft,last):
+    """Short clips where the music is strong and long ones where it is quiet."""
+    size=len(tl['marks'])-1;beat=float(np.median(np.diff(tl['marks'])))/tl['fps'];found=timeline.by_music(tl,0,size) or [2]*size;sizes=[];k=0
+    # Clips much longer than their source would play in slow motion.
+    most=max(1,int(float(np.median([n/r for r,n in map(info,files)]))*1.25/beat))
+    for at in range(0,size,4):
+        while k<len(found)-1 and sum(found[:k+1])<=at:k+=1
+        sizes+=timeline.even(min(4,size-at),max(1,min(most,4,max(2 if soft else 1,min(found[k],2 if soft else 4)*(2 if beat<.4 else 1)))))
+    def good(file,span):return scenes.starts(scenes.known(file,info(file)),info(file),span)
+    timeline.recut(tl,0,len(tl['shots'])-1,sizes,files,list(range(len(files))),info,last,good)
+
+def seen(shot,info):
+    """How well a car can be seen in the middle of a clip."""
+    q=scenes.known(shot['file'],info(shot['file']));return float(np.interp(shot['start']+shot['frames']/2,scenes.places(info(shot['file'])),q)) if q else 0.
+
+def decorate(tl,x,look,info,rows,turning=None,walks=()):
+    """Effects of every clip, chosen by relation.py from what the clips show and how they belong together. The music decides how strong they are.
+    rows = moments of every clip. walks = cuts inside a walk around the car. Returns the names of the transitions."""
+    cuts=timeline.cuts(tl);power=energies(x,cuts,tl['fps']);cars=[seen(s,info) for s in tl['shots']];strong=float(np.quantile(power,.6))
+    links=[(orbit.NAME,r) if k in walks else (q,r) for k,(q,r) in enumerate(relation.joins(rows,power,look,turning))];beats=relation.accents(rows,power,strong,look,links,cars)
+    for n,s in enumerate(tl['shots']):
+        e=power[n];long=(cuts[n+1]-cuts[n])/tl['fps'];names=list(look['tone']);powers={k:35 for k in names};level=int(45+35*e)
+        if beats[n]:names.append(beats[n]);powers[beats[n]]=level
+        turn=links[n][0] if n<len(links) else None
+        if turn:names.append(turn);powers[turn]=min(100,level+15)
+        cfg=dict(names=names,powers=powers,interval=1 if e>=strong else 2,zoom=20 if look['soft'] else round(35+45*e),color=look['color'])
+        if long>1.5 and s['frames']/info(s['file'])[0]>1 and cars[n]>.3:cfg['curve']='히어로 (가운데 느리게)' if not look['soft'] else '플래시 인 (빠르게 시작)'
+        s['effects']=timeline.override(cfg)
+    return [k for k,_ in links if k]
+
+# ---- pictures for the extra scenes
+def frame(path,k,most=1400):
+    cap=cv.VideoCapture(str(path))
+    try:cap.set(cv.CAP_PROP_POS_FRAMES,int(k));ok,f=cap.read()
+    finally:cap.release()
+    if not ok:return None
+    r=most/max(f.shape[:2]);return cv.resize(f,None,fx=r,fy=r,interpolation=cv.INTER_AREA) if r<1 else f
+
+def best_pictures(tl,info,count):
+    """Sharp and well lit moments of the clips in use, from as many videos as possible."""
+    rows=[]
+    for s in tl['shots']:
+        f=frame(s['file'],s['start']+s['frames']//2)
+        if f is None:continue
+        g=cv.cvtColor(cv.resize(f,(180,round(180*f.shape[0]/f.shape[1]))),cv.COLOR_BGR2GRAY)
+        rows.append((min(1,cv.Laplacian(g,cv.CV_32F).var()/900)+seen(s,info)+.6*(1-abs(float(g.mean())-115)/115),s['file'],f))
+    out=[];used={}
+    while rows and len(out)<count:
+        row=max(rows,key=lambda q:q[0]-1.5*used.get(q[1],0));rows=[q for q in rows if q is not row];used[row[1]]=used.get(row[1],0)+1;out.append(row[2])
+    # A single short clip still gives three different pictures.
+    for k in (.15,.5,.85):
+        if len(out)<3:
+            f=frame(tl['shots'][0]['file'],info(tl['shots'][0]['file'])[1]*k)
+            if f is not None:out.append(f)
+    return out
+
+def cut_car(files,info,check):
+    """The best view of a whole car with everything around it removed, or None."""
+    spots=sorted(((v,p,k) for p in dict.fromkeys(files) for v,k in zip(scenes.known(p,info(p)) or (),scenes.places(info(p)))),key=lambda q:-q[0])
+    best=None;tried={}
+    for v,p,k in spots:
+        if v<.35 or sum(tried.values())>=10:break
+        if tried.get(p,0)>=2:continue
+        check();tried[p]=tried.get(p,0)+1;f=frame(p,k)
+        if f is None:continue
+        mask,found=carzoom.cutout(f,check)
+        if not found:continue
+        m=(mask>.5).astype(np.uint8);h,w=m.shape;x,y,bw,bh=cv.boundingRect(m)
+        # A car that runs out of the picture would look chopped off.
+        cut=sum((x<w*.03,x+bw>w*.97,y<h*.03,y+bh>h*.97));full=m.sum()/max(1,bw*bh)
+        if cut>0 or not .3<full or bw*bh<.05*w*h:continue
+        score=v+min(1,bw/900)+full
+        if best is None or score>best[0]:best=score,np.dstack([f,(mask*255).astype(np.uint8)])[y:y+bh,x:x+bw],f
+    return best and best[1:]
+
+def accent(pic,usual):
+    """Strongest colour of the car or the picture, made bright enough for graphics."""
+    a=pic[:,:,3]>200 if pic.shape[2]==4 else np.ones(pic.shape[:2],bool);hsv=cv.cvtColor(pic[:,:,:3],cv.COLOR_BGR2HSV)[a]
+    hsv=hsv[(hsv[:,1]>95)&(hsv[:,2]>70)]
+    if len(hsv)<.12*a.sum():return usual   # black, white and grey cars
+    hue=int(np.argmax(cv.GaussianBlur(np.bincount(hsv[:,0],minlength=180).astype(np.float32)[None],(9,1),0)))
+    return '#%02x%02x%02x'%tuple(round(255*v) for v in colorsys.hsv_to_rgb(hue/180,.82,1))
+
+def car_boxes(o,tl,a,b,check):
+    """Place of the car in the finished picture between frames a and b, for the frame that follows it. None when it is mostly missing."""
+    w,h=dims(o['ratio'],o['resolution']);r=640/max(w,h);w,h=round(w*r/2)*2,round(h*r/2)*2;fps=tl['fps'];spots=list(range(a,b,max(1,round(fps*.15))));out=[];missed=0;model=carzoom.session(check)
+    if model is None:return None
+    plain=dict(tl,shots=[dict(s,effects=dict(s['effects'],names=[])) for s in tl['shots']]);plain.pop('titles',None)
+    for k,g in zip(spots,Composer(dict(o,watermark={},quick=True),plain,w,h,a,b,check).frames(spots)):
+        m=carzoom.find(g,model)
+        if m is None or m.mean()>.85:missed+=1;continue
+        x,y,bw,bh=cv.boundingRect(m);x0,y0,x1,y1=max(.04,x/m.shape[1]-.02),max(.1,y/m.shape[0]-.02),min(.96,(x+bw)/m.shape[1]+.02),min(.8,(y+bh)/m.shape[0]+.02)
+        if x1-x0>.1 and y1-y0>.05:out.append(((k-a)/fps,x0,y0,x1-x0,y1-y0))
+        else:missed+=1
+    return out if len(out)>2 and missed<=len(spots)*.4 else None
+
+def near(marks,k):return min(marks,key=lambda m:abs(m-k))
+
+def films(o,tl,x,look,texts,kinds,info,rng,log,check,progress):
+    """Decide where the wanted extra scenes go, collect their pictures and have them made. Returns a note about what was left out."""
+    fps=tl['fps'];n=tl['marks'][-1];marks=tl['marks'];secs=tl['duration'];size=dims(o['ratio'],o['resolution']);pics=best_pictures(tl,info,6);check()
+    if not pics:raise ValueError('영상에서 그림을 읽지 못했습니다.')
+    note=''
+    log('추가 장면에 쓸 자동차 찾는 중');car=cut_car(o['files'],info,check);look=dict(look,accent=accent(car[0] if car else pics[0],look['accent']))
+    names={f'p{k}.jpg':p for k,p in enumerate(pics)};back=cv.GaussianBlur(fit(cv.resize(car[1] if car else pics[0],None,fx=.35,fy=.35,interpolation=cv.INTER_AREA),size[0]//3,size[1]//3,'중앙 크롭'),(0,0),6)
+    names['back.jpg']=cv.convertScaleAbs(back,alpha=.62);keys=[k for k in names if k!='back.jpg'];specs=[];busy=[]
+    def beats(a,b):return [round((m-a)/fps,3) for m in marks if a<m<b]
+    def put(kind,a,b,**more):
+        busy.append((a,b));specs.append(dict(kind=kind,a=a,n=b-a,beats=beats(a,b),seed=rng.randrange(9999),**more))
+    def free(a,b):return a>=0 and b<=n and all(b<=p or a>=q for p,q in busy)
+    first=near(marks,min(2.7 if look['soft'] else 2.2,secs*.25)*fps);first=max(first,round(1.2*fps));end=min(near(marks,n-min(2.6,secs*.25)*fps),n-round(1.2*fps))
+    more=dict(title=texts['title'],small=texts['small'],back='back.jpg',pictures=keys)
+    if car:names['car.png']=car[0];more.update(car='car.png',car_size=(car[0].shape[1],car[0].shape[0]))
+    if 'intro' in kinds:put('intro',0,first,**more)
+    if 'outro' in kinds:put('outro',end,n,title=texts['end'],pictures=keys)
+    # The three pictures come at the strongest change of the music.
+    cuts=timeline.cuts(tl);power=energies(x,cuts,fps)
+    for part in ((.35,.65),(.7,.85))[:1 if secs<25 else 2]:
+        if 'trio' not in kinds:break
+        def until(a):return max(near(marks,a+1.6*fps),a+round(fps))
+        rows=[k for k in range(1,len(cuts)-1) if part[0]*n<=cuts[k]<=part[1]*n and free(cuts[k],until(cuts[k]))]
+        if rows:a=cuts[max(rows,key=lambda k:power[k]-power[k-1])];b=until(a)
+        elif part[0]>.5:break   # the second one is only an extra
+        else:
+            # No cut fits: take the beat closest to the middle, then any place that is long enough.
+            spots=[(m,until(m)) for m in marks if free(m,until(m))] or [(m,m+round(fps)) for m in marks if free(m,m+round(fps))]
+            if not spots:note+='영상이 짧아 3분할 장면을 넣을 자리가 없었습니다. ';break
+            a,b=min(spots,key=lambda q:abs((q[0]+q[1])/2-n/2))
+        rng.shuffle(keys);put('trio',a,b,pictures=keys[:3],words=look['words'])
+    # The following frame needs a stretch in which the car stays visible.
+    rows=sorted(((min(seen(s,info) for s,p,q in zip(tl['shots'],cuts,cuts[1:]) if p<a+1.8*fps and q>a),a) for a in cuts[1:-1] if free(a,a+round(1.8*fps))),reverse=True) if 'scan' in kinds else []
+    for v,a in rows[:3]:
+        if v<.4:break
+        b=a+round(1.8*fps);boxes=car_boxes(o,tl,a,b,check)
+        if boxes:put('scan',a,b,boxes=boxes,small=texts['small']);break
+    if 'scan' in kinds and not any(s['kind']=='scan' for s in specs):note+='차가 계속 잘 보이는 구간이 없어 조준 그래픽은 뺐습니다. '
+    if not specs:return note
+    if not hyper.installed():hyper.install(log,check)
+    rows=hyper.make(sorted(specs,key=lambda s:s['a']),look,names,size,fps,Path(o['track_dir']),log,check,progress)
+    tl['films']=rows;return note
+
+def noises(tl,look):
+    """A few quiet sounds at the extra scenes."""
+    rows=[]
+    def put(name,at,gain):
+        if 0<=at<tl['marks'][-1]:rows.append(dict(sound='*'+name,at=int(at),size=None,gain=gain))
+    fps=tl['fps'];soft=look['soft']
+    for r in tl.get('films',()):
+        if r['kind']=='intro':
+            if not soft:put('부웅 부웅 · 스포츠카',0,38)
+            put('휙 · 장면 전환',r['a']+r['n']-round(.45*fps),40);put('쿵 · 강한 타격',r['a']+r['n'],22 if soft else 45)
+        elif r['kind']=='trio':put('휙 · 장면 전환',max(0,r['a']-round(.15*fps)),40)
+        elif r['kind']=='scan':put('카메라 셔터',r['a']+round(.3*fps),40)
+        else:put('휙 · 장면 전환',r['a'],30)
+    rows=sfx.clean(rows,tl['marks'][-1])
+    if rows:tl['sounds']=rows
+
+def words(tl,look,texts,kinds):
+    """Title and closing text drawn by BeatCut itself, for when the extra scenes could not be made."""
+    n=tl['marks'][-1];fps=tl['fps'];k=min(n//3,round(2.4*fps));import titles
+    base=dict(font='임팩트 (영문)' if all(ord(c)<0x250 for c in texts['title']+texts['end']) else '맑은 고딕 굵게',look='그림자',size=15)
+    rows=titles.clean([q for q,k in ((dict(base,text=texts['title'],a=0,b=k,y=30,enter='서서히' if look['soft'] else '쾅 찍기',pulse='박자에 커지기'),'intro'),(dict(base,text=texts['end'],a=n-k,b=n,y=40,size=11,enter='글자씩 튀어오르기'),'outro')) if k in kinds],n)
+    if rows:tl['titles']=rows
+
+def run(o,wish,log=print,progress=lambda p:None,cancel=lambda:False,bought=lambda path:None):
+    """o = settings of the main window. wish = title, small, end (texts, may be empty), music (AI, OWN or PAID), scenes (kinds of hyper.KINDS), joint (one of relation.WAYS),
+    style (genre or None = chosen here), for PAID also song (settings of song.py).
+    plan = the answer of director.advise, when an AI outside this PC was asked. bought is told the file of a paid song at once, so that it is never lost.
+    Returns the settings that were used, the timeline and a short report."""
+    def check():
+        if cancel():raise InterruptedError('취소했습니다.')
+    rng=random.Random();files=o['files']
+    if not files:raise ValueError('영상을 추가하세요.')
+    cache={}
+    def info(p):
+        if p not in cache:cache[p]=read_info(p)
+        return cache[p]
+    log('AI가 영상을 살펴보는 중');style=wish.get('style') or choose_music(files,rng,o.get('style',''))[0];check();progress(3)
+    idea=wish.get('plan') or {};look=dict(LOOKS[mood(style)]);o=dict(o,order='AI 자동',avoid=len(files)>1)
+    kinds=[k for k in hyper.KINDS if k in wish['scenes']];note=''
+    if idea.get('words'):look=dict(look,words=tuple(idea['words']))
+    if wish['music'] in (AI,PAID):bpm,step,amount,shake,flash,_=PRESETS[style];o.update(style=style,bpm=bpm,step=step,amount=amount,shake=shake,flash=flash)
+    if kinds and not hyper.installed():
+        # Before anything is paid. A failure here only costs the extra scenes.
+        try:hyper.install(log,check)
+        except InterruptedError:raise
+        except (ValueError,OSError) as ex:note=str(ex)[:200]
+    if wish['music']==PAID:
+        check();log('ElevenLabs로 새 노래 만드는 중 (1~3분)');path=soundtrack(music_dir(o,o['out'])/(new_label()+'_ElevenLabs.mp3'),dict(o,mode=MODES[3],song=wish['song'],extra=(o.get('extra','')+'. '+idea.get('music','')).strip('. ')[:400]));bought(path);o.update(mode=MODES[1],music=str(path))
+    elif wish['music']==AI:o.update(mode=MODES[0],tune=dict(tuning.DEFAULT,song=rng.randint(1,999)))
+    elif not o['step']:o['step']=2
+    tl,x=plan(o,log,lambda p:None,cancel);progress(12)
+    log('음악에 맞춰 컷 고르는 중');pace(tl,files,info,look['soft'],o.get('closing') is not None);turning=relation.WAYS.get(wish.get('joint'))
+    def good(file,span):return scenes.starts(scenes.known(file,info(file)),info(file),span)
+    held=director.arrange(tl,files,idea.get('moments',()),info,good,timeline.cuts(tl));shape=dims(o['ratio'],o['resolution'])
+    # Similar scenes are put side by side. An order from the AI outside this PC stays, but in turning mode only its beginning and end.
+    spots=relation.survey(files,info,shape,o['fit'],log,check);weights=[float(v) for v in o.get('weights') or [1]*len(files)]
+    clips=walks=();walked=short=''
+    if turning==orbit.NAME:
+        turning=None;clips,walks,wide=relation.circle(tl,files,spots,info,{0} if o.get('opening') is not None else (),log,check)
+        if clips:walked=f' · 차 주위 약 {wide}도'
+        else:short='차를 여러 방향에서 찍은 장면이 부족해 차 주위 돌기 대신 AI가 판단으로 연결했습니다. 앞, 옆, 뒤가 보이는 영상을 더 넣어 보세요.'
+        held=[]   # the walk decides the order
+    relation.link(tl,files,spots,info,good,energies(x,timeline.cuts(tl),tl['fps']),weights,clips or (held[:1]+held[-1:] if turning else held),turning);check();progress(14)
+    log('장면 사이의 관계에 맞는 효과 고르는 중');turns=decorate(tl,x,look,info,relation.exact(tl,spots,info,shape,o['fit'],check),turning,walks);check();progress(16)
+    joined=', '.join(f'{k} {turns.count(k)}' for k in dict.fromkeys(turns))
+    dark=float(np.mean([f.mean() for f in (frame(p,info(p)[1]//2,200) for p in files) if f is not None] or [128]))<75
+    texts=dict(title=wish['title'].strip()[:40] or idea.get('title') or rng.choice(look['titles'][dark]),small=wish['small'].strip()[:30] or idea.get('small') or look['small'],end=wish['end'].strip()[:40] or idea.get('end') or look['end'])
+    if kinds and not note:
+        look['design']=designs.choose(mood(style),rng)   # one design set for the whole video
+        try:note=films(o,tl,x,look,texts,kinds,info,rng,log,check,lambda v:progress(20+v*.4))
+        except InterruptedError:raise
+        except (ValueError,OSError) as ex:note=str(ex)[:200]   # the video is still finished, with plain titles
+    if kinds and not tl.get('films'):words(tl,look,texts,kinds);note='추가 장면을 만들지 못해 제목 글자만 넣었습니다.\n원인: '+note
+    noises(tl,look);progress(60)
+    made=', '.join(hyper.KINDS[r['kind']] for r in tl.get('films',()))
+    name={AI:style,PAID:'새 노래 '+style}.get(wish['music'],'내 음악');report=f"{name} · {mood(style)} 분위기 · {len(tl['shots'])}컷"+(f' · 전환 {joined}' if joined else '')+walked+(f" · 추가 장면 {made} ({look['design']} 디자인)" if made else ' · 추가 장면 없음')
+    if idea:report+=f" · {idea['name']} 약 {idea['cost']:.3f}달러"
+    return o,tl,report,'\n'.join(q for q in (short,note) if q)

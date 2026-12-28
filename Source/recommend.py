@@ -48,6 +48,7 @@ def recommend(files,count=12,describe=False,ranked=False):
   # Preset targets for inter-frame change, luminance and automotive focus.
   profiles=[(18,70,1),(12,160,0),(3,155,0),(31,70,0),(4,68,.3),(10,82,.1),(25,155,0),(26,140,.8),(17,80,.2),(40,130,.1),(8,60,.7),(17,85,.6)]
   scores=[abs(speed-m)/9+abs(float(np.mean(light))-l)/85+abs(float(car)-focus)*1.45 for m,l,focus in profiles]
-  picks=[k]+[int(j) for j in np.argsort(scores) if j!=k][:2]
+  # A car alone used to force dark phonk. Now light and movement decide among all genres, whether a car is seen or not.
+  picks=[int(j) for j in np.argsort(scores)][:3]
   return [STYLES[j] for j in picks],reason+(' · 로컬 AI' if hits else ' · 밝기/움직임 기준')
  return STYLES[k],bpm,reason+(' · AI' if hits else ' · 기본')

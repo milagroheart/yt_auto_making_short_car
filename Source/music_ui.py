@@ -14,11 +14,12 @@ FULL,BASE,ROW=62,42,30   # height of the only music, of the first of several, an
 class MusicLanes:
  def __init__(self,win,area,bar):
   self.win=win;self.n=0;self.drag=None;self.back={}   # last part switched on again per row, so a double-click can undo it
-  self.cache={};self.waves={}
+  self.cache={};self.waves={};self.songs={};self.moving=None   # moving: row being dragged and the frame where its song begins
   self.names=tk.Canvas(area,width=150,height=FULL,bg=P,highlightthickness=0);self.names.grid(row=3,column=0,sticky='nsew')
   c=self.lanes=win.music=tk.Canvas(area,height=FULL,bg='#151a20',highlightthickness=0,cursor='crosshair');c.grid(row=3,column=1,sticky='ew')
   self.names.bind('<ButtonPress-1>',lambda e:self.pick(self.row_at(e.y)));self.names.bind('<Double-Button-1>',lambda e:self.flip_all(self.row_at(e.y)))
   c.bind('<ButtonPress-1>',self.press);c.bind('<B1-Motion>',self.motion);c.bind('<ButtonRelease-1>',self.release);c.bind('<Double-Button-1>',self.flip)
+  c.bind('<Motion>',lambda e:c.config(cursor='crosshair' if self.row_at(e.y)==0 or e.state&1 else 'fleur'))
   # Controls of the selected music.
   self.button(bar,'+ 음악 추가',self.add,True).pack(side='left')
   q=self.button(bar,'+ 효과음',win.add_sounds,True);q.config(bg='#ff9f6b');q.pack(side='left',padx=(4,0))
@@ -80,7 +81,7 @@ class MusicLanes:
    except ValueError as ex:bad=Path(f).name+' · '+str(ex)
   if good:
    self.n=have+len(good);w.edit(lambda:w.tl.update(layers=w.tl.get('layers',[])+good))
-   w.msg.set('음악 줄을 끌면 그 구간이 꺼집니다. 꺼진 곳을 더블클릭하면 다시 켜집니다.')
+   w.msg.set('음악 줄을 끌면 나오는 시간이 바뀝니다. Shift를 누르고 끌면 그 구간이 꺼집니다.')
   if len(files)>layers.MOST-have:w.msg.set(f'음악은 {layers.MOST}개까지 추가할 수 있습니다.')
   elif bad:w.msg.set(bad[:120])
  def delete(self):
@@ -98,10 +99,23 @@ class MusicLanes:
   key=repr({k:v for k,v in r.items() if k!='gain'})
   if key not in self.waves:
    try:
-    x=layers.signal(r,layers.load(r['file'],self.win.tl['duration'],self.cache),self.win.tl)
+    x=layers.signal(r,layers.source(r,self.win.tl,self.cache),self.win.tl)
     v=np.array([np.abs(q[::4]).max() for q in np.array_split(x[:,0],900)]);self.waves[key]=v/max(.001,v.max())
    except (ValueError,OSError):return None
   return self.waves[key]
+ def song(self,r):
+  """Loudness of the whole file, or None when it cannot be read."""
+  f=r['file']
+  if f not in self.songs:
+   try:self.songs[f]=layers.overview(f)
+   except (ValueError,OSError):return None
+  return self.songs[f]
+ def moved(self,n,start,mid,half,color):
+  """The song under the pointer while it is dragged. Parts outside the video are not heard."""
+  w=self.win;px=w.px;v=self.song(self.rows[n]);step=w.tl['fps']/20;a=max(0,int(-start/step));b=min(len(v),int((w.total-start)/step)+1);v=v[a:b]
+  x=[(start+(a+i)*step)*px for i in range(len(v))]
+  self.lanes.create_rectangle(x[0],mid-half*1.25,x[-1],mid+half*1.25,fill='#24303a',outline='#ffe27a',width=2)
+  self.lanes.create_polygon(*[p for i,u in zip(x,v) for p in (i,mid-u*half)],*[p for i,u in zip(x[::-1],v[::-1]) for p in (i,mid+u*half)],fill=color,outline='')
  def draw(self):
   w=self.win;c=self.lanes;px=w.px;total=w.total;width=total*px;rows=self.rows;h=self.height
   for q in (c,self.names):
@@ -111,13 +125,17 @@ class MusicLanes:
   for n,k in enumerate(timeline.beat_grid(w.tl['beats'],w.tl['fps'],total)):c.create_line(k*px,0,k*px,h if n%4==0 else 12,fill='#6f8f78' if n%4==0 else '#46535f')
   for n,r in enumerate(rows):
    top,bottom=self.span(n);mid=(top+bottom)/2+(2 if n==0 else 0);half=(bottom-top)*.36;v=w.levels if n==0 else self.wave(r);color=COLORS[n%len(COLORS)]
-   if v is not None:
+   if self.moving and self.moving[0]==n:self.moved(n,self.moving[1],mid,half,color)
+   elif v is not None:
     size=width/len(v);k=half*min(1,r['gain']/100);up=[(i*size,mid-u*k) for i,u in enumerate(v)];down=[(i*size,mid+u*k) for i,u in enumerate(v)][::-1]
     c.create_polygon(*[p for q in up+down for p in q],fill=color,outline='')
    for a,b in layers.runs(~layers.mask(r['on'],total)) or ([[0,total]] if r['on']==[] else []):
     c.create_rectangle(a*px,top+2,b*px,bottom-2,fill='#0b0e11',outline='#3a444f')
     if (b-a)*px>34:c.create_text((a+b)*px/2,mid,text='꺼짐  ·  더블클릭하면 켜짐' if (b-a)*px>170 else '꺼짐',font=(F,9),fill='#8693a0')
    if n:c.create_line(0,top,width,top,fill='#2c343e')
+   at=(self.moving[1] if self.moving and self.moving[0]==n else r.get('start',0)) if n else 0
+   if at:
+    label=c.create_text(max(0,at)*px+5,top+3,anchor='nw',text=f"{at/w.tl['fps']:.1f}초에 시작" if at>0 else '노래 '+self.clock(-at)+'부터',font=(F,8,'bold'),fill='#ffe27a');c.create_rectangle(c.bbox(label),fill='#11161b',width=0);c.tag_raise(label)   # dark backing keeps it readable
    lost=n and v is None;name='♪ 음악 · 박자' if n==0 else ('[누락] ' if lost else '')+Path(r['file']).name
    self.names.create_rectangle(0,top+3,5,bottom-3,fill=color,width=0)
    quiet=not layers.mask(r['on'],total).any();most=12 if quiet else 19
@@ -125,7 +143,27 @@ class MusicLanes:
   if len(rows)>1:
    top,bottom=self.span(self.n);self.names.create_rectangle(1,top+1,149,bottom-1,outline=A)
 
- # ---- mouse: drag along a row to switch that part off or on
+ # ---- mouse: drag an added song to move it. Shift, or the first music: drag to switch that part off or on
+ def clock(self,k):s=int(k/self.win.tl['fps']);return f'{s//60}:{s%60:02d}'
+ def place(self,r):
+  """Frame where the song begins as it is heard now, and the frame of its first part."""
+  at=r.get('start',0)
+  if r['again'] and r['on']:a=max(r['on'][0][0],at);return a+min(0,at),a
+  return at,0
+ def slide(self,e):
+  """Move the song. At least one second of it stays in the video."""
+  d=self.drag;w=self.win;fps=w.tl['fps'];size=round(len(self.song(self.rows[d['row']]))/20*fps);keep=min(fps,size)
+  at=round(d['start']+(self.lanes.canvasx(e.x)-d['from'])/w.px);near=min(w.tl['marks'],key=lambda m:abs(m-at))
+  if abs(near-at)*w.px<9:at=near
+  low=keep-size if not self.rows[d['row']]['loop'] else -size+1;at=max(low,min(w.total-keep,at));self.moving=d['row'],at;self.draw()
+  end=min(w.total,at+size);w.msg.set(f"영상 {max(0,at)/fps:.2f}초부터 노래의 {self.clock(max(0,-at))}~{self.clock(end-at)} 부분이 나옵니다.")
+ def drop(self,k,at):
+  """Keep the new place. A song that starts over at one part only simply plays on from here."""
+  r=self.rows[k]
+  if r['again'] and r['on'] and len(r['on'])>1:new=dict(start=min(0,at-self.place(r)[1]))
+  elif r['again'] and r['on']:new=dict(start=at,again=False)
+  else:new=dict(start=at)
+  text=self.win.msg.get();self.n=k;self.change(**new);self.win.msg.set(text)
  def frame(self,e):
   """Frame under the pointer, pulled to a beat close by."""
   px=self.win.px;k=max(0,min(self.win.total,round(self.lanes.canvasx(e.x)/px)));near=min(self.win.tl['marks'],key=lambda m:abs(m-k))
@@ -147,16 +185,24 @@ class MusicLanes:
  def press(self,e):
   w=self.win;w.w.focus_set();k=self.row_at(e.y);at=w.frame_at(e.x);on=bool(layers.mask(self.rows[k]['on'],w.total)[at])
   self.drag=dict(row=k,x=e.x,at=self.frame(e),clip=timeline.at(w.tl,at),on=on,span=None)
+  r=self.rows[k]
+  if k and not e.state&1:self.drag.update(start=self.place(r)[0],**{'from':self.lanes.canvasx(e.x)})
  def motion(self,e):
   d=self.drag
   if not d or not d['span'] and abs(e.x-d['x'])<7:return
+  if 'start' in d:
+   if self.rows[d['row']]['on']==[]:self.win.msg.set('꺼진 음악입니다. 이름을 더블클릭해 켠 뒤 옮기세요.');return
+   if self.song(self.rows[d['row']]) is None:self.win.msg.set('음악 파일을 읽을 수 없어 옮기지 못합니다.');return
+   if not self.moving:self.win.stop()
+   self.slide(e);return
   a,b=sorted((d['at'],self.frame(e)));d['span']=a,b;px=self.win.px;top,bottom=self.span(d['row']);self.lanes.delete('paint')
   self.lanes.create_rectangle(a*px,top+2,b*px,bottom-2,fill='#0b0e11' if d['on'] else A,stipple='gray75' if d['on'] else 'gray50',outline='#ffe27a',width=2,tags='paint')
   fps=self.win.tl['fps'];self.win.msg.set(f"{a/fps:.2f}~{b/fps:.2f}초 {'끄기' if d['on'] else '켜기'}")
  def release(self,e):
   d=self.drag;self.drag=None
   if not d:return
-  self.n=d['row']
+  self.n=d['row'];moving=self.moving;self.moving=None
+  if moving:self.drop(*moving);return
   if not d['span']:self.win.peek=None;self.win.select(d['clip']);return
   a,b=d['span']
   if a<b:self.change(on=layers.paint(self.rows[self.n]['on'],a,b,not d['on'],self.win.total))
