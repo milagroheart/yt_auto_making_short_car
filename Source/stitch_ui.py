@@ -6,7 +6,7 @@ from tkinter import ttk,filedialog as fd,messagebox as mb
 import cv2 as cv
 import stitch
 from library_ui import center
-from main_ui import small,BG,P,T,M,A,F
+from main_ui import Sorter,natural,small,BG,P,T,M,A,F
 
 THUMB=64   # 목록 그림의 높이
 
@@ -21,6 +21,8 @@ class Stitch:
   box=tk.Frame(w,bg=BG);box.pack(fill='both',expand=True,pady=(10,4));self.table=ttk.Treeview(box,columns=('size','length'),height=6,selectmode='extended',style='Stitch.Treeview');bar=ttk.Scrollbar(box,command=self.table.yview);self.table.config(yscrollcommand=bar.set)
   bar.pack(side='right',fill='y');self.table.pack(side='left',fill='both',expand=True)
   for c,t,n in (('#0','순서 (끌어서 바꾸기, 두 번 클릭하면 재생)',560),('size','크기',210),('length','길이',90)):self.table.heading(c,text=t,anchor='w');self.table.column(c,width=n,anchor='w')
+  # 정렬하면 붙이는 순서도 함께 바뀝니다.
+  i=self.infos;self.sorter=Sorter(self.table,{'#0':lambda f:natural(Path(f).name),'size':lambda f:(i[f][0]*i[f][1],float(i[f][2])),'length':lambda f:i[f][3]/i[f][2]},self.sort)
   t=self.table;t.bind('<ButtonPress-1>',self.press);t.bind('<B1-Motion>',self.pull);t.bind('<ButtonRelease-1>',lambda e:setattr(self,'drag',None));t.bind('<Double-1>',self.watch);t.bind('<Delete>',lambda e:self.drop())
   row=self.row();self.tools=[small(row,x,fn) for x,fn in (('쇼츠 파일 추가',self.more),('▲ 위로',lambda:self.shift(-1)),('▼ 아래로',lambda:self.shift(1)),('목록에서 빼기',self.drop))]
   for b in self.tools:b.pack(side='left',padx=(0,6))
@@ -63,16 +65,23 @@ class Stitch:
      self.pics[f]=tk.PhotoImage(master=self.w,data=cv.imencode('.png',img)[1].tobytes());self.infos[f]=i
     self.files.append(f);new.append(f)
    except ValueError:bad.append(Path(f).name)
+  if new:self.sorter.clear()   # 새 영상은 맨 뒤에 붙습니다
   self.fill()
   if new:self.table.selection_set(new);self.table.see(new[-1])
   self.note.set('읽을 수 없어 뺐습니다: '+', '.join(bad) if bad else '')
+ def sort(self,files):
+  """제목을 눌러 정한 순서. 붙이는 중에는 바꾸지 않습니다."""
+  if self.running:return False
+  self.files=list(files);self.fill()
+  if files:self.note.set('정렬한 순서대로 붙입니다. 끌어서 다시 바꿀 수 있습니다.')
+  return True
  def chosen(self):return [f for f in self.files if f in self.table.selection()]
  def shift(self,d):
   """선택한 영상들을 한 칸 옮깁니다. 여러 개이면 서로의 순서는 그대로입니다."""
   if self.running:return
   pick=set(self.chosen());f=self.files
   for n in (range(len(f)) if d<0 else range(len(f)-1,-1,-1)):
-   if f[n] in pick and 0<=n+d<len(f) and f[n+d] not in pick:f[n],f[n+d]=f[n+d],f[n]
+   if f[n] in pick and 0<=n+d<len(f) and f[n+d] not in pick:f[n],f[n+d]=f[n+d],f[n];self.sorter.clear()
   self.fill()
   if pick:self.table.see(next(x for x in (f if d<0 else f[::-1]) if x in pick))
  def drop(self):
@@ -86,7 +95,7 @@ class Stitch:
   if e.y<30:self.table.yview_scroll(-1,'units')
   elif e.y>h-10:self.table.yview_scroll(1,'units')
   to=self.table.identify_row(max(30,min(e.y,h-10)))
-  if to and to!=self.drag:n=self.files.index(to);self.files.remove(self.drag);self.files.insert(n,self.drag);self.fill()
+  if to and to!=self.drag:n=self.files.index(to);self.files.remove(self.drag);self.files.insert(n,self.drag);self.sorter.clear();self.fill()
   return 'break'
  def watch(self,e):
   f=self.table.identify_row(e.y)

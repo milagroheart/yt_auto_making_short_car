@@ -32,7 +32,7 @@ class Editor:
     self.width,self.height=dims(app.var['ratio'].get(),int(app.var['resolution'].get()))
     factor=min(385/self.width,510/self.height)
     self.pw,self.ph=round(self.width*factor),round(self.height*factor)
-    self.duration=int(app.var['duration'].get()) if app.var['duration'].get().isdigit() and len(app.var['duration'].get())<=2 else 20
+    self.duration=int(app.var['duration'].get()) if app.var['duration'].get().isdigit() and len(app.var['duration'].get())<=3 else 20   # 600초까지
     src=app.frame_image
     self.bg=fit(src,self.width,self.height,app.var['fit'].get()) if src is not None else np.full((self.height,self.width,3),(55,47,39),np.uint8)
     self.bg=cv.resize(self.bg,(self.pw,self.ph),interpolation=cv.INTER_AREA)
@@ -60,7 +60,7 @@ class Editor:
     a=row();btn(a,'적용',self.save,True);btn(a,'취소',self.close)
     for key,var in v.items():var.trace_add('write',lambda *args,k=key:self.changed(k))
     w.protocol('WM_DELETE_WINDOW',self.close);w.bind('<Escape>',lambda e:self.close())
-    self.start=time.monotonic();self.render();w.deiconify();center(w,app.r);w.grab_set()
+    self.start=time.monotonic();self.render();center(w,app.r);w.grab_set()
  def reset(self):
     for k,value in DEFAULT.items():self.vars[k].set(value)
     self.vars['enabled'].set(True)

@@ -9,10 +9,11 @@ import equalizer,local_song
 from song import FIELDS,background,chop_voice,sound_name,effective,normalize_song
 from song_ui import Lyrics
 from translate import korean
-from music import APP,DB,MODES,decode,vault,writeaudio
+from music import SHORTEST,LONGEST,APP,DB,MODES,decode,vault,writeaudio
 from engine import new_label
 from tracks import MUSIC
 from library_ui import center
+from main_ui import Sorter
 from mix_voice import soundtrack
 BG='#101317';P='#1b2027';T='#f3f5f7';M='#b5c0cd';A='#a6f4a1';B='#303946'
 F=('맑은 고딕',11)
@@ -40,6 +41,7 @@ class LocalSong:
     sty=ttk.Style(w);sty.configure('Compare.Treeview',font=F,rowheight=28);sty.configure('Compare.Treeview.Heading',font=F)
     self.table=t=ttk.Treeview(w,style='Compare.Treeview',columns=('when','kind','style','words'),show='headings',height=6,selectmode='browse')
     for k,text,size in (('when','만든 때',120),('kind','종류',110),('style','장르',180),('words','가사',380)):t.heading(k,text=text);t.column(k,width=size,anchor='w')
+    self.sorter=Sorter(t,dict(when=lambda i:self.rows[i][2].stat().st_mtime if self.rows[i][2].is_file() else 0))   # 화면에는 연도가 없어 파일 시각으로 비교
     t.pack(fill='x');t.bind('<Double-1>',lambda e:self.play())
     bar=row();self.hear=button(bar,'▶ 듣기',self.play);button(bar,'영상에 쓰기',self.use,True);label(bar,'고른 노래를 추가 비용 없이 그대로 씁니다.')
     label(row(),'03   마음에 드는 노래를 ElevenLabs로 넘기기 (유료)',A)
@@ -79,7 +81,7 @@ class LocalSong:
     a=self.app
     try:o=a.job()
     except ValueError:self.status.set('메인 화면의 길이와 BPM은 정수로 입력하세요.');return
-    if not (5<=o['duration']<=90 and 70<=o['bpm']<=200):self.status.set('메인 화면에서 길이는 5~90초, BPM은 70~200으로 설정하세요.');return
+    if not (SHORTEST<=o['duration']<=LONGEST and 70<=o['bpm']<=200):self.status.set(f'메인 화면에서 길이는 {SHORTEST}~{LONGEST}초, BPM은 70~200으로 설정하세요.');return
     o['song']=effective(dict(a.vocals,enabled=True,arrangement='새 노래'));return o
 
  # ---- work in the background
@@ -127,6 +129,7 @@ class LocalSong:
     for song,o,paid in local_song.takes(MUSIC)[:30]:
         for path,kind in ((paid,'ElevenLabs'),(song,'로컬 AI')):
             if path:self.rows[self.table.insert('','end',values=(time.strftime('%m-%d %H:%M',time.localtime(path.stat().st_mtime)),kind,o['style'],('배경음악  ·  넣을 소리 '+sound_name(o)+'  ·  분위기 '+o['song']['mood'] if background(o['song']) else ' / '.join(o['song']['lyrics'].split('\n'))[:60])))]=(song,o,path)
+    self.sorter.again()
     first=next((i for i,r in self.rows.items() if pick and r[2]==Path(pick)),next(iter(self.rows),None))
     if first:self.table.selection_set(first);self.table.see(first)
  def chosen(self):

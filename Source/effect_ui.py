@@ -147,7 +147,6 @@ def show(app):
     load()
 
     # 메인 창 중앙에 배치 (창이 완전히 생성된 후)
-    w.update_idletasks()
     center(w,app.r)
     w.grab_set()
     return w

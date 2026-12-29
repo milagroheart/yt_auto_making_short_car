@@ -5,7 +5,7 @@
 
 ## 1. 한눈에 보기
 
-- **무엇**: 자동차 영상을 넣으면 음악 박자에 맞춰 유튜브·틱톡용 세로 쇼츠(9:16 MP4)를 만드는 Windows 프로그램입니다. 자동 업로드 기능은 없습니다.
+- **무엇**: 자동차 영상을 넣으면 음악 박자에 맞춰 유튜브·틱톡용 세로 쇼츠(9:16 MP4)를 만드는 Windows 프로그램입니다. 유튜브 업로드와 예약은 v1.2.8부터 있고, 틱톡은 문구만 복사합니다.
 - **구성**: Python 3.12, Tkinter 화면, OpenCV와 numpy, FFmpeg, PyInstaller. 화면 글자는 한국어입니다.
 - **소스**: `D:\Working\Claude\BeatCut-Library\Source`
 - **빌드**: BeatCut을 닫고 `Build_BeatCut_Claude.bat` 실행. 결과는 `dist\BeatCut\BeatCut.exe`입니다.
@@ -43,6 +43,7 @@
 | 비슷한 장면 잇기와 관계로 효과 고르기(12월 28일 추가) | `relation.py`(장면 측정, 비교 `compare`, 순서 `link`, 전환 `joins`, 박자 효과 `accents`), `spin.py`(회전 매치 컷), `cube.py`(좌우 · 위아래 회전), `orbit.py`(차 주위 돌기), `engine.py`의 `turned`와 `rolled`. 차의 각도는 `relation.view`가 차량 부품 모델로 어림하고 `relation.circle`이 순서를 만듭니다. 각도 범위는 TEST03 약 229도, TEST05 약 205도, TEST06 약 214도, 자동차 영상 00 약 237도였습니다. 장면 연결의 선택지는 `relation.WAYS`입니다. 사용자가 AI 자동 완성에 회전이 많으면 정신없다고 해서 AI가 판단에서는 회전을 빼고, 회전을 골라도 `ROW`, `REST`로 줄였습니다. 편집에서는 `timeline_ui.py`의 `turn_menu`로 고릅니다. 닮음 기준은 `ALIKE`입니다. 측정값은 `.cache\relations.json`에 남습니다. 리눅스에서 TEST06의 영상으로 확인했습니다. 결과가 마음에 드는지는 답이 없습니다. |
 | 10단 이퀄라이저(12월 28일 추가) | `equalizer.py`(계산, 기본 설정 `PRESETS`), `eq_ui.py`(창). 설정은 `app.eq`이고 프로젝트에 저장됩니다. `engine.finish_audio`에서 적용하므로 미리보기와 출력이 같습니다. 리눅스에서 주파수별 수치와 완성 영상까지 확인했습니다. 소리가 마음에 드는지는 사용자의 의견이 필요합니다. |
 | 로컬 AI 보컬 노래(12월 28일 추가) | `local_song.py`(설치 `FILES`, 요청 `request`, 만들기 `make`), `local_song_ui.py`(창). 가사와 목소리는 `song_ui.py`에서만 정하고 이 창은 보여 주기만 합니다(사용자 요청). 보컬 노래와 배경음악은 `vocals['kind']`로 나누며, 실제로 쓸 설정은 항상 `song.effective`로 얻습니다. 배경음악의 가사 없는 목소리는 `chop`이고 로컬에는 `song.humming`이 음절을 만들어 보냅니다. 넣을 소리(목소리 · 동물 · 새로운 소리)의 목록과 영어 설명은 `sounds.py`에 있습니다. 동물과 새로운 소리는 음절 대신 `song.stages`의 구간 이름으로 보내고, 섞은 조합은 `vocals["recipe"]`에 저장합니다. 여성 · 남성 · 남녀 외의 소리는 ElevenLabs에서 항상 music_v2_5를 씁니다. 실제 소리는 아직 들어 보지 않았습니다. ACE-Step 1.5를 acestep.cpp(Vulkan)로 실행합니다. 순서는 `vocals['first']`이고 `BeatCut.local_first`가 유료 요청 전에 창을 엽니다. 넘길 때는 `music.upload`로 올리고 `song.guided`가 구간마다 `conditioning_ref`를 붙입니다. 사용자 PC에서 20초 곡이 1분 안에 만들어졌지만 첫 곡은 반주만 나왔습니다. 그래서 보컬 설명을 맨 앞에 두고 `use_cot_caption`을 껐습니다. 이 수정의 결과는 아직 모릅니다. 보낸 내용과 실행 기록은 `BeatCut-AI\song-last-run.txt`, 실패 기록은 `song-last-error.txt`입니다. ElevenLabs로 넘기기는 가짜 응답으로만 시험했습니다. 제작자가 실행 파일을 같은 주소에서 바꾸면 설치 검사에 걸리므로 `FILES`의 크기와 해시를 새로 적어야 합니다. |
+| 90초가 넘는 영상(v1.2.4) | 리눅스에서 600초 영상을 240p, 24fps로 끝까지 만들었고 720컷 타임라인 편집과 AI 자동 완성(추가 장면 없이)도 확인했습니다. 1080p 60fps로 걸리는 시간, ElevenLabs와 로컬 AI로 만드는 긴 노래, Windows에서의 창 위치는 확인하지 못했습니다. |
 | 번호판 문구(12월 27일 추가) | `plate.py`(찾기, 따라가기, 그리기), `plate_ui.py`(설정 줄), `engine.py`의 `plated`. 설정은 `tl['plate']`입니다. 모델은 공유 폴더의 `models/plate-yolov9t-640.onnx`(MIT)로 처음 쓸 때 받습니다. 리눅스에서 사진으로 만든 시험 영상만 확인했습니다. |
 | 타임라인 클립 여러 개 선택(12월 27일 추가) | `timeline_ui.py`의 `many`, `share`, `band`. `share`가 바꾼 항목만 다른 클립에 옮깁니다. 리눅스 시험만 통과했습니다. |
 | 영상 목록 두 번 클릭 재생 | `clip_player.py`. 리눅스 시험만 통과했습니다. |
@@ -57,7 +58,7 @@
 
 요청받은 일이 아니라 제안입니다. 사용자가 원할 때만 하세요.
 - 엔진 소리가 어색하다고 하면 실제 녹음으로 바꿉니다. 출처 표시가 필요 없는 CC0 녹음을 Freesound에서 확인해 두었습니다: 433584(시동과 가속), 432508(V8 공회전과 부웅), 213976(V8 공회전과 번아웃), 185152(V6 경주차), 185151(옛 경주차), 669622(미니 쿠퍼). 지난 작업 환경에서는 freesound.org가 막혀 내려받지 못했습니다. 사용자가 직접 받아 `BeatCut-Sounds` 폴더에 넣으면 프로그램 목록에 바로 나옵니다.
-- 유튜브·틱톡 자동 업로드. 처음에 이야기만 나왔고 만들지 않았습니다.
+- 틱톡 자동 업로드. 개인용 도구는 틱톡 심사를 받을 수 없어 만들지 않았습니다. 문구를 복사해 TikTok Studio에서 예약합니다.
 
 ## 5. 폴더
 
@@ -98,7 +99,14 @@
 | 영상 변환, 화질 보정 | `convert.py`, `convert_ui.py`, `quality.py`, `quality_ui.py` |
 | 링크 저장 | `link_save.py`, `link_ui.py` |
 | 완성한 쇼츠 이어 붙이기(v1.2.1) | `stitch.py`(형식 맞추기, 붙이기), `stitch_ui.py`(순서 정하는 창). 결과는 프로젝트의 `Exports\이어 붙인 영상` |
-| 업로드 문구 추천(v1.2.2) | `posting.py`(준비된 문구, 외부 AI 요청, 사이트별 길이 제한), `posting_ui.py`(창). 외부 AI의 실제 응답은 시험하지 않음. 사용자가 나중에 자동 업로드와 예약까지 넣자고 했음(아직 구현하지 않음) |
+| 음원 삭제 · 길이, 경과 시간(v1.2.7) | 음원 보관함은 `library_ui.py`의 `delete`, `show_lengths`(길이는 뒤에서 읽어 채움)와 `tracks.py`의 `seconds`, `users`(쓰는 프로젝트 찾기), `trash`(Windows 휴지통, 실제 Windows에서는 아직 확인 못 함). 경과 시간은 `BeatCut.py`의 `show_clock` |
+| 휠 계속 회전, 차 점프 전환(v1.2.6) | 휠은 `wheels.py`의 `ROLL`, `roll`(속도 `SPEED`, 방향은 차를 본 각도로 정한 `Track.way`). 점프는 `carjump.py`(`cut` 오려 내기, `path` 나는 길, `fly` 그리기, `land` 착지 흔들림과 `dust` 먼지)와 `engine.Composer.jump_car`. 사용자가 보내 준 영상처럼 다음 클립의 차가 지금 차 뒤에서 솟았다가 떨어지며 컷이 바뀜. 화면 끝에서 잘린 차는 그 끝에 붙여 띄우고, 좌우가 모두 잘리거나 밑이 잘린 차는 착지 효과만 나옴. 리눅스에서만 확인함 |
+| 바퀴 리듬 회전, 앞바퀴 조향(v1.2.5) | `wheels.py`. `boxed`가 바퀴를 찾고, `refine`이 휠 살의 되풀이(5~8)로 정면 모양을 맞추고, `Track`이 클립 끝까지 따라감. `spin`은 휠만 돌리고, `steer`는 앞바퀴를 꺾은 모습으로 그림. 움직임은 `swing`, 앞바퀴 고르기는 `fronts`(차를 본 각도를 모르면 가장 큰 바퀴), 최대 각도는 `TURN`과 `LOCK`. 연결은 `engine.Composer.wheeled`. 자동이 틀리면 비트 상자의 '바퀴 위치'로 직접 그리고 `shot['spot']`에 저장됨(`partcut.SPOTS`). 리눅스에서 사용자의 파란 차 영상으로 확인했지만, 부품 모델은 공개된 비슷한 모델로 대신했으므로 사용자 PC의 모델로는 확인이 필요함. 구르는 바퀴는 구분하지 않음 |
+| 여러 코어로 나누어 읽고 그리기(v1.2.3) | `frames.py`. `Reader`는 이어서 읽기, `each`는 분석을 영상마다 나누기, `ordered`는 출력을 구간마다 나누기(`engine.Composer.all_frames`). 일꾼 수는 코어 4개마다 하나, 최대 4이고 메모리가 부족하면 줄어듦. 부품 자동 점등이나 번호판 문구가 있으면 출력은 예전처럼 한 줄로 그림. 그리는 코드에 프레임 사이에 이어지는 값을 새로 넣으면 `Composer.twin`에서 따로 가지게 해야 함 |
+| 창 중앙 배치, 제목 눌러 정렬, 최대 600초(v1.2.4) | `library_ui.py`의 `center`(완성된 창을 화면 한가운데에 보여 줌)와 `place`(자리만 정함). 새 창은 내용을 다 만든 뒤 `center`를 부르고 그다음에 `grab_set`을 부름. 정렬은 `main_ui.Sorter`이고 메인 영상 목록과 이어 붙이기 목록은 실제 순서도 바뀜(`apply`). 길이 범위는 `music.SHORTEST`, `music.LONGEST` 한 곳에서 정함. 90초가 넘으면 무료 작곡은 75초 안팎의 반복 곡을 이어 붙이고(`music.compose`), ElevenLabs와 로컬 AI는 구간을 더 나눔(`song.parts`, `lyric_plan`, `chop_plan`). 편집 미리보기 화면은 90초 분량이 넘으면 임시 파일에 둠(`timeline_player.Store`) |
+| 업로드 문구 추천(v1.2.2) | `posting.py`(준비된 문구, 외부 AI 요청, 사이트별 길이 제한), `posting_ui.py`(창). 외부 AI의 실제 응답은 시험하지 않음. 유튜브 업로드는 아래 줄 |
+| 유튜브 업로드 · 예약(v1.2.8) | `youtube.py`(Google 로그인, 나누어 올리기, 올린 기록), `youtube_ui.py`(창), 업로드 문구 창의 단추에서 엶. 키는 사용자가 Google Cloud 개인 모드로 만든 데스크톱 앱 키이고 `BeatCut-Private\youtube.dpapi`에 암호화해 저장, 올린 기록은 `youtube-uploads.json`. 공개 방식은 꼭 보내야 함(비우면 전체 공개). 가짜 서버로만 시험했고 실제 로그인과 업로드, Windows 실행은 확인하지 못함. 설명서와 README에는 아직 없음 |
+| 차 이름 자동 인식(v1.2.9) | `carname.py`(사진 고르기, 모델 설치 `FILES`, 두 번 묻고 견주기 `verdict`), `posting_ui.py`의 `look`, `named`. 실행기는 `bin\llama-b13604-vulkan`의 `llama-mtmd-cli.exe`, 모델은 공유 폴더의 `models\Qwen3.5-9B`(약 6.6GB, 단추를 누르면 받음). 두 답이 같은 데까지만 이름으로 씀. 세부 등급은 자주 틀려서 묻지 않음(`ASK`). 리눅스에서 사용자가 만든 영상 8편으로 시험: 한 번 물었을 때 7편이 맞고 효과가 강한 노란 차(TEST07) 1편이 틀림. 두 번 물으면 BMW M2가 M2와 M4로 갈려 BMW까지만 채움. Windows와 그래픽카드에서는 아직 실행하지 않음. 실패 기록은 `BeatCut-AI\car-last-error.txt` |
 | 가사·보컬 | `song.py`, `song_ui.py`, `translate.py`, 추가 요청 예제 `phrases.py`, `voice_bank.py`, `voice_ui.py`, `mix_voice.py`, `lyric_archive.py` |
 | 프로젝트·설정·음원 보관함 | `projects.py`, `preferences.py`, `tracks.py`, `library_ui.py` |
 
@@ -106,7 +114,7 @@
 - `shared.py`(v1.1.0): SharedTools의 AI 파일을 프로그램 폴더 → 작업 폴더 → `E:/SharedTools` 순서로 찾습니다. AI 파일 경로를 새로 쓸 때는 `shared.find`, OpenCV 모델은 `shared.net`을 씁니다. v1.2.0부터 새로 내려받는 도구의 위치는 `shared.place(새 이름, 예전 위치, 설치 확인 파일)`로 정합니다(사용자 요청: 외부에서 받는 것은 모두 공유 폴더에). BeatCut의 임시 파일과 기록은 공유 폴더에 두지 않고 `quality.WORK`에 둡니다. 리눅스에서만 시험했고 E 드라이브가 없는 Windows PC에서는 확인하지 못했습니다.
 - `version.py`: 버전 번호와 날짜. 메인 화면, 창 제목, 설명서가 모두 이 값을 읽습니다. 기능을 바꾸면 끝자리만 하나씩 올리고 날짜를 고칩니다(사용자 요청, 12월 29일).
 - `move_tools.py`, `Move_To_SharedTools.bat`: 예전 위치의 도구를 공유 폴더로 한 번 옮깁니다. 리눅스에서만 시험했고 사용자 PC에서 실행했는지는 확인이 필요합니다.
-- `Manual\manual.html`: 설명서 본문. **사용자가 요청하기 전에는 고치지 않습니다**(12월 29일). v1.2.1의 쇼츠 이어 붙이기와 v1.2.2의 업로드 문구는 설명서와 README에 아직 없습니다. 요청을 받으면 해당 부분과 맨 끝의 버전 정보를 고치고 `Manual\make_manual.py`를 실행하면 새 PDF가 나옵니다(Chrome이나 Edge 필요). 화면이 바뀌면 `Manual\images`의 그림도 바꿉니다.
+- `Manual\manual.html`: 설명서 본문. **사용자가 요청하기 전에는 고치지 않습니다**(12월 29일). v1.2.1의 쇼츠 이어 붙이기와 v1.2.2의 업로드 문구, v1.2.3의 속도 개선, v1.2.4의 창 배치 · 정렬 · 600초, v1.2.5의 바퀴 효과, v1.2.6의 휠 계속 회전과 차 점프 전환, v1.2.7의 음원 삭제 · 길이와 경과 시간은 설명서와 README에 아직 없습니다. 요청을 받으면 해당 부분과 맨 끝의 버전 정보를 고치고 `Manual\make_manual.py`를 실행하면 새 PDF가 나옵니다(Chrome이나 Edge 필요). 화면이 바뀌면 `Manual\images`의 그림도 바꿉니다.
 - 설명서의 화면은 리눅스 시험 환경에서 찍었습니다. Windows에서 버전 표시와 `make_manual.py`, 새 PC 설치는 아직 확인하지 못했습니다.
 
 ## 7. 고칠 때 꼭 알아 둘 점

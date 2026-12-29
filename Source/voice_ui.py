@@ -2,6 +2,7 @@ import queue,threading,tkinter as tk
 from tkinter import ttk,messagebox as mb,filedialog as fd
 from pathlib import Path
 from library_ui import center
+from main_ui import Sorter
 import voice_bank as bank
 BG='#101317';P='#1b2027';T='#f3f5f7';M='#c0c8d0';A='#a6f4a1';B='#303946';F=('맑은 고딕',11)
 class Voices:
@@ -23,7 +24,7 @@ class Voices:
     for k,name,width in [('where','구분',105),('name','보컬 이름',280),('id','Voice ID',315)]:
         t.heading(k,text=name);t.column(k,width=width)
     scroll=ttk.Scrollbar(a,command=t.yview);scroll.pack(side='right',fill='y');t.configure(yscrollcommand=scroll.set);t.pack(fill='both',expand=True)
-    t.bind('<<TreeviewSelect>>',self.select)
+    self.sorter=Sorter(t);t.bind('<<TreeviewSelect>>',self.select)
     a=bar();label(a,'이름');tk.Entry(a,textvariable=self.name,font=F,width=20).pack(side='left',ipady=4)
     label(a,'Voice ID');tk.Entry(a,textvariable=self.vid,font=F,width=28).pack(side='left',ipady=4)
     btn(a,'저장 후 사용',self.use,True)
@@ -41,6 +42,7 @@ class Voices:
     self.tree.delete(*self.tree.get_children())
     for vid,name in {**self.cloud,**self.local}.items():
         self.tree.insert('',tk.END,iid=vid,values=('저장됨' if vid in self.local else '계정',name,vid))
+    self.sorter.again()
  def select(self,*_):
     if self.tree.selection():
         vid=self.tree.selection()[0];self.vid.set(vid);self.name.set(self.local.get(vid) or self.cloud.get(vid,''))

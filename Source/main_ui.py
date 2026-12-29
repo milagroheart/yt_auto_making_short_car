@@ -1,6 +1,8 @@
-"""Building blocks of the main window: choice buttons, a folding section and the video list with its shares."""
+"""Building blocks of the main window: choice buttons, a folding section, sorting by column titles and the video list with its shares."""
+import re
 import tkinter as tk
 from tkinter import ttk
+from music import SHORTEST,LONGEST
 
 BG='#101317';P='#1b2027';T='#f3f5f7';M='#aab5c1';A='#a6f4a1';B='#2c343e';ON='#24352b';F='맑은 고딕'
 WEIGHTS=[.5,1,2,3,4]   # how often a video is used compared with the others
@@ -29,7 +31,7 @@ class Length(tk.Frame):
   super().__init__(parent,bg=parent['bg']);self.choice=Choice(self,var,[(v,f'{v}초') for v in (15,20,30,60)]);self.choice.pack(side='left')
   tk.Label(self,text='직접',font=(F,13),bg=self['bg'],fg=M).pack(side='left',padx=(14,6))
   self.entry=tk.Entry(self,textvariable=var,width=4,justify='center',font=(F,15),bg=B,fg=T,insertbackground=T,bd=0);self.entry.pack(side='left',ipady=6)
-  tk.Label(self,text='초  (5~90)',font=(F,13),bg=self['bg'],fg=M).pack(side='left',padx=6)
+  tk.Label(self,text=f'초  ({SHORTEST}~{LONGEST})',font=(F,13),bg=self['bg'],fg=M).pack(side='left',padx=6)
 
 class Fold:
  """A button that opens and closes a section below it."""
@@ -82,6 +84,44 @@ class SideBar(tk.Canvas):
   if self.hold is None:return
   top,end=self.thumb();a,b=self.part;room=max(1,self.winfo_height()-(end-top));self.command('moveto',max(0,min(1,(e.y-self.hold)/room))*(1-(b-a)))
  def drop(self):self.hold=None;self.paint()
+
+def natural(value):
+ """정렬 기준. 글자 속의 숫자는 크기로 비교해서 2가 10보다 앞에 옵니다."""
+ return [(0,float(p),'') if p[0].isdigit() else (1,0,p) for p in re.split(r'(\d+(?:\.\d+)?)',str(value).casefold()) if p]
+
+class Sorter:
+ """목록의 제목을 누르면 그 칸으로 정렬하고, 다시 누르면 반대로 정렬합니다. ▲ 작은 것부터, ▼ 큰 것부터.
+ keys = {칸: 줄 이름을 받아 비교할 값을 주는 함수}. 없으면 보이는 글자로 비교합니다.
+ apply = 새 순서(줄 이름 목록)를 받는 함수. 줄의 순서가 자료의 순서인 목록에서 씁니다. 없으면 화면의 줄만 옮깁니다."""
+ TAG='BeatCutHeading'
+ def __init__(self,table,keys=None,apply=None):
+  self.table=table;self.keys=keys or {};self.apply=apply;self.col=None;self.down=False
+  cols=(['#0'] if 'tree' in str(table['show']) else [])+list(table['columns']);self.titles={c:table.heading(c,'text') for c in cols}
+  for c in cols:table.heading(c,command=lambda c=c:self.press(c))
+  # 제목을 빠르게 두 번 누르면 줄을 두 번 클릭한 동작(재생, 불러오기) 대신 정렬만 두 번 바뀝니다.
+  table.bindtags((self.TAG,)+table.bindtags());table.bind_class(self.TAG,'<Double-Button-1>',self.twice)
+ @staticmethod
+ def twice(e):
+  if e.widget.identify_region(e.x,e.y) in ('heading','separator'):e.widget.tk.call('ttk::treeview::Press',e.widget,e.x,e.y);return 'break'
+ def press(self,col):
+  down=not self.down if col==self.col else False
+  if self.order(col,down):self.col=col;self.down=down;self.mark()
+ def order(self,col,down):
+  t=self.table;key=self.keys.get(col) or (lambda i:natural(t.item(i,'text') if col=='#0' else t.set(i,col)))
+  rows=sorted(t.get_children(),key=key,reverse=down)
+  if self.apply:return self.apply(rows)   # False = 지금은 바꿀 수 없음
+  for n,i in enumerate(rows):t.move(i,'',n)
+  pick=t.selection()
+  if pick:t.see(pick[0])
+  return True
+ def again(self):
+  """목록을 다시 채운 뒤 고른 정렬을 유지합니다."""
+  if self.col is not None:self.order(self.col,self.down)
+ def clear(self):
+  """순서를 직접 바꾸었으므로 정렬 표시를 지웁니다."""
+  if self.col is not None:self.col=None;self.down=False;self.mark()
+ def mark(self):
+  for c,text in self.titles.items():self.table.heading(c,text=text+('  ▼' if self.down else '  ▲') if c==self.col else text)
 
 class ClipList(ttk.Treeview):
  """The videos with their shape and share. Rows are numbered from 0."""

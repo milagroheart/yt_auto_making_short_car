@@ -6,7 +6,7 @@ It runs on this PC and costs nothing. The numbers are kept, so every moment is m
 import json,math,os,threading
 import cv2 as cv
 import numpy as np
-import aefx,car_ai,carzoom,cube,drive,orbit,scenes,spin,timeline,warps
+import aefx,car_ai,carzoom,cube,drive,frames,orbit,scenes,spin,timeline,warps
 from tracks import BASE
 
 FILE=BASE/'.cache'/'relations.json';KEEP=6000   # moments remembered
@@ -50,21 +50,20 @@ def measure(f,g,secs,model):
         glow=round(float((gray>.82).mean()),3),color=[round(float(q),1) for q in lab[on if on.any() else np.ones_like(on)].mean(0)],
         layout=[round(float(q),2) for q in cv.resize(gray,(6,8),interpolation=cv.INTER_AREA).ravel()])
 
-def moment(path,k,info,shape,mode,check=lambda:None):
-    """Description of source frame k as it looks in the finished picture. shape = (width, height) and mode = how videos fill it."""
+def moment(path,k,info,shape,mode,check=lambda:None,video=None):
+    """Description of source frame k as it looks in the finished picture. shape = (width, height) and mode = how videos fill it. video = 이미 열어 둔 frames.Reader."""
     from engine import fit
     rate,count=info;k=int(max(0,min(count-1,k)));w=360;h=round(360*shape[1]/shape[0]);key=f'{scenes.key(path)}|{k}|{h}|{mode}'
     with _lock:
         if key in store():return store()[key]
-    check();model=carzoom.session(check);step=max(1,round(rate*.08));first=k if k+step<count else max(0,k-step);cap=cv.VideoCapture(str(path));pics=[]
+    check();model=carzoom.session(check);step=max(1,round(rate*.08));first=k if k+step<count else max(0,k-step);own=None if video else frames.Reader(path);video=video or own;pics=[]
     try:
-        cap.set(cv.CAP_PROP_POS_FRAMES,first);ok,p=cap.read()
-        if ok:
-            pics.append(p)
-            for _ in range(step-1):cap.grab()
-            ok,p=cap.read()
-            if ok:pics.append(p)
-    finally:cap.release()
+        p=video.get(first)
+        if p is not None:
+            pics.append(p);p=video.get(first+step)
+            if p is not None:pics.append(p)
+    finally:
+        if own:own.cap.release()
     if not pics:raise ValueError('프레임을 읽을 수 없습니다. '+os.path.basename(str(path)))
     pics=[fit(p,w,h,mode) for p in pics];secs=step/rate if len(pics)>1 else 0
     out=measure(pics[0],pics[-1],secs,model) if first==k else measure(pics[-1],pics[0],-secs,model)
@@ -148,11 +147,29 @@ def places(info):
     """Frames that stand for a whole video when a partner is looked for."""
     rate,count=info;n=min(count,int(np.clip(round(count/rate/.8),3,6)));return [int((k+.5)*count/n) for k in range(n)]
 
+def warm(spots,info,shape,mode,check=lambda:None,log=lambda n:None):
+    """필요한 순간들을 영상마다 앞에서부터 한 번에, 여러 영상을 동시에 재어 저장해 둡니다. spots = {영상: 프레임 번호들}.
+    뒤이어 moment를 부르면 저장한 값을 바로 씁니다. 읽지 못한 순간은 그때 원래 방식으로 처리됩니다."""
+    if carzoom.session(check) is None:return   # 모델이 없으면 결과를 저장하지 않으므로 미리 잴 수 없습니다
+    def work(row):
+        path,ks=row
+        with frames.Reader(path) as video:
+            for k in sorted(set(ks)):
+                try:moment(path,k,info(path),shape,mode,check,video)
+                except InterruptedError:raise
+                except (ValueError,OSError,cv.error):pass
+    try:
+        for n,_ in enumerate(frames.each(work,spots.items())):log(f'{n+1}/{len(spots)}')
+    except InterruptedError:save();raise
+
 def survey(files,info,shape,mode,log=lambda s:None,check=lambda:None):
     """Describe all videos. Returns {file: [(frame, moment)]}. A video that cannot be measured is left out."""
-    out={};files=list(dict.fromkeys(str(f) for f in files))
+    out={};files=list(dict.fromkeys(str(f) for f in files));spots={}
+    for p in files:
+        try:spots[p]=places(info(p))
+        except (ValueError,OSError,cv.error):pass
+    warm(spots,info,shape,mode,check,lambda s:log('장면 관계 분석 '+s))
     for n,p in enumerate(files):
-        log(f'장면 관계 분석 {n+1}/{len(files)}')
         try:out[p]=[(k,moment(p,k,info(p),shape,mode,check)) for k in places(info(p))]
         except InterruptedError:save();raise
         except (ValueError,OSError,cv.error):pass
@@ -241,6 +258,9 @@ def exact(tl,seen,info,shape,mode,check):
     def one(s,k):
         try:return moment(s['file'],k,info(s['file']),shape,mode,check)
         except (ValueError,OSError,cv.error):return nearest(seen[s['file']],k) if seen.get(s['file']) else PLAIN
+    spots={}
+    for s in tl['shots']:spots.setdefault(s['file'],[]).extend((s['start'],s['start']+s['frames']-1))
+    warm(spots,info,shape,mode,check)   # 여러 영상을 동시에 미리 잽니다
     for s in tl['shots']:
         a,b=s['start'],s['start']+s['frames']-1;out.append((one(s,a),nearest(seen[s['file']],(a+b)//2) if seen.get(s['file']) else PLAIN,one(s,b)))
     save();return out

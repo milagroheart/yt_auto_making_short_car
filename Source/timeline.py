@@ -17,6 +17,7 @@ import copy,wave
 from bisect import bisect_right
 import numpy as np
 import drive,effects,hyper,layers,partcut,plate,sfx,titles
+from music import SHORTEST,LONGEST
 
 KEYS=('names','power','powers','interval','mute','zoom','shake','curve','points','color')
 
@@ -49,7 +50,7 @@ def clean(d):
         if d['version']!=1:return None
         fps=int(d['fps']);duration=int(d['duration'])
         marks=[int(k) for k in d['marks']];beats=[float(b) for b in d['beats']]
-        if fps not in (24,30,60) or not 5<=duration<=90 or not beats or not np.isfinite(beats).all():return None
+        if fps not in (24,30,60) or not SHORTEST<=duration<=LONGEST or not beats or not np.isfinite(beats).all():return None
         if marks[0]!=0 or marks[-1]!=fps*duration or any(a>=b for a,b in zip(marks,marks[1:])):return None
         shots=[]
         for s in d['shots']:

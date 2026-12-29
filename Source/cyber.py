@@ -92,7 +92,7 @@ def write_song(dice,fast,bars):
 
 def compose(duration,beats,style,tune=None):
     tune=tuning.clean(tune);rough=tune['power']/50;sing=tune['melody']/50;bright=2**((tune['mood']-50)/50);wide_=tune['space']/50
-    beat=duration/beats;n=duration*RATE;bars=beats//4;step=beat/4;six=int(step*RATE)
+    beat=duration/beats;n=round(duration*RATE);bars=beats//4;step=beat/4;six=int(step*RATE)
     rng=np.random.default_rng(2077);parts=layout(bars);fast=style==STYLES[1]
     kick,snare,clap,hat,ride,metal=drums(rng)
     low,mid,arp,pad,lead,perc,fx=[Track(n) for _ in range(7)];duck=np.ones(n,np.float32)

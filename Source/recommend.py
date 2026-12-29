@@ -1,30 +1,31 @@
 from music import *
-import shared
+import shared,frames,threading
 def recommend(files,count=12,describe=False,ranked=False):
  # 프로그램 폴더를 먼저 찾습니다. 모델이 없으면 None이고 밝기와 움직임으로 고릅니다.
  model=shared.find('models/mobilenetv2-7.onnx');net=shared.net('models/mobilenetv2-7.onnx')
- motions=[];light=[];cars=[];hits=[]
- for p in files:
-  c=cv.VideoCapture(p)
-  try:
-   n=max(1,int(c.get(7)));fps=max(1,c.get(5))
+ lock=threading.Lock()   # OpenCV 모델은 한 번에 한 장씩만 처리할 수 있습니다
+ def look(p):
+  motions=[];light=[];cars=[];hits=[]
+  with frames.Reader(p) as video:   # 앞에서부터 이어서 읽음 (frames.py)
+   c=video.cap;n=max(1,int(c.get(7)));fps=max(1,c.get(5))
    for i in np.linspace(0,max(0,n-5),max(2,count//len(files)),dtype=int):
-    c.set(1,int(i));ok,f=c.read()
-    if not ok:continue
+    f=video.get(i)
+    if f is None:continue
     def gray(x):return cv.cvtColor(cv.resize(x,(128,72)),cv.COLOR_BGR2GRAY)
     g=gray(f);light.append(g.mean())
-    for _ in range(min(10,max(0,int(fps/10)-1))):c.grab()
-    ok,f2=c.read()
-    if ok:motions.append(cv.absdiff(g,gray(f2)).mean())
+    f2=video.get(i+min(10,max(0,int(fps/10)-1))+1)
+    if f2 is not None:motions.append(cv.absdiff(g,gray(f2)).mean())
     if net is None:continue
     h,w=f.shape[:2];r=min(h,w)//2
     a=cv.resize(f[h//2-r:h//2+r,w//2-r:w//2+r],(224,224))[:,:,::-1]
     a=(a/255-[.485,.456,.406])/[.229,.224,.225]
-    net.setInput(np.ascontiguousarray(a.transpose(2,0,1)[None],dtype='f'))
-    v=net.forward().flatten();v=np.exp(v-v.max());v/=v.sum()
+    with lock:net.setInput(np.ascontiguousarray(a.transpose(2,0,1)[None],dtype='f'));v=net.forward().flatten()
+    v=np.exp(v-v.max());v/=v.sum()
     cars.append(sum(v[j] for j in [407,436,468,511,609,627,654,656,661,675,705,717,734,751,779,817]))
     hits.append(int(v.argmax()))
-  finally:c.release()
+  return motions,light,cars,hits
+ # 영상 여러 개를 동시에 살펴보고, 결과는 영상 순서대로 모읍니다.
+ motions,light,cars,hits=([v for r in q for v in r] for q in zip(*frames.each(look,files))) if files else ([],[],[],[])
  if not light:raise ValueError('읽을 수 있는 영상이 없습니다.')
  speed=float(np.mean(motions or [0]));dark=np.mean(light)<100
  car=np.mean(cars or [0])>.12

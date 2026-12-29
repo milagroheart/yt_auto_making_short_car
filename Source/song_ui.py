@@ -5,9 +5,10 @@ from lyric_archive import Archive,record
 from pathlib import Path
 import time,queue,threading
 from song import FIELDS,MODELS,DEVICE,normalize_song,available,generate,lyric_prompt,intro
-from music import MODES,PRESETS
+from music import SHORTEST,LONGEST,MODES,PRESETS
 from tracks import BASE
 from library_ui import center
+from main_ui import Sorter
 from recommend import recommend
 BG='#101317';P='#1b2027';T='#f3f5f7';M='#b5c0cd';A='#a6f4a1';B='#303946'
 F=('맑은 고딕',11)
@@ -41,7 +42,7 @@ class Lyrics:
     self.table=t=ttk.Treeview(w,style='Compare.Treeview',columns=cols,show='headings',height=3,selectmode='browse')
     for k,text,size in zip(cols,['모델','실제 처리','그래픽카드','로딩 포함','생성 토큰/초'],[85,178,270,125,133]):
         t.heading(k,text=text);t.column(k,width=size,anchor='center')
-    t.pack(fill='x');t.bind('<Double-1>',self.pick)
+    self.sorter=Sorter(t);t.pack(fill='x');t.bind('<Double-1>',self.pick)
     label(row(),'비교 결과를 더블클릭하면 해당 가사를 불러옵니다. 아래에서 직접 입력하거나 수정하세요.')
     self.text=tk.Text(w,height=7,width=70,wrap='word',font=('맑은 고딕',12),bg=P,fg=T,insertbackground=T,undo=True,padx=10,pady=6)
     self.text.pack(fill='both',expand=True);self.text.insert('1.0',app.vocals['lyrics'])
@@ -107,7 +108,7 @@ class Lyrics:
         self.status.set('먼저 영상을 추가하거나 직접 주제를 선택하세요.');return
     try:
         d=int(self.app.var['duration'].get());b=int(self.app.var['bpm'].get())
-        if not (5<=d<=90 and 70<=b<=200):raise ValueError()
+        if not (SHORTEST<=d<=LONGEST and 70<=b<=200):raise ValueError()
     except ValueError:self.status.set('메인 화면의 길이와 BPM을 확인하세요.');return
     style=PRESETS[self.app.var['style'].get()][-1]
     self.v['method'].set('Qwen 작사');self.stop.clear();self.busy=True;self.started=time.perf_counter()
@@ -141,7 +142,7 @@ class Lyrics:
         elif event=='error':self.status.set(a)
         elif event=='result':
             n=a['model'];self.results[n]=a
-            self.table.insert('',tk.END,iid=n,values=(n,a['device'],a['gpu'] or '—',f"{a['seconds']:.2f}초",a['speed'] or '—'))
+            self.table.insert('',tk.END,iid=n,values=(n,a['device'],a['gpu'] or '—',f"{a['seconds']:.2f}초",a['speed'] or '—'));self.sorter.again()
             self.status.set('완료 · '+self.summary)
         elif event=='end':
             self.busy=False;self.elapsed.set(f'총 {time.perf_counter()-self.started:.2f}초')

@@ -7,12 +7,13 @@ import math
 from collections import OrderedDict
 import cv2 as cv
 import numpy as np
-import car_ai,parts,quality
+import car_ai,parts,quality,wheels
 from carzoom import settle,smear
 
 TAIL,WHEEL='후미등 전환','휠 전환'
 KINDS={TAIL:'후미등',WHEEL:'바퀴'}   # effect name -> part name in car_ai
 NAMES=tuple(KINDS)
+SPOTS={**KINDS,**{k:'바퀴' for k in wheels.NAMES}}   # 위치를 직접 그릴 수 있는 효과. 바퀴 효과는 전환이 아니라 이 클립의 바퀴입니다
 OUT=.34   # seconds before the cut
 INN=.1    # seconds the new scene stays a little blurred after the cut
 _found=OrderedDict()   # finished searches: (file, picture, part) -> outline or None
@@ -20,7 +21,7 @@ _found=OrderedDict()   # finished searches: (file, picture, part) -> outline or 
 def clean(x):
     """Checked places drawn by hand: {effect name: dict(start = picture they were drawn on, pts = outline 0 to 1)}."""
     out={}
-    for k in NAMES:
+    for k in SPOTS:
         r=x.get(k) if isinstance(x,dict) else None
         if isinstance(r,dict) and type(r.get('start'))==int and r['start']>=0:
             z=parts.clean([dict(pts=r.get('pts'))])
@@ -41,11 +42,11 @@ def search(path,start,name,f=None):
     key=str(path),start,name
     if key not in _found:
         f=picture(path,start) if f is None else f
-        best=max((p for _,_,p in car_ai.detect(f,[KINDS[name]])),key=lambda p:cv.contourArea(p.astype('f')),default=None)
+        best=max((p for _,_,p in car_ai.detect(f,[SPOTS[name]])),key=lambda p:cv.contourArea(p.astype('f')),default=None)
         if best is not None:
             h,w=f.shape[:2];hull=cv.convexHull((best*[w,h]).astype('f')).reshape(-1,2)
             inside=(best>.01).all() and (best<.99).all()
-            if name==WHEEL and inside and len(hull)>=5:
+            if SPOTS[name]=='바퀴' and inside and len(hull)>=5:
                 # A complete wheel becomes a clean oval. One cut off by the picture edge keeps its outline.
                 (x,y),(a,b),turn=cv.fitEllipse(hull);hull=cv.ellipse2Poly((round(x),round(y)),(round(a/2),round(b/2)),round(turn),0,360,6).astype('f')
             best=(hull/[w,h]).clip(0,1)
@@ -67,7 +68,7 @@ def outline(shot,name,f=None):
     """Outline in the first picture of a clip and how it was found: '직접', '자동' or '' for the middle of the picture."""
     spot=(shot.get('spot') or {}).get(name)
     if spot:return moved(shot['file'],spot,shot['start']),'직접'
-    try:p=search(shot['file'],shot['start'],name,f)
+    try:p=wheels.shown(shot,name,picture(shot['file'],shot['start']) if f is None else f) if name in wheels.NAMES else search(shot['file'],shot['start'],name,f)
     except (ValueError,ImportError,OSError):p=None   # no model on this PC
     return (p,'자동') if p is not None else (None,'')
 

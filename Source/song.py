@@ -74,8 +74,10 @@ def chop_plan(o,style,who):
     extra=o.get('extra','').strip()[:400]
     if extra:base.append(extra)
     voice=[f'{name} vocal chops','one short vocal sample sliced and repeated rhythmically','chopped vocal stabs locked to the beat','vocal hook starts immediately']
+    # 한 구간은 120초까지라서 긴 노래는 같은 구간을 여러 개로 나눕니다.
+    size=o['duration']*1000;count=1 if size<=90000 else -(-size//60000);edges=[size*k//count for k in range(count+1)];pieces=list(zip(edges,edges[1:]))
     return dict(model_id='music_v1',composition_plan=dict(positive_global_styles=base,negative_global_styles=['full lyrics','verses','storytelling singing','rap'],
-        sections=[dict(section_name='Hook',positive_local_styles=voice,negative_local_styles=['long sung sentences'],duration_ms=o['duration']*1000,lines=list(lines))]),respect_sections_durations=True)
+        sections=[dict(section_name='Hook',positive_local_styles=voice,negative_local_styles=['long sung sentences'],duration_ms=b-a,lines=list(lines)) for a,b in pieces]),respect_sections_durations=True)
 # Long wordless phrases. Each line answers the one before, so the tune keeps moving.
 PHRASES=[['(ooooh, ah-ah-aaah)','(na na na, oh-oh-ooooh)','(ooh-ah, na na naaa)','(ah-ah-ah, heeey, oooooh)'],
  ['(oh-oh-oh, eh-eh, ooooh)','(la la la, ah-ah-aaah)','(oh-eh-oh, la la laaa)','(eh-oh, ooooh, ah-aaah)'],
@@ -85,8 +87,12 @@ IDEAS=['glassy bell counter melody answering the lead','short filtered string sw
  'pitch-gliding lead that bends into each long note','plucked arpeggio weaving around the lead','wide choir pad lifting the final drop','muted guitar licks filling the gaps']
 KEYS=['A minor','C minor','D minor','E minor','F minor','F# minor','G minor','B minor']
 def parts(duration,bpm):
-    """Song sections as (name, milliseconds). Changes fall on a new bar and every part lasts at least three seconds."""
+    """Song sections as (name, milliseconds). Changes fall on a new bar and every part lasts at least three seconds.
+    90초가 넘으면 고조 · 드롭 · 쉬어 가기를 되풀이합니다. ElevenLabs는 한 구간 120초, 한 곡 30구간까지 받습니다."""
     rows=[('Drop',1)] if duration<9 else [('Intro',.3),('Drop',.7)] if duration<16 else [('Intro',.2),('Drop',.4),('Final Drop',.4)] if duration<28 else [('Intro',.14),('Build',.14),('Drop',.3),('Break',.14),('Final Drop',.28)]
+    if duration>90:
+        cycle=[('Build',.6),('Drop',1.4),('Break',.6)];rows=[('Intro',.6)]+cycle*max(1,round(duration/75))+[('Final Drop',1.2)]
+        total=sum(v for _,v in rows);rows=[(k,v/total) for k,v in rows]
     bar=240/bpm;edges=[0];done=0
     for k,(_,share) in enumerate(rows[:-1]):
         done+=share;at=round(duration*done/bar)*bar
@@ -149,11 +155,16 @@ def lyric_plan(o,s,style,lines,delay):
     """Song with verses and a chorus that comes back. One long section with few lines ended early and began again in the middle."""
     seconds=o['duration']-delay
     order=['Chorus'] if seconds<16 else ['Verse 1','Chorus'] if seconds<30 else ['Verse 1','Chorus','Verse 2','Final Chorus'] if seconds<50 else ['Verse 1','Chorus','Break','Verse 2','Final Chorus']
+    if seconds>90:
+        # 긴 노래는 절과 후렴을 되풀이합니다. 한 구간은 25초 안팎이고 맨 끝은 항상 마지막 후렴입니다.
+        order=[('Verse 1','Chorus','Break','Verse 2','Chorus','Break')[n%6] for n in range(min(28,round(seconds/25))-1)]
+        while order[-1]!='Break' and not order[-1].startswith('Verse'):order.pop()   # 후렴 바로 뒤에 마지막 후렴이 오지 않게
+        order.append('Final Chorus')
     share={'Break':.6,'Final Chorus':1.2};total=sum(share.get(n,1) for n in order);bar=240/o['bpm'];edges=[0.];done=0
     for name in order[:-1]:done+=share.get(name,1);edges.append(max(edges[-1]+3,round(seconds*done/total/bar)*bar))
     edges.append(seconds);edges=[round(1000*(e+delay)) for e in edges]
     # Every line is given once in order, only the chorus is sung again at the end.
-    names=[n for n in order if n in ('Verse 1','Chorus','Verse 2')];parts=dict(zip(names,(list(q) for q in split_lines(lines,len(names)))))
+    names=[n for n in ('Verse 1','Chorus','Verse 2') if n in order];parts=dict(zip(names,(list(q) for q in split_lines(lines,len(names)))))
     parts['Final Chorus']=parts['Chorus'] or lines
     voice=[VOICE[s['voice']]+' vocals',STYLE[s['sing']],LANG[s['language']]+' vocals']
     base=[p.strip() for p in style.split(',') if p.strip()]+[f"{o['bpm']} BPM, 4/4",'strong downbeat','polished modern production']

@@ -52,7 +52,8 @@ def tags(rows):
 def words(car,topic,genre,lang):
     """차 이름, 내용, 장르에서 만든 (해시태그, 태그). 앞에 있을수록 중요합니다."""
     english=next((e for k,e in MUSIC if genre and k in genre),'');topics=[t.strip() for t in re.split(r'[,·/\n]',topic) if t.strip()]
-    parts=car.split();known=[b for k,b in BRANDS.items() if k in car.casefold().split()] if lang==LANGS[0] else []
+    # Mercedes-AMG처럼 붙임표로 이어진 이름에서도 브랜드를 찾습니다.
+    parts=car.split();known=[b for k,b in BRANDS.items() if k in re.split(r'[\s-]+',car.casefold())] if lang==LANGS[0] else []
     ko=lang==LANGS[0]
     first=[car,parts[0] if len(parts)>1 else '']
     hash_=[*first,'자동차' if ko else 'cars',english or 'caredit',*[t for t in topics if len(t)<=15],'caredit','드림카' if ko else 'carsoftiktok','carlover']

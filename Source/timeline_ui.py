@@ -1,11 +1,12 @@
 """Timeline window. One lane per source video, one clip per cut, music and beats below."""
 import copy,queue,threading,wave
+from bisect import bisect_right
 import tkinter as tk
 from tkinter import ttk,messagebox as mb
 from pathlib import Path
 import cv2 as cv,numpy as np
 from PIL import Image,ImageTk
-import aefx,carzoom,cube,drive,effects,hyper,orbit,part_ui,partcut,plate,quality,relation,scenes,sfx,spin,spot_ui,timeline,titles,warps
+import aefx,carjump,carzoom,cube,drive,effects,hyper,orbit,part_ui,partcut,plate,quality,relation,scenes,sfx,spin,spot_ui,timeline,titles,warps,wheels
 from effect_picker import Board,Slider
 from range_ui import RangeBox
 from strip_ui import Strip
@@ -16,8 +17,9 @@ from title_ui import TitleBox,TitleLane
 from plate_ui import PlateBox
 from sfx_ui import Picker,SoundLane,Speaker
 from main_ui import SideBar
+from library_ui import place
 from ends_ui import Ends
-from timeline_player import Player,FPS,pack,photo
+from timeline_player import Player,Store,FPS,pack,photo
 from engine import Composer,read_info,dims,finish_audio,load_audio
 from music import RATE
 
@@ -36,15 +38,13 @@ class Timeline:
  def __init__(self,app):
   self.many={0}   # numbers of all selected clips. self.i is the main one, shown in the panel
   self.app=app;self.i=0;self.undo=[];self.info_cache={};self.thumbs={};self.thumb_pics={}
-  self.cache={};self.warm=None;self.warm_job=None;self.warm_sig=None;self.audio=self.levels=None;self.later=None;self.drag=None;self.scale_px=None;self.lane=52;self.refit=self.glow=None;self.closed=self.started=self.filling=False
+  self.cache=Store();self.warm=None;self.warm_job=None;self.warm_sig=None;self.audio=self.levels=None;self.later=None;self.drag=None;self.scale_px=None;self.lane=52;self.refit=self.glow=None;self.closed=self.started=self.filling=False
   self.peek=None   # frame of the title shown in the preview instead of the clip
   self.moving_gauge=None;self.speaker=Speaker();self.asked=None;self.results=queue.Queue();self.wanted=queue.Queue()
   w=self.w=tk.Toplevel(app.r);w.withdraw();w.title('BeatCut   /   타임라인 편집');w.configure(bg=BG,padx=14,pady=10)
   width=min(1480,w.winfo_screenwidth()-60);height=min(960,w.winfo_screenheight()-110)
-  # Centre on the main window without leaving the screen it is on.
-  x=app.r.winfo_rootx()+(app.r.winfo_width()-width)//2;y=max(10,app.r.winfo_rooty()+(app.r.winfo_height()-height)//2)
-  if 0<=app.r.winfo_rootx()<w.winfo_screenwidth():x=max(0,min(x,w.winfo_screenwidth()-width-16));y=min(y,max(10,w.winfo_screenheight()-height-80))
-  w.geometry(f'{width}x{height}+{x}+{y}');w.minsize(1100,700)
+  # 다른 창처럼 화면 한가운데에 둡니다. 아래에서 보통은 최대화합니다.
+  place(w,app.r,(width,height));w.minsize(1100,700)
   self.head=tk.StringVar();self.msg=tk.StringVar(value='클립을 끌면 순서가, 오른쪽 끝을 끌면 길이가 바뀝니다. 여러 개는 Ctrl+클릭이나 빈 곳을 끌어 선택하세요. 왼쪽 영상 이름을 두 번 누르면 선택한 클립이 그 영상으로 바뀝니다.')
   main=self.main=tk.Frame(w,bg=BG);main.pack(fill='both',expand=True)
   self.build_preview(main)
@@ -179,6 +179,7 @@ class Timeline:
   board=self.board=Board(p,self.names,self.powers,self.changed,self.drag_power,self.drop_power);board.pack(fill='x',pady=(3,6));self.build_parts(board.spare)
   self.gauge_btn=tk.Button(board.boxes['비트'],text='위치',command=self.gauge_menu,font=(F,10),bg=B,fg=T,relief='flat',padx=8,pady=0)   # shown while the gauge is on
   # Shown only while a tail light or wheel transition is on.
+  self.wheel_btn=tk.Button(board.boxes['비트'],text='바퀴 위치',command=self.place_wheel,font=(F,10),bg=B,fg=T,relief='flat',padx=8,pady=0)   # 바퀴 효과를 켰을 때만 보입니다
   self.spot_btn=tk.Button(board.boxes['전환'],text='위치 지정',command=self.place_part,font=(F,10),bg=B,fg=T,relief='flat',padx=8,pady=0)
   self.ranges=RangeBox(p,self);self.grade=GradeBox(p,self);self.words=TitleBox(p,self);self.plates=PlateBox(p,self)
   row=self.common=tk.Frame(p,bg=P);row.pack(fill='x')
@@ -233,7 +234,7 @@ class Timeline:
   m.tk_popup(self.turn_btn.winfo_rootx(),self.turn_btn.winfo_rooty()+self.turn_btn.winfo_height())
  def set_turn(self,name,shots):
   """Give clips this turn, or none. It takes the place of other transitions, because two at once would only be a muddle."""
-  o=self.job();gone={*relation.TURNS,*(('휩 팬',carzoom.NAME,*partcut.NAMES,warps.JUMP,*aefx.OUT) if name else ())};rows=[]
+  o=self.job();gone={*relation.TURNS,*(('휩 팬',carzoom.NAME,carjump.NAME,*partcut.NAMES,warps.JUMP,*aefx.OUT) if name else ())};rows=[]
   for s in shots:
    c=timeline.config(o,s);names=[k for k in c['names'] if k not in gone]+([name] if name else [])
    if set(names)!=set(c['names']):rows.append((s,timeline.override({**c,'names':names,'powers':{**c['powers'],**({name:c['powers'].get(name,80)} if name else {})}})))
@@ -599,6 +600,29 @@ class Timeline:
     b=timeline.cuts(self.tl)[self.i+1];fps=self.tl['fps'];self.play((max(0,b-fps),min(self.total,b+fps)))
   try:spot_ui.choose(self.w,shot,name,accept);self.msg.set('')
   except (ValueError,cv.error) as ex:self.msg.set(str(ex)[:120])
+ # ---- 바퀴 리듬 회전, 앞바퀴 조향
+ def wheel_names(self,shot=None):
+  """이 클립 전체나 구간에 켜 둔 바퀴 효과."""
+  shot=shot or self.shot;on=timeline.config(self.job(),shot)['names'];return [k for k in wheels.NAMES if k in on or any(r['name']==k for r in shot.get('ranges',[]))]
+ def show_wheel(self):
+  """비트 상자 오른쪽 아래의 바퀴 위치 단추."""
+  names=self.wheel_names()
+  if not names:self.wheel_btn.place_forget();return
+  self.wheel_btn.config(text='바퀴 위치 ●' if any(k in self.shot.get('spot',{}) for k in names) else '바퀴 위치');self.wheel_btn.place(relx=1,rely=1,anchor='se')
+ def place_wheel(self):
+  """움직일 바퀴를 직접 그립니다. 조향을 켰으면 앞바퀴를, 아니면 돌릴 바퀴를 정합니다."""
+  shot=self.shot;name=next((k for k in reversed(wheels.NAMES) if k in self.wheel_names()),None)
+  if not name:return
+  self.stop()
+  def accept(pts):
+   spot={k:v for k,v in shot.get('spot',{}).items() if k!=name}
+   if pts:spot[name]=dict(start=shot['start'],pts=pts)
+   def fn():
+    if spot:shot['spot']=spot
+    else:shot.pop('spot',None)
+   self.edit(fn)
+  try:spot_ui.choose(self.w,shot,name,accept)
+  except (ValueError,cv.error) as ex:self.msg.set(str(ex)[:120])
  def look_for_part(self):
   """Say in the background when the part is not found, so the user can mark it."""
   name,shot=self.part_cut()
@@ -662,7 +686,7 @@ class Timeline:
   for job in (self.later,self.refit,self.warm_job):
    if job:self.w.after_cancel(job)
   self.app.r.unbind('<FocusIn>',self.front)
-  self.w.after_cancel(self.polling);self.w.destroy();self.app.relabel()
+  self.w.after_cancel(self.polling);self.w.destroy();self.app.relabel();self.cache.close()
  def writing(self,e):
   """True while typing a title, when keys must not control the timeline."""
   return type(e.widget) is tk.Entry
@@ -713,7 +737,7 @@ class Timeline:
   self.lines.fill();self.words.refresh();n=len(self.tl.get('titles',[]))
   self.title_btn.config(text=f"제목 글자{f' {n}' if n else ''}  {'▲' if self.titled else '▼'}",bg=A if self.titled else B,fg=BG if self.titled else T)
   self.follow.config(state='normal' if any(self.tl['shots'][n]['effects'] is not None for n in self.many) else 'disabled')
-  self.look_for_part();self.show_gauge();self.times();self.draw();self.strip.look();self.strip.draw();self.show_selected();self.still_soon();self.warm_soon()
+  self.look_for_part();self.show_gauge();self.show_wheel();self.times();self.draw();self.strip.look();self.strip.draw();self.show_selected();self.still_soon();self.warm_soon()
  def times(self):
   s=self.shot;a,b=timeline.cuts(self.tl)[self.i:self.i+2];fps=self.tl['fps']
   self.title.set(f"클립 {self.i+1}{f' 외 {len(self.many)-1}개' if len(self.many)>1 else ''}   ·   {s['slots']}박   ·   {a/fps:.2f}~{b/fps:.2f}초")
@@ -764,6 +788,8 @@ class Timeline:
   except (ValueError,OSError,cv.error) as ex:self.image.config(image='',text='미리보기를 만들 수 없습니다.');self.msg.set(str(ex)[:120]);return
   if marked:
    s=self.tl['shots'][timeline.at(self.tl,spot)];marked=plate.track(s['file'],s['start'],s['frames'],wait=False) is None
+  # 바퀴도 뒤에서 찾고, 찾은 다음에 그립니다.
+  s=self.tl['shots'][timeline.at(self.tl,spot)];names=self.wheel_names(s);marked=marked or bool(names) and not wheels.ready(s,names)
   if look:
    self.show(self.guide(g) if self.titled else g)
    if marked:self.light_up(full,spot,self.titled)
@@ -783,7 +809,7 @@ class Timeline:
   # The gear in the gauge counts the clips.
   sig=[q+(f"gear{n%drive.GEARS}{tl.get('gauge')}" if drive.GAUGE in timeline.config(o,s)['names'] or any(r['name']==drive.GAUGE for r in s.get('ranges',[])) else '') for n,(q,s) in enumerate(zip(sig,tl['shots']))]
   # Whip pans, car zooms and part transitions also change the clip after them, and the last clip has none. All but the whip pan show the next clip too.
-  joins=[[effects.power(c,k) if k in c['names'] else 0 for k in ('휩 팬',carzoom.NAME,*partcut.NAMES,warps.JUMP,spin.NAME,orbit.NAME,*cube.NAMES,*aefx.OUT)] for c in (timeline.config(o,s) for s in tl['shots'])]
+  joins=[[effects.power(c,k) if k in c['names'] else 0 for k in ('휩 팬',carzoom.NAME,carjump.NAME,*partcut.NAMES,warps.JUMP,spin.NAME,orbit.NAME,*cube.NAMES,*aefx.OUT)] for c in (timeline.config(o,s) for s in tl['shots'])]
   own=sig;sig=[q+(sig[n+1] if any(joins[n][1:]) and n+1<len(sig) else '') for n,q in enumerate(sig)]
   # Turns are finished in the clip after them, so that clip also depends on the one before and on the direction.
   setup=[timeline.config(o,s) for s in tl['shots']];turns=[cube.way(setup,n) or spin.NAME in c['names'] or orbit.NAME in c['names'] for n,c in enumerate(setup)]
@@ -802,10 +828,10 @@ class Timeline:
   if what=='all':a=0
   spot=lambda j:j*fps//FPS
   steps=[j for j in range(tl['duration']*FPS) if a<=spot(j)<b]
-  sig=self.signatures(o,tl);key={j:sig[timeline.at(tl,spot(j))] for j in steps};cache=self.cache
+  sig=self.signatures(o,tl);cuts=timeline.cuts(tl);key={j:sig[max(0,min(len(sig)-1,bisect_right(cuts,spot(j))-1))] for j in steps};cache=self.cache
   def frame(j):
    hit=cache.get(j);return hit[1] if hit and hit[0]==key[j] else None
-  todo=[j for j in steps if frame(j) is None]
+  todo=[j for j in steps if cache.key(j)!=key[j]]
   def sound():
    return finish_audio(o,tl,self.mixed(tl))[steps[0]*RATE//FPS:(steps[-1]+1)*RATE//FPS]
   def render(check):
@@ -839,8 +865,12 @@ class Timeline:
   """Draw missing frames in the background while idle, so full playback starts sooner."""
   self.warm_job=None
   if self.player.event or self.drag:self.warm_soon();return
-  try:_,_,missing,_,render,sig=self.frames_for('all')
+  # 긴 영상은 선택한 클립부터 90초만 미리 그립니다. 전체를 재생하면 나머지는 그때 그립니다.
+  what='all';most=90*self.tl['fps']
+  if self.total>most:a=max(0,min(timeline.cuts(self.tl)[self.i],self.total-most));what=(a,a+most)
+  try:_,_,missing,_,render,sig=self.frames_for(what)
   except ValueError:return
+  sig=what,sig
   if not missing or self.warm and sig==self.warm_sig:return
   self.cool();ev=self.warm=threading.Event();self.warm_sig=sig
   def check():
@@ -914,7 +944,7 @@ class Timeline:
    for r in s.get('ranges',[]):c.create_line(a+2+r['a']*px,y+LANE-7,max(a+5+r['a']*px,a-2+effects.end(r,cuts[n+1]-cuts[n])*px),y+LANE-7,fill='#ffe27a',width=3)
    if s['effects'] is not None and b-a>(off+44 if tight else 14):
     c.create_text(a+off+24 if tight else a+off if b-a>off+14 else a+4,y+(LANE/2 if tight else 34),anchor='w',text='★'+(str(len(s['effects']['names'])) if b-a>off+24 else ''),font=(F,10,'bold'),fill='#ffe27a')
-  step=next((v for v in (.5,1,2,5,10,30) if v*fps*px>=46),30);t=0
+  step=next((v for v in (.5,1,2,5,10,30,60) if v*fps*px>=46),60);t=0   # 60: 10분 영상의 눈금
   while t<=tl['duration']:
    x=t*fps*px;self.ruler.create_line(x,18,x,RULER,fill=M);self.ruler.create_text(x+3,10,anchor='w',text=f'{t:g}초',font=(F,9),fill=M);t+=step
   self.lines.draw();self.bars.draw();self.noise.draw()

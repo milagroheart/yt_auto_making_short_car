@@ -11,7 +11,7 @@ from song import normalize_song
 import json,uuid
 from pathlib import Path
 from tracks import BASE
-from music import MODES,STYLES,SIZES
+from music import SHORTEST,LONGEST,MODES,STYLES,SIZES
 from sequence import MODES_ORDER
 
 FILE=BASE/'BeatCut-Private'/'settings.json'
@@ -41,7 +41,7 @@ def restore(a,d):
         elif k in ('shake','flash','loop') and type(v)==bool:a.var[k].set(v)
         elif k in ('out','music') and isinstance(v,str) :a.var[k].set(v)
         elif k in ('duration','bpm') and isinstance(v,str) and v.isdecimal() and len(v)<4:
-            lo,hi=(5,90) if k=='duration' else (70,200)
+            lo,hi=(SHORTEST,LONGEST) if k=='duration' else (70,200)
             if lo<=int(v)<=hi:a.var[k].set(v)
     for k,allowed in [('vol',[25,50,75,90,100]),('samples',[6,12,24])]:
         if audio.get(k) in allowed:getattr(a,k).set(audio[k])

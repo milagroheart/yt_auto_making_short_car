@@ -5,7 +5,7 @@ from pathlib import Path
 from tkinter import ttk,filedialog as fd,messagebox as mb
 import convert,quality
 from library_ui import center
-from main_ui import Choice,small,BG,P,T,M,A,F
+from main_ui import Choice,Sorter,natural,small,BG,P,T,M,A,F
 
 class Convert:
  def __init__(self,app):
@@ -16,6 +16,8 @@ class Convert:
   box=tk.Frame(w,bg=BG);box.pack(fill='both',expand=True,pady=(10,4));self.table=ttk.Treeview(box,columns=('now','to','state'),height=7,selectmode='extended',style='Conv.Treeview');bar=ttk.Scrollbar(box,command=self.table.yview);self.table.config(yscrollcommand=bar.set)
   bar.pack(side='right',fill='y');self.table.pack(side='left',fill='both',expand=True)
   for c,t,n in (('#0','영상 (Ctrl이나 Shift로 여러 개 선택)',320),('now','지금',190),('to','변환 뒤',265),('state','상태',115)):self.table.heading(c,text=t,anchor='w');self.table.column(c,width=n,anchor='w')
+  # 번호가 아니라 파일 이름으로, 크기는 화면 넓이로 비교합니다. 변환도 보이는 순서대로 합니다.
+  self.sorter=Sorter(self.table,{'#0':lambda k:natural(Path(self.files[int(k)]).name),'now':lambda k:(lambda i:(i[0]*i[1],float(i[2])) if i else (0,0))(self.info(self.files[int(k)]))})
   row=self.row();self.open_btn=small(row,'다른 파일 열기',self.more);self.open_btn.pack(side='left');small(row,'모두 선택',lambda:self.table.selection_set(self.table.get_children())).pack(side='left',padx=6)
   self.size=tk.StringVar(value='1080p');self.fps=tk.StringVar(value='60fps');self.clear=tk.StringVar(value='끄기');self.method=tk.StringVar(value=list(convert.METHODS)[1])
   self.choices=[]
@@ -67,7 +69,7 @@ class Convert:
   p=fd.askopenfilenames(parent=self.w,title='변환할 영상',filetypes=[('영상','*.mp4 *.mov *.mkv *.avi *.webm *.m4v'),('전체','*.*')])
   self.take(p)
  def take(self,p):
-  new=[str(x) for x in p if str(x) not in self.files];first=len(self.files);self.files+=new;self.fill()
+  new=[str(x) for x in p if str(x) not in self.files];first=len(self.files);self.files+=new;self.fill();self.sorter.again()
   if new:self.table.selection_set([str(k) for k in range(first,len(self.files))]);self.table.see(str(len(self.files)-1))
 
  # ---- work in the background

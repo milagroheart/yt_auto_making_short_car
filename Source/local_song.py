@@ -125,15 +125,15 @@ def request(o):
     return dict(base,caption=', '.join(c for c in caption if c),lyrics='\n\n'.join(text),vocal_language=CODES[s['language']])
 
 # ---- making it
-def call(args,folder,check):
-    """Run one program of acestep.cpp and return its messages. Raises ValueError with the last ones when it fails."""
+def call(args,folder,check,limit=30,note='song-last-error.txt'):
+    """Run one program of acestep.cpp and return its messages. Raises ValueError with the last ones when it fails. limit = 기다리는 최대 시간(분). note = 실패 기록의 파일 이름(차 이름 찾기 carname.py도 이 함수를 씁니다)."""
     p=sp.Popen([str(a) for a in args],cwd=folder,stdin=sp.DEVNULL,stdout=sp.PIPE,stderr=sp.STDOUT,creationflags=HIDE)
     log=[];reader=threading.Thread(target=lambda:log.extend(l.decode('utf8','replace') for l in p.stdout),daemon=True);reader.start()
-    end=time.monotonic()+1800
+    end=time.monotonic()+60*limit
     try:
         while p.poll() is None:
             check()
-            if time.monotonic()>end:raise ValueError('30분이 지나도 끝나지 않아 중지했습니다.')
+            if time.monotonic()>end:raise ValueError(f'{limit}분이 지나도 끝나지 않아 중지했습니다.')
             time.sleep(.1)
     finally:
         if p.poll() is None:p.kill();p.wait()
@@ -141,7 +141,7 @@ def call(args,folder,check):
     if p.returncode&0xffffffff==0xC0000135:raise ValueError('Microsoft Visual C++ 재배포 가능 패키지(x64)가 필요합니다. 설치한 뒤 다시 하세요.\nhttps://aka.ms/vs/17/release/vc_redist.x64.exe')
     if p.returncode:
         # All messages are kept for finding the cause, the window shows only the end.
-        try:(quality.WORK/'song-last-error.txt').write_text(''.join(log),'utf8')
+        try:(quality.WORK/note).write_text(''.join(log),'utf8')
         except OSError:pass
         raise ValueError(f'{Path(args[0]).stem} 실행 실패 ({p.returncode})\n'+' '.join(''.join(log[-4:]).split())[-250:])
     return ''.join(log)
@@ -152,12 +152,14 @@ def make(o,folder,name,say=lambda s:None,check=lambda:None):
     ask=request(o);folder=Path(folder);folder.mkdir(parents=True,exist_ok=True);quality.WORK.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='work-',dir=quality.WORK,ignore_cleanup_errors=True) as td:
         f=Path(td)/'request.json';f.write_text(json.dumps(ask,ensure_ascii=False),'utf8');models=HOME/'models'
-        say('1/2  멜로디와 노래 구상 중');log=call([tool('ace-lm'),'--models',models,'--request',f,'--max-seq','4096'],td,check)
+        # 90초가 넘는 노래는 오래 걸리고, 구상에 쓰는 기억 공간도 더 필요합니다 (1초에 5칸).
+        limit=30 if ask['duration']<=90 else 120;room='4096' if ask['duration']<=300 else '8192'
+        say('1/2  멜로디와 노래 구상 중');log=call([tool('ace-lm'),'--models',models,'--request',f,'--max-seq',room],td,check,limit)
         say('2/2  반주와 보컬 만드는 중');synth=[tool('ace-synth'),'--models',models,'--request',Path(td)/'request0.json']
-        try:log+=call(synth,td,check)
+        try:log+=call(synth,td,check,limit)
         except InterruptedError:raise
         # Usually the graphics memory was full: once more in smaller pieces.
-        except ValueError:say('2/2  그래픽 메모리를 적게 쓰는 방식으로 다시 만드는 중');log+=call(synth+['--vae-chunk','256'],td,check)
+        except ValueError:say('2/2  그래픽 메모리를 적게 쓰는 방식으로 다시 만드는 중');log+=call(synth+['--vae-chunk','256'],td,check,limit)
         made=next(Path(td).glob('request0*.mp3'),None)
         if not made or made.stat().st_size<10000:raise ValueError('노래 파일이 만들어지지 않았습니다.')
         # What the programs received and answered, for finding out why a song sounds wrong.

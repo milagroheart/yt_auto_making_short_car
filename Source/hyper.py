@@ -322,7 +322,7 @@ _pics=OrderedDict()
 def picture(path,w,h):
     """One picture of a film in the wanted size, its colours already multiplied by the transparency. None when it is missing."""
     key=path,w,h
-    if key in _pics:return _pics[key]
+    if (old:=_pics.get(key)) is not None:return old   # 한 번에 꺼냄: 다른 일꾼이 그사이 지울 수 있음
     try:x=cv.imdecode(np.frombuffer(Path(path).read_bytes(),np.uint8),cv.IMREAD_UNCHANGED)
     except (OSError,cv.error):x=None
     if x is not None:

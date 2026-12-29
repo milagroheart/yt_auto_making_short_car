@@ -6,6 +6,7 @@ from tkinter import ttk,filedialog as fd,messagebox as mb
 import cv2 as cv
 import quality
 from library_ui import center
+from main_ui import Sorter,natural
 
 BG='#101317';P='#1b2027';T='#f3f5f7';M='#aab5c1';A='#a6f4a1';B='#2c343e';F='맑은 고딕'
 
@@ -20,6 +21,7 @@ class Upscale:
   s.map('AI.Treeview',background=[('selected','#385444')],foreground=[('selected',T)])
   self.table.config(style='AI.Treeview')
   for c,t,n in (('#0','영상',420),('size','크기',250),('state','상태',190)):self.table.heading(c,text=t);self.table.column(c,width=n,anchor='w')
+  self.sorter=Sorter(self.table,{'#0':lambda k:natural(Path(self.files()[int(k)]).name),'size':lambda k:(lambda s:s[0]*s[1])(self.size(self.files()[int(k)]))})   # 번호가 아니라 이름과 화면 넓이로 비교
   self.table.pack(fill='both',expand=True,pady=6)
   box=tk.Frame(w,bg=P);box.pack(fill='x',pady=4)
   tk.Label(box,text='모델',font=(F,12),bg=P,fg=M).pack(side='left');self.model=tk.StringVar(value=next(iter(quality.MODELS)))
@@ -50,6 +52,7 @@ class Upscale:
   for n,f in enumerate(self.files()):
    w,h,_=self.size(f);to=quality.target(w,h) if w else None
    self.table.insert('','end',iid=str(n),text=f'{n+1:02}   {Path(f).name}',values=(f'{w}×{h}'+(f'  →  {to[0]}×{to[1]}' if to else ''),self.status(f)))
+  self.sorter.again()
   self.table.selection_set([k for k in keep if self.table.exists(k)])
   ready=quality.installed();self.state.set(f'AI 프로그램 설치됨  ·  {quality.HOME}' if ready else 'AI 프로그램이 설치되지 않았습니다.')
   usable=[k for k,m in quality.MODELS.items() if quality.has(m)] or list(quality.MODELS);self.models.config(values=usable)

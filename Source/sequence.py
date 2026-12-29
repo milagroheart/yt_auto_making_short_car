@@ -1,6 +1,6 @@
 """Beat aligned shot selection. Indices refer to rows, including duplicate imports."""
 from collections import Counter
-import random,scenes,shared
+import random,threading,scenes,shared,frames
 from music import Path,np,cv
 
 MODES_ORDER=['순차','랜덤','AI 자동']
@@ -10,13 +10,14 @@ def estimate(duration,bpm,step,fps,local):
     return 1+sum(.15*fps<round(i*duration*fps/beats)<(duration-.15)*fps
                  for i in range(step,int(np.ceil(beats)),step))
 
+_net=threading.Lock()   # OpenCV 모델은 한 번에 한 장씩만 처리할 수 있습니다
 def inspect_video(path,info,net,check):
     rate,n=info
-    cap=cv.VideoCapture(str(path));shots=[]
-    try:
+    shots=[]
+    with frames.Reader(path) as video:   # 앞에서부터 이어서 읽음 (frames.py)
         for pos in np.unique(np.linspace(0,n-1,min(12,max(3,round(n/rate))),dtype=int)):
-            check();cap.set(1,int(pos));ok,f=cap.read()
-            if not ok:continue
+            check();f=video.get(pos)
+            if f is None:continue
             small=cv.resize(f,(128,72),interpolation=cv.INTER_AREA)
             gray=cv.cvtColor(small,cv.COLOR_BGR2GRAY)
             signature=cv.resize(small,(16,12)).astype('f')/255
@@ -26,14 +27,11 @@ def inspect_video(path,info,net,check):
                 h,w=f.shape[:2];r=min(h,w)//2
                 rgb=cv.resize(f[h//2-r:h//2+r,w//2-r:w//2+r],(224,224))[:,:,::-1]
                 inp=(rgb/255-[.485,.456,.406])/[.229,.224,.225]
-                net.setInput(np.ascontiguousarray(inp.transpose(2,0,1)[None],dtype='f'))
-                v=net.forward().ravel()
+                with _net:net.setInput(np.ascontiguousarray(inp.transpose(2,0,1)[None],dtype='f'));v=net.forward().ravel().copy()
                 quality+=.30/np.exp(v-v.max()).sum()
-            for _ in range(max(0,int(rate*.1)-1)):cap.grab()
-            ok,g=cap.read()
-            motion=min(1,cv.absdiff(gray,cv.cvtColor(cv.resize(g,(128,72),interpolation=cv.INTER_AREA),cv.COLOR_BGR2GRAY)).mean()/40) if ok else 0
+            g=video.get(pos+max(0,int(rate*.1)-1)+1)
+            motion=min(1,cv.absdiff(gray,cv.cvtColor(cv.resize(g,(128,72),interpolation=cv.INTER_AREA),cv.COLOR_BGR2GRAY)).mean()/40) if g is not None else 0
             shots.append((int(pos),signature,quality,motion))
-    finally:cap.release()
     if not shots:raise ValueError('장면을 읽지 못했습니다. '+Path(path).name)
     return shots
 
@@ -52,12 +50,14 @@ def arrange(o,info,cuts,x,rate,log,check):
         net=shared.net('models/mobilenetv2-7.onnx')   # 프로그램 폴더를 먼저 찾습니다 (shared.py)
         if net is None:log('AI 모델 없음 · 선명도와 움직임으로 배치')
     if ai or avoid:
-        for j,p in enumerate(files):
-            check();log(f'장면 분석 {j+1}/{len(files)}')
-            if p not in bank:bank[p]=inspect_video(p,info[j],net,check)
+        # 영상 여러 개를 동시에 분석합니다 (frames.py).
+        rows=list(dict(zip(files,info)).items());log(f'장면 분석 0/{len(rows)}')
+        for j,(q,shots) in enumerate(zip(rows,frames.each(lambda q:inspect_video(*q,net,check),rows))):
+            check();log(f'장면 분석 {j+1}/{len(rows)}');bank[q[0]]=shots
     # Where a car can be seen in each video. Without the model the arrangement works as before.
     cars={}
     if o.get('cars',True):
+        scenes.warm(zip(files,info),check,lambda s:log('자동차 장면 찾기 '+s))   # 여러 영상을 동시에 찾아 두면 아래에서 바로 씁니다
         for j,p in enumerate(files):
             if p in cars:continue
             check();log(f'자동차 장면 찾기 {j+1}/{len(files)}')

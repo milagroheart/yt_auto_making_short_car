@@ -1,7 +1,7 @@
 """Preview playback for the timeline. Starts while later frames are still being drawn."""
 import tempfile,threading,time,winsound
 from pathlib import Path
-import cv2 as cv
+import cv2 as cv,numpy as np
 import tkinter as tk
 from music import APP,writeaudio
 
@@ -10,6 +10,32 @@ def pack(img):return cv.imencode('.jpg',img,[cv.IMWRITE_JPEG_QUALITY,88])[1]
 def photo(img,master):
  h,w=img.shape[:2]
  return tk.PhotoImage(data=b'P6 %d %d 255\n'%(w,h)+cv.cvtColor(img,cv.COLOR_BGR2RGB).tobytes(),master=master)
+
+class Store:
+ """그려 둔 미리보기 화면. dict처럼 쓰며 90초 분량까지는 메모리에, 그보다 많으면 임시 파일에 둡니다.
+ 10분을 모두 메모리에 두면 2GB 가까이 됩니다. 임시 파일은 창을 닫으면 없어집니다."""
+ def __init__(self,room=90*FPS):self.room=room;self.near={};self.far={};self.spots={};self.file=None;self.lock=threading.Lock()
+ def __setitem__(self,j,hit):
+  key,data=hit;data=bytes(data)
+  with self.lock:
+   if j in self.near or len(self.near)<self.room:self.near[j]=hit;return
+   if self.file is None:self.file=tempfile.TemporaryFile(prefix='beatcut-preview-')
+   # 다시 그린 화면이 예전 자리에 들어가면 그 자리를 다시 써서 파일이 계속 커지지 않게 합니다.
+   at,size=self.spots.get(j,(0,-1))
+   if len(data)>size:at=self.file.seek(0,2);size=len(data)*5//4;self.file.truncate(at+size);self.spots[j]=at,size
+   self.file.seek(at);self.file.write(data);self.far[j]=key,at,len(data)
+ def key(self,j):
+  """화면을 읽지 않고 그릴 때의 설정만 확인합니다. 없으면 None."""
+  with self.lock:hit=self.near.get(j) or self.far.get(j);return hit[0] if hit else None
+ def get(self,j):
+  with self.lock:
+   if j in self.near:return self.near[j]
+   if j not in self.far:return None
+   key,at,size=self.far[j];self.file.seek(at);return key,np.frombuffer(self.file.read(size),np.uint8)
+ def close(self):
+  with self.lock:
+   self.near={};self.far={};self.spots={};self.room=0
+   if self.file is not None:self.file.close();self.file=None
 
 class Player:
  def __init__(self,w,show,msg,moved,ended):

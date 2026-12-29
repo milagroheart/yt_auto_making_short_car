@@ -3,6 +3,7 @@ import tkinter as tk
 from tkinter import ttk
 import effects,timeline
 from effect_picker import Board,Slider
+from library_ui import center
 
 BG='#101317';P='#1b2027';T='#f3f5f7';M='#aab5c1';A='#a6f4a1';B='#2c343e';F='맑은 고딕'
 TOP=16;PAD=8;LINE=18   # ruler height and side margin of the strip
@@ -98,8 +99,8 @@ class RangeBox(tk.Frame):
   row=tk.Frame(d,bg=BG);row.pack(fill='x',pady=(10,0));tk.Label(row,text='지금 프레임부터 클립 끝까지 강도 0에서 100으로 들어갑니다.',font=(F,11),bg=BG,fg=M).pack(side='left',padx=4)
   b=self.button(row,'넣기',done);b.config(font=(F,12,'bold'),bg=A,fg=BG,padx=16);b.pack(side='right')
   self.button(row,'취소',close).pack(side='right',padx=6)
-  d.bind('<Return>',lambda e:done());d.bind('<Escape>',lambda e:close());d.protocol('WM_DELETE_WINDOW',close);d.update_idletasks()
-  d.geometry(f'+{self.winfo_rootx()+20}+{max(10,self.winfo_rooty()-d.winfo_reqheight()-6)}');d.grab_set();d.focus_set()
+  d.bind('<Return>',lambda e:done());d.bind('<Escape>',lambda e:close());d.protocol('WM_DELETE_WINDOW',close)
+  center(d,self.win.w);d.grab_set();d.focus_set()
  def add(self,*names):
   a=self.at if self.at<self.size-1 else 0;self.n=len(self.rows)
   new=[dict(name=k,a=a,b=None,p=100 if k in effects.NO_POWER else 0,q=100,beat=False) for k in names]

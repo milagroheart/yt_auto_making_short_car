@@ -1,12 +1,11 @@
 """Make a finished timeline longer at the front or the back with another video, or cut time off it.
-The whole video always lasts a whole number of seconds, 5 to 90. Cuts stay on the beat."""
+The whole video always lasts a whole number of seconds, SHORTEST to LONGEST of music.py. Cuts stay on the beat."""
 import copy,uuid
 from pathlib import Path
 import numpy as np
 import layers,timeline
-from music import RATE,decode,writeaudio
+from music import SHORTEST,LONGEST,RATE,decode,writeaudio
 
-SHORTEST,LONGEST=5,90
 KEYS=('marks','beats','duration','audio')   # what changes here besides the clips, for undo
 
 def track(tl,x):

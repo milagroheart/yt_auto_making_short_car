@@ -3,7 +3,7 @@ The results are kept on this PC, so every video is searched only once."""
 import json,os,threading
 import cv2 as cv
 import numpy as np
-import carzoom
+import carzoom,frames
 from tracks import BASE
 
 FILE=BASE/'.cache'/'scenes.json';KEEP=400   # videos remembered
@@ -42,12 +42,10 @@ def remember(path,scores):
 
 def pictures(path,info,check=lambda:None):
     """Yield (number, picture) for every place that can be read."""
-    cap=cv.VideoCapture(str(path))
-    try:
+    with frames.Reader(path) as video:   # 앞에서부터 이어서 읽음 (frames.py)
         for n,k in enumerate(places(info)):
-            check();cap.set(cv.CAP_PROP_POS_FRAMES,k);ok,f=cap.read()
-            if ok:yield n,f
-    finally:cap.release()
+            check();f=video.get(k)
+            if f is not None:yield n,f
 
 def search(path,info,check=lambda:None):
     """Scores 0 to 1 at places(info). None when the car model cannot be used."""
@@ -58,6 +56,16 @@ def search(path,info,check=lambda:None):
     out=[0.]*len(places(info))
     for n,f in pictures(path,info,check):out[n]=round(carzoom.score(f,model),3)
     remember(path,out);return out
+
+def warm(rows,check=lambda:None,log=lambda n:None):
+    """아직 찾지 않은 영상들을 동시에 찾아 저장해 둡니다. rows = (영상, 정보). 실패한 영상은 나중에 search가 다시 처리합니다."""
+    rows=[q for q in dict(rows).items() if not known(*q)]
+    if not rows or carzoom.session(check) is None:return
+    def work(q):
+        try:search(*q,check)
+        except InterruptedError:raise
+        except Exception:pass
+    for n,_ in enumerate(frames.each(work,rows)):log(f'{n+1}/{len(rows)}')
 
 def starts(scores,info,span,most=60):
     """First frames of parts of this length that show the car well, in order. Empty when no car was found.

@@ -3,6 +3,7 @@ import time,json,uuid,tkinter as tk
 from tkinter import ttk,filedialog as fd,messagebox as mb
 from tracks import BASE,MUSIC,folders
 from library_ui import center
+from main_ui import Sorter
 
 STORE=BASE/'BeatCut-Private'/'Lyrics'
 def record(text,model,kind,settings,stats=None):
@@ -50,7 +51,7 @@ class Archive:
     bar=tk.Frame(w,bg='#101317');bar.pack(fill='x')
     for name,fn in [('불러오기',self.load),('수정본 새로 저장',self.save),('TXT 가져오기',self.import_txt),('TXT 내보내기',self.export),('닫기',self.close)]:
         tk.Button(bar,text=name,command=fn,font=f,bg='#303946',fg='white',bd=0,padx=10,pady=6).pack(side='left',padx=4)
-    t.bind('<<TreeviewSelect>>',self.show);t.bind('<Double-1>',lambda _:self.load())
+    self.sorter=Sorter(t);t.bind('<<TreeviewSelect>>',self.show);t.bind('<Double-1>',lambda _:self.load())
     for v in (self.model,self.term):v.trace_add('write',self.filter)
     w.protocol('WM_DELETE_WINDOW',self.close);self.filter();center(w,editor.win);w.grab_set()
  def filter(self,*_):
@@ -58,7 +59,7 @@ class Archive:
     for i,a in enumerate(self.items):
         if self.model.get() not in ('전체',a['model']) or self.term.get().casefold() not in (a['text']+' '+a['topic']).casefold():continue
         self.tree.insert('',tk.END,iid=str(i),values=(time.strftime('%Y-%m-%d %H:%M:%S',time.localtime(a['stamp'])),a['model'],a['kind'],a['text'].split('\n')[0]))
-    ids=self.tree.get_children();self.note.set(f'{len(ids)}개 · 원본 유지')
+    self.sorter.again();ids=self.tree.get_children();self.note.set(f'{len(ids)}개 · 원본 유지')
     if ids:self.tree.selection_set(ids[0])
     self.show()
  def show(self,*_):

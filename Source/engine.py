@@ -4,8 +4,9 @@ from watermark import Mark
 from sequence import arrange
 from mix_voice import soundtrack
 import timeline
-import equalizer
-import hyper,layers,titles,quality,carzoom,plate,partcut,reveal,drive,warps,sfx,aefx,spin,cube,orbit,relation
+import equalizer,copy,frames as reading
+from bisect import bisect_right
+import hyper,layers,titles,quality,carzoom,carjump,plate,partcut,reveal,drive,warps,sfx,aefx,spin,cube,orbit,relation,wheels
 from music import *
 def read_info(path):
  v=cv.VideoCapture(str(path))
@@ -62,7 +63,7 @@ def plan(o,log=print,progress=lambda p:None,cancel=lambda:False,label=None):
  """Prepare the music and choose the cuts. Returns an editable timeline and its audio."""
  files=o['files'];fps=o['fps'];duration=o['duration'];mode=MODES.index(o['mode'])
  if not files:raise ValueError('영상을 추가하세요.')
- if not 5<=duration<=90 or not 70<=o['bpm']<=200:raise ValueError('길이는 5~90초, BPM은 70~200으로 설정하세요.')
+ if not SHORTEST<=duration<=LONGEST or not 70<=o['bpm']<=200:raise ValueError(f'길이는 {SHORTEST}~{LONGEST}초, BPM은 70~200으로 설정하세요.')
  if mode==1 and not Path(o['music']).is_file():raise ValueError('음악 파일을 선택하세요.')
  out=check_output(o);n=fps*duration
  info=[read_info(p) for p in files]
@@ -107,7 +108,7 @@ def finish_audio(o,tl,x):
 class Composer:
  """Draw output frames. The final render and the timeline preview both use this."""
  def __init__(self,o,tl,w,h,a=0,b=None,check=lambda:None,log=lambda s:None):
-  self.o=o;self.tl=tl;self.w=w;self.h=h;self.check=check;self.log=log;self.first=None;self.next=None;self.car=None;self.plates={};self.pairs={};self.past=None;self.told=set()
+  self.o=o;self.tl=tl;self.w=w;self.h=h;self.check=check;self.log=log;self.first=None;self.next=None;self.car=None;self.plates={};self.pairs={};self.past=None;self.told=set();self.rolling={};self.landed=self.below=None
   self.fps=tl['fps'];self.n=self.fps*tl['duration'];b=self.n if b is None else b
   self.cuts=timeline.cuts(tl);self.grid=timeline.beat_grid(tl['beats'],self.fps,self.n)
   used=self.grid[self.grid<self.n-.19*self.fps];self.lastbeat=used[-1] if len(used) else self.n-1
@@ -131,11 +132,14 @@ class Composer:
   """Motion blur and echoes need earlier frames. When drawing starts inside such a clip, draw a few first."""
   current=None
   for i in positions:
-   ci=timeline.at(self.tl,i)
+   ci=self.at(i)
    if ci!=current and (effects.trail(self.now(ci,i)) or self.echoing(ci)):
     step=max(1,round(self.fps/24))
     for k in range(max(self.cuts[ci],i-5*step),i,step):yield k,False
    current=ci;yield i,True
+ def at(self,i):
+  """프레임 i의 클립 번호. 컷이 수백 개인 긴 영상에서도 빠르게 찾습니다."""
+  return max(0,min(len(self.cuts)-2,bisect_right(self.cuts,i)-1))
  def now(self,ci,i):
   """Settings of clip ci at output frame i, with the effect ranges active there."""
   a,b=self.cuts[ci:ci+2];return effects.at_frame(self.configs[ci],i-a,b-a)
@@ -155,6 +159,30 @@ class Composer:
    if 'plate' not in self.told:self.told.add('plate');self.log(str(ex)+' 문구 없이 계속합니다.')
    return f
   return plate.draw(f,t.at(k,cfg['least']),cfg,t.shape,self.plates) if t and t.found else f
+ def wheeled(self,ci,i,f,k,now):
+  """원본 프레임 k에서 바퀴를 박자에 맞춰 돌리거나 꺾은 모습 (v1.2.5, wheels.py). 바퀴를 아직 찾지 않았고 o['quick']이면 그대로 둡니다."""
+  if not wheels.used(now):return f
+  s=self.tl['shots'][ci];cfg=self.configs[ci];a,b=self.cuts[ci:ci+2];size=b-a;h,w=f.shape[:2];ratio=(max if self.o['fit']=='중앙 크롭' else min)(self.w/w,self.h/h)*1.1
+  for name in wheels.NAMES:
+   if name not in now['names']:continue
+   t=self.rolling.get((ci,name))
+   if t is None:
+    try:t=wheels.track(s['file'],s['start'],s['frames'],wheels.place(s,name),self.check,not self.o.get('quick'))
+    except ValueError as ex:
+     if self.o.get('strict'):raise
+     if name not in self.told:self.told.add(name);self.log(str(ex)+' 바퀴 효과 없이 계속합니다.')
+     continue
+    if t is None:continue
+    self.rolling[ci,name]=t
+    if not (t.steered if name==wheels.STEER else t.wheels):self.log(f'클립 {ci+1} · '+('앞바퀴' if name==wheels.STEER else '바퀴')+"를 찾지 못했습니다. 비트 상자의 '바퀴 위치'에서 직접 정할 수 있습니다.")
+   # 구간으로 넣은 효과는 구간의 시작부터 움직이고, 구간이 끝나기 전에 원래 모습으로 돌아옵니다.
+   r=next((r for r in reversed(cfg.get('ranges',())) if r['name']==name and r['a']<=i-a<effects.end(r,size)),None)
+   u,v=(a+r['a'],a+effects.end(r,size)) if r else (a,b);p=effects.power(now,name)
+   def angle(j):
+    if name==wheels.ROLL:return t.way*wheels.roll(r['p'] if r else p,p,max(0,j-u),self.fps)
+    return wheels.swing(name,cfg,p,self.grid,j,u,v,self.fps)*(min(1,(v-j)/(.2*self.fps)) if v<b else 1)
+   f=wheels.draw(f,t,name,k,angle(i),angle(i-1),ratio)
+  return f
  def slide_in(self,g,ci,i):
   """Slices of the next scene, or a page turned over it. Like the other transitions it belongs to the clip before the cut."""
   name=next((k for k in aefx.OUT if k in self.configs[ci]['names']),None)
@@ -183,6 +211,27 @@ class Composer:
   if ci and name in self.configs[ci-1]['names']:
    edge=min(round(carzoom.INN*self.fps),half)
    if edge and i<a+edge:return carzoom.settle(g,1-(i-a)/edge,effects.power(self.configs[ci-1],name))
+  return g
+ def jump_car(self,g,ci,i):
+  """차 점프 전환 (carjump.py). 컷 앞의 클립에 저장되고, 다음 클립은 착지한 흔들림과 먼지로 시작합니다."""
+  name=carjump.NAME;a,b=self.cuts[ci],self.cuts[ci+1]
+  def shot(n):s=self.tl['shots'][n];return s['file'],s['start'],self.w,self.h,self.o['fit'],repr(self.configs[n].get('color'))
+  if ci and name in self.configs[ci-1]['names'] and i<a+min(round(carjump.INN*self.fps),round((b-a)*.6)):
+   if self.landed is None or self.landed[0]!=ci:self.landed=ci,carjump.cut(self.opening(ci)[0],shot(ci),self.check)
+   g=carjump.land(g,self.landed[1],(i-a)/self.fps,effects.power(self.configs[ci-1],name)*.01,ci)
+  if ci+1<len(self.configs) and name in self.configs[ci]['names']:
+   edge=min(round(carjump.OUT*self.fps),round((b-a)*.8))
+   if edge and i>=b-edge:
+    p=(i-(b-edge)+1)/(edge+1)
+    if self.next is None or self.next[0]!=(ci+1,name):
+     new=self.opening(ci+1)[0];mask=carjump.cut(new,shot(ci+1),self.check);self.next=(ci+1,name),new,mask
+     if mask is None:self.log(f'클립 {ci+2} · 차가 화면에서 많이 잘렸거나 찾지 못해 점프 없이 착지 효과만 넣습니다.')
+    new,mask=self.next[1:]
+    if mask is not None:
+     # 솟아오르는 동안에는 지금 차 뒤에 가려지도록 지금 차도 찾습니다.
+     start=(ci,b-edge);front=carjump.cut(g,(*shot(ci),i),self.check) if p<carjump.PEAK else None
+     if front is not None and (self.below is None or self.below[0]!=start):self.below=start,carjump.box(front),True
+     g=carjump.fly(g,new,mask,p,1/(edge+1),effects.power(self.configs[ci],name)*.01,front,self.below[1] if self.below and self.below[0]==start else None)
   return g
  def through_part(self,g,ci,i):
   """Tail light or wheel transition. It also belongs to the clip before the cut."""
@@ -270,7 +319,7 @@ class Composer:
    cap.set(cv.CAP_PROP_POS_FRAMES,k);ok,f=cap.read()
   finally:cap.release()
   if not ok:raise ValueError('프레임을 읽을 수 없습니다. '+Path(s['file']).name)
-  f=self.plated(s,f,k)
+  f=self.wheeled(ci,i,self.plated(s,f,k),k,self.now(ci,i))   # 전환에 보이는 첫 장면과 끝 장면의 바퀴도 이어지게
   beat=max(0,int(np.searchsorted(self.grid,i,side='right'))-1)
   g=corrected(f,self.w,self.h,self.o,ai);cfg=self.configs[ci];plain=dict(cfg,names=[]);dt=(i-self.grid[beat])/self.fps
   first=[k for k in reveal.NAMES if k in cfg['names']];clear=motion(g,plain,beat,dt,self.o)
@@ -285,6 +334,21 @@ class Composer:
  def age(self,ci,i):
   """Seconds since the clip began, and its length."""
   a,b=self.cuts[ci:ci+2];return dict(age=(i-a)/self.fps,length=(b-a)/self.fps)
+ def twin(self):
+  """같은 설정으로 다른 구간을 그리는 일꾼. 그리는 동안 바뀌는 값만 따로 가집니다."""
+  t=copy.copy(self);t.first=t.next=t.car=t.past=t.landed=t.below=None;t.plates={};t.pairs={};return t
+ def parts(self):
+  """따로 그려도 결과가 같은 구간의 시작과 끝. 어차피 원본 파일을 새로 여는 컷에서만 나눕니다."""
+  shots=self.tl['shots'];least=self.fps//2;rows=[0]
+  for k in range(1,len(shots)):
+   if self.key(shots[k])!=self.key(shots[k-1]) and self.cuts[k]-rows[-1]>=least:rows.append(self.cuts[k])
+  return list(zip(rows,rows[1:]+[self.n]))
+ def all_frames(self):
+  """완성 영상의 모든 프레임을 순서대로. 가능하면 여러 코어로 나누어 그립니다."""
+  parts=self.parts();count=min(reading.workers(),len(parts))
+  # 부품 자동 점등과 번호판 문구는 앞에서 그린 화면을 이어받으므로 한 줄로 그립니다.
+  if count<2 or any(t.auto for t in self.tracks.values()) or any(plate.active(self.tl,s['file']) for s in self.tl['shots']):return self.frames(range(self.n))
+  return reading.ordered(lambda p:self.twin().frames(range(*p)),parts,count,self.w*self.h*3)
  def frames(self,positions):
   o=self.o;fps=self.fps;n=self.n;grid=self.grid;w=self.w;h=self.h
   cap=None;source=None;current=-1;last=-1;f=frame=None
@@ -292,7 +356,7 @@ class Composer:
   try:
    for i,emit in self.with_lead_in(positions):
     self.check()
-    ci=timeline.at(self.tl,i)
+    ci=self.at(i)
     if ci!=current:
      shot=self.tl['shots'][ci];cfg=self.configs[ci];key=self.key(shot);current=ci;trail=None;echo=aefx.Echo() if self.echoing(ci) else None
      a,b=self.cuts[ci],self.cuts[ci+1];start,span=shot['start'],shot['frames']
@@ -315,7 +379,8 @@ class Composer:
     dt=(i-grid[beat])/fps
     if key in self.tracks:
      period=(grid[beat+1]-grid[beat])/fps if beat+1<len(grid) else 60/o['bpm']
-     g=corrected(self.tracks[key].light(f,k,cfg,beat,dt,period),w,h,o,ai)
+     g=corrected(self.wheeled(ci,i,self.tracks[key].light(f,k,cfg,beat,dt,period),k,now),w,h,o,ai)
+    elif wheels.used(now):g=corrected(self.wheeled(ci,i,f,k,now),w,h,o,ai)
     g=self.rushing(g,now,ci,i,beat,dt)
     g=motion(g,now,beat,dt,o,dict(i=i,t=i/fps,fps=fps,**self.whip(ci,i),**self.age(ci,i)))
     if effects.trail(now):
@@ -328,7 +393,7 @@ class Composer:
     if drive.GAUGE in now['names']:
      period=(grid[beat]-grid[beat-1])/fps if beat else 60/o['bpm']
      g=drive.gauge(g,drive.rpm(beat,dt,period),ci%drive.GEARS+1,effects.power(now,drive.GAUGE)*.01,self.tl.get('gauge'))
-    g=self.rolled(self.turned(self.slide_in(self.jump(self.through_part(self.zoom_car(g,ci,i),ci,i),ci,i),ci,i),ci,i),ci,i)
+    g=self.rolled(self.turned(self.slide_in(self.jump(self.through_part(self.jump_car(self.zoom_car(g,ci,i),ci,i),ci,i),ci,i),ci,i),ci,i),ci,i)
     if o['flash']:
      alpha=.93*math.exp(-((i-self.lastbeat)/(.067*fps))**2)
      if alpha>.001:g=cv.convertScaleAbs(g,alpha=1-alpha,beta=255*alpha)
@@ -376,15 +441,16 @@ def run(o,log=print,progress=lambda p:None,cancel=lambda:False,planned=lambda tl
   # style: 업로드 문구 추천(posting.py)이 읽는 장르. 내 음악이나 원래 소리이면 비워 둡니다.
   (tmp/'beats.json').write_text(json.dumps(dict(style=o.get('style','') if o['mode'] in (MODES[0],MODES[3]) else '',zones=o.get('zones',[]),order=o.get('order','순차'),shots=shots,estimated_bpm=tempo,beats=tl['beats'],cuts=cuts,fps=fps),indent=2))
   args=[FF,'-loglevel','error','-nostdin','-y','-f','rawvideo','-pix_fmt','bgr24','-s',f'{w}x{h}','-r',str(fps),'-i','pipe:0','-i',str(wav),'-map','0:v:0','-map','1:a:0','-vf','scale=out_color_matrix=bt709:out_range=tv,format=yuv420p','-c:v','libx264','-preset','veryfast','-threads','5','-crf','17','-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709','-c:a','aac','-b:a','192k','-movflags','+faststart',str(mp4)]
-  proc=sp.Popen(args,stdin=sp.PIPE,stderr=sp.PIPE,creationflags=HIDE)
+  proc=sp.Popen(args,stdin=sp.PIPE,stderr=sp.PIPE,creationflags=HIDE);drawn=art.all_frames()
   try:
-   for i,g in enumerate(art.frames(range(n))):
+   for i,g in enumerate(drawn):
     proc.stdin.write(g.tobytes())
     if i%max(1,fps//4)==0:progress(6+92*(i+1)/n)
    proc.stdin.close()
    if proc.wait()!=0:raise RuntimeError(proc.stderr.read().decode(errors='replace')[-400:])
   finally:
    if proc.poll() is None:proc.kill();proc.wait()
+   drawn.close()   # 취소하거나 실패해도 그리던 일꾼을 멈춥니다
   check();verify=cv.VideoCapture(str(mp4))
   ok=verify.isOpened() and int(verify.get(7))==n and abs(verify.get(5)-fps)<.01
   verify.release()

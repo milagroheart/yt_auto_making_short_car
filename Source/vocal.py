@@ -106,7 +106,7 @@ def cowbell(note,size):
 
 def compose(duration,beats,style,tune=None):
     tune=tuning.clean(tune);rough=tune['power']/50;much=tune['melody']/50;bright=2**((tune['mood']-50)/50);wide=tune['space']/50
-    beat=duration/beats;n=duration*RATE;bars=beats//4;step=beat/4;six=int(step*RATE);s=SONGS[style];number=STYLES.index(style)
+    beat=duration/beats;n=round(duration*RATE);bars=beats//4;step=beat/4;six=int(step*RATE);s=SONGS[style];number=STYLES.index(style)
     hook,order,key=read(s['hook']),s['chords'],s['key'];dice=tuning.dice(tune,80+number)
     if dice is not None:hook,order=write_song(dice);key+=int(dice.integers(-2,3))
     bells=[tuple(map(int,w.split(':'))) for w in s.get('bell','').split()];chop=s.get('chop',0)

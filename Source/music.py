@@ -9,6 +9,8 @@ FF=next((str(p) for p in (APP/'ffmpeg.exe',APP.parent/'ffmpeg.exe',Path('E:/Shar
 DB=Path('D:/Working/Codex/yt_automation/data/studio.db')
 HIDE=getattr(sp,'CREATE_NO_WINDOW',0)
 RATE=48000
+SHORTEST,LONGEST=5,600   # 만들 수 있는 영상 길이 (초). 화면과 검사가 모두 이 값을 씁니다
+PIECE=75                # 무료 작곡은 90초가 넘으면 이 길이(초) 안팎의 반복 곡을 이어 붙입니다
 # BPM, cut interval, zoom %, shake, ending flash, ElevenLabs description
 PRESETS={
  '다크 퐁크':(144,2,75,True,True,'dark Brazilian phonk, hard bass and metallic cowbells'),
@@ -60,14 +62,20 @@ def writeaudio(p,x):
  with wave.open(str(p),'wb') as w:
   w.setparams((2,2,RATE,0,'NONE',''));w.writeframes((np.clip(x,-.99,.99)*32767).astype('<i2').tobytes())
 def compose(duration,bpm,style,tune=None):
+ """무료 작곡. 90초가 넘으면 끝과 처음이 이어지는 짧은 곡을 만들어 반복합니다. 한 번에 만들면 10분에 메모리가 5GB쯤 필요합니다."""
+ if duration<=90:return compose_loop(duration,bpm,style,tune)
+ count=math.ceil(duration/PIECE);bars=max(1,round(duration*bpm/240/count));beats=4*bars*count
+ x,_=compose_loop(duration/count,bpm,style,tune,4*bars)
+ return np.resize(x,(duration*RATE,2)),np.arange(beats)*(duration/beats)
+def compose_loop(duration,bpm,style,tune=None,beats=None):
  tune=tuning.clean(tune);punch=.4+tune['power']*.012;sing=tune['melody']/50;dice=tuning.dice(tune,3)
  shift=0 if dice is None else int(dice.integers(-3,4))
  # 4박 단위로 길이에 맞춰 반복 경계에서도 같은 그루브가 이어지도록 합성
- beats=max(4,round(duration*bpm/240)*4);beat=duration/beats
+ beats=beats or max(4,round(duration*bpm/240)*4);beat=duration/beats
  if style in cyber.STYLES:return cyber.compose(duration,beats,style,tune),np.arange(beats)*beat
  if style in vocal.STYLES:return vocal.compose(duration,beats,style,tune),np.arange(beats)*beat
  if style in calm.STYLES:return calm.compose(duration,beats,style,tune),np.arange(beats)*beat
- n=duration*RATE
+ n=round(duration*RATE)
  rng=np.random.default_rng(47);out=np.zeros((n,2),'f')
  t=np.arange(int(1.4*RATE))/RATE
  def sin(p):return np.sin(np.pi*2*p)
@@ -203,7 +211,7 @@ def eleven(path,o):
  if o.get('guide'):body=guided(body,upload(o['guide'],key,urllib.request.build_opener(NoRedirect)),min(o['duration'],len(decode(o['guide'],o['duration']))/RATE))
  req=urllib.request.Request('https://api.elevenlabs.io/v1/music',data=json.dumps(body).encode(),headers={'xi-api-key':key,'Content-Type':'application/json'})
  try:
-  with urllib.request.build_opener(NoRedirect).open(req,timeout=180) as r:
+  with urllib.request.build_opener(NoRedirect).open(req,timeout=180 if o['duration']<=90 else 900) as r:   # 긴 노래는 만드는 시간도 깁니다
    if not r.headers.get('Content-Type','').startswith('audio/'):raise RuntimeError('음원 응답을 확인하세요.')
    audio=r.read()
    if not audio:raise RuntimeError('음원 데이터가 비어 있습니다. 재생성 전 계정 내역을 확인하세요.')
@@ -240,12 +248,13 @@ def fit_audio(a,n,loop):
  return x
 def analyze(x,bpm):
  a=x.mean(axis=1)[::3]; frames=np.lib.stride_tricks.sliding_window_view(a,800)[::160]
- f=np.abs(np.fft.rfft(frames*np.hanning(800)))[:,:200]
+ # 긴 음악도 메모리를 적게 쓰도록 나누어 계산합니다.
+ f=np.concatenate([np.abs(np.fft.rfft(frames[k:k+4000]*np.hanning(800))[:,:200]) for k in range(0,len(frames),4000)])
  def onset(v):
   d=np.maximum(0,np.diff(v,axis=0)).sum(1);return d/(np.std(d)+1e-8)
  s=onset(f[:,1:9])+.8*onset(np.log1p(f))
  if s.std()<.05:return np.arange(0,len(x)/RATE,60/bpm)
- ac=np.correlate(s-s.mean(),s-s.mean(),'full')[len(s)-1:]
+ v=s-s.mean();ac=np.array([v[:len(v)-i]@v[i:] for i in range(min(172,len(v)))])   # 아래에서 쓰는 간격만 계산 (10분 음악에서 수십 초 절약)
  lag=max(range(30,86),key=lambda i:ac[i]+.34*ac[i*2])
  # 소수 단위의 박자 간격과 시작 위치를 탐색해 장시간 오차를 줄인다.
  def best(p):
@@ -253,7 +262,8 @@ def analyze(x,bpm):
   w=np.bincount(loc.astype(int),weights=s,minlength=math.ceil(p))
   w=w+.7*(np.roll(w,1)+np.roll(w,-1))
   return float(w.max()*p),int(w.argmax())
- period=max(np.arange(lag-1.3,lag+1.31,.05),key=lambda p:best(p)[0])
+ # 음악이 길수록 작은 간격 오차도 크게 쌓이므로 더 촘촘하게 찾습니다.
+ period=max(np.arange(lag-1.3,lag+1.31,.05*min(1,9000/len(s))),key=lambda p:best(p)[0])
  phase=best(period)[1]
  peaks=[]
  for expected in np.arange(phase,len(s),period):

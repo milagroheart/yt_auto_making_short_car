@@ -8,7 +8,7 @@ import colorsys,random
 from pathlib import Path
 import cv2 as cv
 import numpy as np
-import aefx,carzoom,designs,drive,effects,director,hyper,orbit,partcut,relation,scenes,sfx,spin,timeline,warps
+import aefx,carzoom,designs,drive,effects,director,frames,hyper,orbit,partcut,relation,scenes,sfx,spin,timeline,warps
 import tune as tuning
 from engine import Composer,dims,fit,music_dir,new_label,plan,read_info
 from mix_voice import soundtrack
@@ -80,18 +80,24 @@ def decorate(tl,x,look,info,rows,turning=None,walks=()):
     return [k for k,_ in links if k]
 
 # ---- pictures for the extra scenes
-def frame(path,k,most=1400):
-    cap=cv.VideoCapture(str(path))
-    try:cap.set(cv.CAP_PROP_POS_FRAMES,int(k));ok,f=cap.read()
-    finally:cap.release()
-    if not ok:return None
+def frame(path,k,most=1400,video=None):
+    """video = 이미 열어 둔 frames.Reader. 없으면 여기서 엽니다."""
+    if video is None:
+        with frames.Reader(path) as video:return frame(path,k,most,video)
+    f=video.get(k)
+    if f is None:return None
     r=most/max(f.shape[:2]);return cv.resize(f,None,fx=r,fy=r,interpolation=cv.INTER_AREA) if r<1 else f
 
 def best_pictures(tl,info,count):
     """Sharp and well lit moments of the clips in use, from as many videos as possible."""
-    rows=[]
+    rows=[];spots={}
+    # 영상마다 앞에서부터 한 번에, 여러 영상을 동시에 읽습니다 (frames.py).
+    for s in tl['shots']:spots.setdefault(s['file'],set()).add(s['start']+s['frames']//2)
+    def work(q):
+        with frames.Reader(q[0]) as video:return {(q[0],k):frame(q[0],k,video=video) for k in sorted(q[1])}
+    ready={k:f for part in frames.each(work,spots.items()) for k,f in part.items()}
     for s in tl['shots']:
-        f=frame(s['file'],s['start']+s['frames']//2)
+        f=ready[s['file'],s['start']+s['frames']//2]
         if f is None:continue
         g=cv.cvtColor(cv.resize(f,(180,round(180*f.shape[0]/f.shape[1]))),cv.COLOR_BGR2GRAY)
         rows.append((min(1,cv.Laplacian(g,cv.CV_32F).var()/900)+seen(s,info)+.6*(1-abs(float(g.mean())-115)/115),s['file'],f))
@@ -255,7 +261,7 @@ def run(o,wish,log=print,progress=lambda p:None,cancel=lambda:False,bought=lambd
     relation.link(tl,files,spots,info,good,energies(x,timeline.cuts(tl),tl['fps']),weights,clips or (held[:1]+held[-1:] if turning else held),turning);check();progress(14)
     log('장면 사이의 관계에 맞는 효과 고르는 중');turns=decorate(tl,x,look,info,relation.exact(tl,spots,info,shape,o['fit'],check),turning,walks);check();progress(16)
     joined=', '.join(f'{k} {turns.count(k)}' for k in dict.fromkeys(turns))
-    dark=float(np.mean([f.mean() for f in (frame(p,info(p)[1]//2,200) for p in files) if f is not None] or [128]))<75
+    dark=float(np.mean([f.mean() for f in frames.each(lambda p:frame(p,info(p)[1]//2,200),files) if f is not None] or [128]))<75
     texts=dict(title=wish['title'].strip()[:40] or idea.get('title') or rng.choice(look['titles'][dark]),small=wish['small'].strip()[:30] or idea.get('small') or look['small'],end=wish['end'].strip()[:40] or idea.get('end') or look['end'])
     if kinds and not note:
         look['design']=designs.choose(mood(style),rng)   # one design set for the whole video

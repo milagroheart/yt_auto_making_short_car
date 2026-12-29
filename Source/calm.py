@@ -83,7 +83,7 @@ def compose(duration,beats,style,tune=None):
     s=SOUND[style];prog,order=s['prog'],s['order'];number=STYLES.index(style);dice=tuning.dice(tune,40+number)
     if dice is not None:prog,order=write_song(dice)
     line=melody(prog,dice if dice is not None else np.random.default_rng([61,number]))
-    beat=duration/beats;n=duration*RATE;bars=beats//4;step=beat/4;rng=np.random.default_rng([2084,number]);voice=dict(piano=piano,bell=bell,synth=synth)[s['keys']]
+    beat=duration/beats;n=round(duration*RATE);bars=beats//4;step=beat/4;rng=np.random.default_rng([2084,number]);voice=dict(piano=piano,bell=bell,synth=synth)[s['keys']]
     kick,snare,hat,shaker=drums(rng);low,pad,arp,lead,perc=[Track(n) for _ in range(5)];duck=np.ones(n,np.float32)
     # The drums breathe with the music: chords dip only a little on each kick.
     m=int(beat*RATE);dip=1-(.3 if s['drums']=='four' else .16)*np.exp(-np.arange(m)/RATE*7)*np.minimum(1,np.arange(m)/RATE*120)
@@ -121,7 +121,7 @@ def compose(duration,beats,style,tune=None):
     if s['rain']:
         # Steady rain with single drops. Made on a circle like the notes, so the loop has no click.
         soft=band(rng.normal(size=(n,2)).astype(np.float32),900,6500);air+=soft*.05;drops=Track(n);t=np.arange(int(.05*RATE))/RATE
-        for _ in range(duration*9):f=rng.uniform(1500,4200);drops.add(rng.uniform(0,duration),(np.sin(2*np.pi*f*t)*np.exp(-t*130)*np.minimum(1,t*2500)).astype(np.float32),rng.uniform(.008,.03),rng.uniform(-.8,.8))
+        for _ in range(round(duration*9)):f=rng.uniform(1500,4200);drops.add(rng.uniform(0,duration),(np.sin(2*np.pi*f*t)*np.exp(-t*130)*np.minimum(1,t*2500)).astype(np.float32),rng.uniform(.008,.03),rng.uniform(-.8,.8))
         air+=drops.x
     air+=band(rng.normal(size=(n,2)).astype(np.float32),250,1800)*.006   # quiet city air
     notes=echo(arp.x,step*3,min(.5,.34*wide**.5))+echo(lead.x,step*3,min(.45,.3*wide**.5),3)

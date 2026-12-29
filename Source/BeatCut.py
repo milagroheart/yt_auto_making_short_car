@@ -5,17 +5,17 @@ import equalizer
 import autopilot,hyper,layers,titles,quality,sfx,translate,phrases,sounds
 from effect_picker import Slider
 import effects
-from main_ui import Choice,Length,Fold,ClipList,WEIGHTS,shape,shares,small
+from main_ui import Choice,Length,Fold,ClipList,Sorter,natural,WEIGHTS,shape,shares,small
 from mark_ui import Editor
 from watermark import DEFAULT,Mark
 from projects import Projects,asset
-from tracks import MUSIC
+from tracks import MUSIC,clock
 from clip_player import ClipPlayer
 from song_ui import Lyrics
 from voice_bank import confirm_text
 from mix_voice import soundtrack
 from song import FIELDS,normalize_song,payload,chop_voice,sound_name,effective,background
-from library_ui import Library,center
+from library_ui import Library,center,place
 from sequence import MODES_ORDER,estimate
 from engine import *
 from recommend import recommend
@@ -31,7 +31,7 @@ class UI:
   self.vocals=normalize_song({});self.playing=self.play_job=self.play_dir=None
   self.search_prefs={};self.session=None
   self.r=root;root.title(f'BeatCut {version.label()}   /   리듬 영상 편집기');root.configure(bg=BG)
-  root.geometry('1500x940')
+  place(root,size=(1500,940))   # 메인 창도 화면 한가운데에서 시작
   root.minsize(1300,930)
   root.option_add('*Font',('맑은 고딕',20));root.option_add('*TCombobox*Listbox.font',('맑은 고딕',20))
   self.q=queue.Queue();self.files=[];self.running=False;self.result=None;self.stop=threading.Event()
@@ -75,7 +75,10 @@ class UI:
   small(line,'업로드 문구',self.posting,size=12,pady=3).pack(side='right',padx=(6,0))   # 제목 · 설명 · 태그 추천, posting_ui.py
   self.open=small(line,'결과 재생',self.play,size=12,pady=3);self.open.pack(side='right');self.open.config(state='disabled')
   self.status=tk.Label(line,text='영상 파일을 추가해 주세요.',font=('맑은 고딕',13),bg=BG,fg=M,anchor='w');self.status.pack(side='left',fill='x',expand=True)
-  self.bar=ttk.Progressbar(side,maximum=100);self.bar.pack(fill='x',pady=(7,4))
+  # 진행 막대와 그 오른쪽의 경과 시간. AI 자동 완성과 영상 만들기를 시작하면 흐르고, 끝나면 걸린 시간이 남습니다.
+  row=tk.Frame(side,bg=BG);row.pack(fill='x',pady=(7,4));self.began=0
+  self.clock=tk.Label(row,text='',font=('맑은 고딕',12),bg=BG,fg=A,anchor='e');self.clock.pack(side='right')
+  self.bar=ttk.Progressbar(row,maximum=100);self.bar.pack(side='left',fill='x',expand=True)
   tk.Label(side,textvariable=self.info,font=('맑은 고딕',12),bg=BG,fg=A,anchor='w').pack(fill='x')
   mid=tk.Frame(root,bg=BG);mid.pack(fill='both',expand=True,padx=24)
   left=tk.Frame(mid,bg=P,padx=17,pady=13,width=600);left.pack(side='left',fill='both');left.pack_propagate(False)
@@ -104,6 +107,8 @@ class UI:
   self.divider.bind('<B1-Motion>',self.drag_split)
   self.divider.bind('<Double-Button-1>',self.reset_split)
   self.list=ClipList(self.split_area)
+  # 제목을 누르면 영상의 순서가 정렬됩니다. 비중은 숫자로 비교합니다.
+  self.sorter=Sorter(self.list,dict(name=lambda n:natural(Path(self.files[int(n)]).name),share=lambda n:self.weights[int(n)]),self.sort_files)
   self.shown=None;self.list.bind('<<TreeviewSelect>>',self.picked)
   # Two clicks on a video play it. Two more clicks, or another video, stop it.
   self.clip=ClipPlayer(root,self.show_frame,self.clip_ended);self.list.bind('<Double-1>',self.toggle_clip);self.list.bind('<Triple-1>',lambda e:'break')   # a third quick click must not stop it again
@@ -406,8 +411,8 @@ class UI:
   mode=MODES.index(self.var['mode'].get())
   try:
    d=int(self.var['duration'].get());b=int(self.var['bpm'].get())
-   if not(5<=d<=90 and 70<=b<=200):raise ValueError()
-  except ValueError:return '길이 5~90초와 BPM 70~200을 확인하세요.'
+   if not(SHORTEST<=d<=LONGEST and 70<=b<=200):raise ValueError()
+  except ValueError:return f'길이 {SHORTEST}~{LONGEST}초와 BPM 70~200을 확인하세요.'
   path=self.var['music'].get() if mode==1 else self.files[0] if mode==2 and self.files else ''
   if mode and not Path(path).is_file():return '음악 파일을 먼저 선택하세요.' if mode==1 else '영상을 먼저 추가하세요.'
   style=self.var['style'].get();tune=self.tune();loop=self.var['loop'].get()
@@ -460,7 +465,7 @@ class UI:
   if self.busy or self.running:mb.showinfo('음원 보관함','현재 작업이 끝난 후 열어 주세요.',parent=parent);return
   self.hush();return Library(self,parent)
  def options(self):
-  w=tk.Toplevel(self.r);w.title('BeatCut   /   음악과 API 설정');w.configure(bg=P,padx=22,pady=15);w.transient(self.r);w.grab_set()
+  w=tk.Toplevel(self.r);w.title('BeatCut   /   음악과 API 설정');w.configure(bg=P,padx=22,pady=15);w.transient(self.r)
   def title(s):self.txt(w,s,11,A,'bold').pack(anchor='w',pady=(8,4))
   def row():
    bar=tk.Frame(w,bg=P);bar.pack(fill='x',pady=4);return bar
@@ -506,13 +511,13 @@ class UI:
    button(a,'저장',save);button(a,'삭제',reset);tk.Label(a,textvariable=msg,bg=P,fg=M).pack(side='left');w.after(100,refresh)
   for label,name in (('ElevenLabs','eleven'),('OpenAI','openai'),('Claude','claude')):service(label,name)
   self.btn(w,'닫기',w.destroy).place(relx=1,y=0,anchor='ne')   # in the corner, so the window stays low enough for the screen
-  center(w,self.r)
+  center(w,self.r);w.grab_set();w.after(200,lambda:w.winfo_exists() and place(w,self.r))   # 키 상태 글자가 들어와 넓어진 뒤 다시 가운데로
  def listen(self,w,note=''):
   if self.busy or self.running:return
   o={k:v.get() for k,v in self.var.items()};mode=MODES.index(o['mode'])
   try:
-   d=int(o['duration']);b=int(o['bpm']);assert 5<=d<=90 and 70<=b<=200
-  except Exception:mb.showerror('설정','길이 5~90초와 BPM 70~200을 확인하세요.',parent=w);return
+   d=int(o['duration']);b=int(o['bpm']);assert SHORTEST<=d<=LONGEST and 70<=b<=200
+  except Exception:mb.showerror('설정',f'길이 {SHORTEST}~{LONGEST}초와 BPM 70~200을 확인하세요.',parent=w);return
   o.update(song=effective(self.vocals),duration=d,extra=self.request())
   if self.local_first():self.local_song('노래를 만들어 들어 본 뒤 쓸 노래를 고르세요.');return   # nothing is paid before listening
   if mode==3 and not self.paid_check(o,w,note):return
@@ -535,7 +540,7 @@ class UI:
  def summary(self,*_):
   try:
    v=self.var;d=int(v['duration'].get());b=int(v['bpm'].get());f=int(v['fps'].get())
-   if not (5<=d<=90 and 70<=b<=200):raise ValueError()
+   if not (SHORTEST<=d<=LONGEST and 70<=b<=200):raise ValueError()
    s=v['step'].get();step=int(s[0]) if s[0].isdigit() else 0
    n=estimate(d,b,step,f,v['mode'].get()==MODES[0])
    first,last=self.pins
@@ -547,7 +552,7 @@ class UI:
   except (ValueError,IndexError):self.order_label.set('길이와 BPM을 확인하세요.')
  def sequencing(self):
   if self.running:return
-  w=tk.Toplevel(self.r);w.title('장면 배치와 영상별 비중');w.configure(bg=BG,padx=18,pady=14);w.transient(self.r);w.grab_set()
+  w=tk.Toplevel(self.r);w.title('장면 배치와 영상별 비중');w.configure(bg=BG,padx=18,pady=14);w.transient(self.r)
   font=('맑은 고딕',13)
   def row():
    p=tk.Frame(w,bg=BG);p.pack(fill='x',pady=5);return p
@@ -593,7 +598,7 @@ class UI:
    w.destroy();self.summary()
    if self.files:self.refresh((self.list.curselection() or [0])[0])
   p=row();btn(p,'적용',save);btn(p,'취소',w.destroy)
-  center(w,self.r)
+  center(w,self.r);w.grab_set()
  def order_config(self):
   return dict(fx=self.fx,fx_rows=self.fx_rows.copy(),zones=self.zones.copy(),order=self.order,avoid=self.avoid,exclusive=self.exclusive,cars=self.find_cars,opening=self.pins[0],closing=self.pins[1],weights=self.weights.copy())
  def add(self):
@@ -609,7 +614,7 @@ class UI:
   if p:self.files.extend(p);self.refresh(len(self.files)-len(p))
   if p and self.auto.get():self.suggest()
  def refresh(self,i):
-  self.clip.stop()
+  self.clip.stop();self.sorter.clear()   # 정렬한 뒤에 순서나 목록이 바뀌면 표시를 지웁니다
   self.zones.extend([] for _ in range(len(self.files)-len(self.zones)))
   self.fx_rows.extend([None]*(len(self.files)-len(self.fx_rows)))
   self.weights.extend([1.]*(len(self.files)-len(self.weights)));self.summary()
@@ -715,6 +720,13 @@ class UI:
    self.fx_rows[i],self.fx_rows[j]=self.fx_rows[j],self.fx_rows[i]
    self.weights[i],self.weights[j]=self.weights[j],self.weights[i]
    self.files[j],self.files[i]=self.files[i],self.files[j];self.refresh(j)
+ def sort_files(self,rows):
+  """목록을 새 순서로 바꿉니다. 위로·아래로 옮길 때처럼 영상별 설정과 첫·끝 장면 고정도 함께 따라갑니다."""
+  rows=[int(n) for n in rows]
+  if len(rows)!=len(self.files) or not rows:return False
+  now=(self.list.curselection() or (0,))[0];self.pins=[None if n is None else rows.index(n) for n in self.pins]
+  for name in ('zones','fx_rows','weights','files'):old=getattr(self,name);setattr(self,name,[old[n] for n in rows])
+  self.refresh(rows.index(now));return True
  def remove(self):
   if self.list.curselection():
    i=self.list.curselection()[0]
@@ -779,7 +791,7 @@ class UI:
  def launch(self,kind,o):
   o['music_dir']=str(MUSIC)   # music of all projects is kept together
   o['track_dir']=str((self.session.file.parent if self.session and self.session.file else Path(o['out']))/'Timeline')
-  self.stop.clear();self.running=True;self.create.config(text='작업 취소');self.edit.config(state='disabled');self.ai.config(state='disabled');self.open.config(state='disabled');self.bar['value']=0
+  self.stop.clear();self.running=True;self.began=time.monotonic();self.show_clock();self.create.config(text='작업 취소');self.edit.config(state='disabled');self.ai.config(state='disabled');self.open.config(state='disabled');self.bar['value']=0
   def work():
    log=lambda x:self.q.put(('msg',x));pct=lambda x:self.q.put(('pct',x));keep=lambda tl:self.q.put(('timeline',tl))
    try:
@@ -792,7 +804,12 @@ class UI:
    except InterruptedError:self.q.put(('cancel',None))
    except Exception as e:self.q.put(('error',str(e)[:440]))
   threading.Thread(target=work,daemon=True).start()
+ def show_clock(self,done=False):
+  """작업을 시작한 뒤 지난 시간. done = 끝났을 때 걸린 시간으로 남깁니다."""
+  text=('걸린 시간 ' if done else '경과 ')+clock(time.monotonic()-self.began)
+  if self.clock['text']!=text:self.clock.config(text=text,padx=8)
  def pump(self):
+  if self.running:self.show_clock()
   while not self.q.empty():
    k,x=self.q.get()
    if k=='suggest':
@@ -834,7 +851,7 @@ class UI:
    elif k=='auto':self.keep_auto(*x)
    elif k=='bought':self.var['music'].set(x);self.var['mode'].set(MODES[1])   # a paid song stays chosen, whatever happens next
    else:
-    self.running=False;self.create.config(text='영상 만들기');self.edit.config(state='normal');self.ai.config(state='normal')
+    self.running=False;self.show_clock(True);self.create.config(text='영상 만들기');self.edit.config(state='normal');self.ai.config(state='normal')
     if k=='planned':
      self.bar['value']=0;self.status.config(text='타임라인 준비 완료');self.r.after_idle(self.open_timeline)
     elif k=='done':

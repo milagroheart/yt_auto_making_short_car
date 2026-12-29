@@ -82,7 +82,7 @@ def refine(img,m):
 def cutout(img,check=lambda:None):
     """Soft mask (0 to 1) of the car, and whether a car was found."""
     key=hashlib.md5(img.tobytes()).digest()
-    if key in _masks:return _masks[key]
+    if (old:=_masks.get(key)) is not None:return old   # 한 번에 꺼냄: 다른 일꾼이 그사이 지울 수 있음
     h,w=img.shape[:2];model=session(check);m=find(img,model) if model else None
     if m is not None:m=refine(img,m).astype(np.float32)
     # A car that fills nearly everything has no visible outline, so the oval looks better there.

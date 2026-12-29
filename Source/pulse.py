@@ -3,7 +3,7 @@ import queue, threading, winsound, time, tempfile
 from pathlib import Path
 import cv2 as cv, numpy as np
 import effects
-from music import MODES,compose,decode,fit_audio,analyze,RATE,dims,writeaudio,APP
+from music import SHORTEST,LONGEST,MODES,compose,decode,fit_audio,analyze,RATE,dims,writeaudio,APP
 from engine import motion,fit,read_info
 from parts import Track
 import equalizer   # same sound as the finished video
@@ -11,7 +11,7 @@ import equalizer   # same sound as the finished video
 FPS=24
 def render(o,cfg,z,check):
     d=int(o['duration']);bpm=int(o['bpm']);o['bpm']=bpm;mode=MODES.index(o['mode'])
-    if not 5<=d<=90 or not 70<=bpm<=200:raise ValueError('길이와 BPM을 확인하세요.')
+    if not SHORTEST<=d<=LONGEST or not 70<=bpm<=200:raise ValueError('길이와 BPM을 확인하세요.')
     if mode==0:x,beats=compose(d,bpm,o['style'])
     else:
         x=fit_audio(decode(o['original'] if mode==2 else o['music'],d),RATE*d,o['loop'])
