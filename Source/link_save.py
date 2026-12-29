@@ -1,6 +1,6 @@
 """Save a public YouTube or TikTok video: one MP4 with its original sound, and one MP3 for every audio track.
 
-The work is done by yt-dlp, with Deno to run the scripts of the YouTube page. Both are downloaded once into BeatCut-Tools
+The work is done by yt-dlp, with Deno to run the scripts of the YouTube page. Both are downloaded once into SharedTools/bin/link-tools
 and checked against the checksums of their makers. No sign-in, cookies or protected (DRM) videos are used.
 """
 import hashlib,json,os,queue,re,shutil,subprocess as sp,tempfile,threading,urllib.parse,uuid,zipfile
@@ -8,8 +8,9 @@ from pathlib import Path
 from music import FF,HIDE
 from quality import by_python,by_windows,discard,fetch,move,reason
 from tracks import BASE
+import shared
 
-HOME=BASE/'BeatCut-Tools'
+HOME=shared.place('bin/link-tools',BASE/'BeatCut-Tools','yt-dlp-*/yt-dlp*')   # usable by other projects too
 YT='https://github.com/yt-dlp/yt-dlp/releases/latest/download/'
 DENO='https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip'
 EASY='편집용 (H.264)';BEST='최고 화질'   # H.264 opens everywhere. The best quality can be VP9 or AV1.

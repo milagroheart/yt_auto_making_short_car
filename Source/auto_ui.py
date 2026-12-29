@@ -41,7 +41,7 @@ class Auto:
   for k,name,hint in (('title','제목','예: 내 첫 M4'),('small','작은 글자','예: 510마력의 소리'),('end','마지막 글자','예: 구독 부탁드려요')):
    row=self.row(name);self.fields[k]=self.entry(row,old.get(k,''));self.text(row,hint,11,M).pack(side='left',padx=10)
   self.text(w,'글자를 비워 두면 영상 분위기에 맞는 영어 문구를 넣습니다.',11,M).pack(fill='x',pady=(2,4))
-  if not hyper.installed():self.text(w,'추가 장면을 만드는 프로그램(약 210MB)을 처음 한 번만 BeatCut-Tools 폴더에 내려받습니다.',11,M).pack(fill='x')
+  if not hyper.installed():self.text(w,'추가 장면을 만드는 프로그램(약 210MB)을 처음 한 번만 공유 폴더(SharedTools)에 내려받습니다.',11,M).pack(fill='x')
   self.say=tk.StringVar();tk.Label(w,textvariable=self.say,font=(F,12),bg=P,fg=A,anchor='w',justify='left',wraplength=760).pack(fill='x',pady=(6,0))
   row=tk.Frame(w,bg=P);row.pack(fill='x',pady=(8,0));self.go=small(row,'시작',self.start,BG,16,True,8);self.go.config(bg=A);self.go.pack(side='right');small(row,'닫기',self.close,size=14,pady=8).pack(side='right',padx=8)
   self.music.trace_add('write',lambda *_:self.show());self.brain.trace_add('write',lambda *_:self.new_brain());self.how.trace_add('write',lambda *_:self.show());self.show()

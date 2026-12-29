@@ -13,7 +13,7 @@ FITS={'질주':('사선','블록','네온사인'),'네온':('네온사인','사�
 
 def choose(mood,rng=random):
     """A set that suits the mood. The last two sets are left out, also between projects."""
-    f=hyper.HOME/'designs.json'
+    f=hyper.WORK/'designs.json'
     try:old=[k for k in json.loads(f.read_text('utf-8')) if isinstance(k,str)]
     except (OSError,ValueError,TypeError):old=[]
     rows=[k for k in FITS.get(mood,SETS) if k not in old[-2:]];name=rng.choice(rows)

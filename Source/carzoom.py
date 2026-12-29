@@ -1,18 +1,18 @@
 """'차 확대 전환': the car of the next clip is cut out, grows over the current clip and the scene changes on the beat.
 
-The car is found by a small whole-car model (YOLO11n-seg) that runs on this PC. It is downloaded once into BeatCut-AI.
+The car is found by a small whole-car model (YOLO11n-seg) that runs on this PC. It is downloaded once into SharedTools/models.
 Without the model, or when a scene shows no complete car, a soft oval from the middle of the next scene grows instead.
 """
 import hashlib,math,sys,threading
 from collections import OrderedDict
 import cv2 as cv
 import numpy as np
-import car_ai,quality
+import car_ai,quality,shared
 
 NAME='차 확대 전환'
 OUT=.2    # seconds the car grows before the cut
 INN=.16   # seconds the new scene stays blurred after the cut
-FILE=quality.HOME/'models'/'yolo11n-seg.onnx'
+FILE=shared.place('models/yolo11n-seg.onnx',quality.WORK/'models/yolo11n-seg.onnx')
 URL='https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11n-seg.onnx'
 HASH='0bc32bc92e985b881141ef9bd2216e2a746f70519d0d24da9fc85decc4428cf4'
 CARS=(2,5,7)   # car, bus and truck in the model's list. Large cars are sometimes called trucks.

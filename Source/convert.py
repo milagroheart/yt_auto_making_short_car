@@ -1,14 +1,14 @@
 """Convert one video into a new file: larger picture, more frames per second (up to 120), a clearer picture, or all of them.
 
 This is separate from the editing. The original is never changed. New frames are drawn by RIFE, an AI program that runs on
-the graphics card of this PC. It is stored in BeatCut-AI/rife and only the needed 12 MB of its large package are downloaded.
+the graphics card of this PC. It is stored in SharedTools/bin/rife and only the needed 12 MB of its large package are downloaded.
 """
 import hashlib,math,re,shutil,subprocess as sp,tempfile,threading,time,uuid,zlib
 from fractions import Fraction
 from pathlib import Path
 import cv2 as cv
 import numpy as np
-import quality
+import quality,shared
 from link_save import call
 from music import FF,HIDE
 
@@ -19,7 +19,7 @@ METHODS={BASIC:None,**{'AI · '+k:m for k,m in quality.MODELS.items()}}
 # Clearer picture at the same size. A poor 4K video holds far less detail than its size. It is made smaller first, to this
 # shorter side, which removes noise and blur without losing real detail, and the AI then draws it large again.
 CLEAR={'끄기':0,'보통':1080,'강하게 (많이 흐릴 때)':720}
-HOME=quality.HOME/'rife'
+HOME=shared.place('bin/rife',quality.WORK/'rife','rife-ncnn-vulkan*')
 MODEL='rife-v4.6'
 PACK='https://github.com/nihui/rife-ncnn-vulkan/releases/download/20221029/rife-ncnn-vulkan-20221029-windows.zip'
 # Place of each needed file inside the package (first byte, packed size) and the checksum of the unpacked file.

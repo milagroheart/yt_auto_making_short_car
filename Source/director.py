@@ -56,8 +56,8 @@ def post(url,headers,body):
     req=urllib.request.Request(url,data=json.dumps(body).encode(),headers=dict(headers,**{'Content-Type':'application/json'}))
     with urllib.request.build_opener(NoRedirect).open(req,timeout=240) as r:return json.loads(r.read())
 
-def send(name,text,pics,genres):
-    """One request with all pictures. Returns the answer as a dict and its token usage."""
+def send(name,text,pics,form):
+    """One request with all pictures. form = JSON schema of the answer. Returns the answer as a dict and its token usage."""
     _,model,_,_=SERVICES[name];key=getkey(SERVICES[name][0]);parts=[]
     for k,p in enumerate(pics):
         ok,j=cv.imencode('.jpg',p,[cv.IMWRITE_JPEG_QUALITY,80]);b=base64.b64encode(j.tobytes()).decode()
@@ -65,32 +65,36 @@ def send(name,text,pics,genres):
         else:parts+=[dict(type='text',text=f'Picture {k+1}'),dict(type='image',source=dict(type='base64',media_type='image/jpeg',data=b))]
     if name=='OpenAI':
         d=post('https://api.openai.com/v1/responses',{'Authorization':'Bearer '+key},dict(model=model,store=False,max_output_tokens=16000,input=[dict(role='user',content=parts+[dict(type='input_text',text=text)])],
-            text=dict(format=dict(type='json_schema',name='plan',strict=True,schema=schema(genres)))))
+            text=dict(format=dict(type='json_schema',name='plan',strict=True,schema=form))))
         rows=[c for q in d.get('output',()) if q.get('type')=='message' for c in q.get('content',())];good=d.get('status')=='completed' and not any(c.get('type')=='refusal' for c in rows)
         answer=''.join(c['text'] for c in rows if c.get('type')=='output_text')
     else:
         d=post('https://api.anthropic.com/v1/messages',{'x-api-key':key,'anthropic-version':'2026-10-21'},dict(model=model,max_tokens=16000,messages=[dict(role='user',content=parts+[dict(type='text',text=text)])],
-            output_config=dict(effort='medium',format=dict(type='json_schema',schema=schema(genres)))))
+            output_config=dict(effort='medium',format=dict(type='json_schema',schema=form))))
         good=d.get('stop_reason')=='end_turn';answer=next((c['text'] for c in reversed(d.get('content',())) if c.get('type')=='text'),'')
     if not good or not answer:raise ValueError(f'{name}가 답을 끝내지 못했습니다. 다시 시도하거나 {LOCAL}를 고르세요.')
     return json.loads(answer),d.get('usage') or {}
+
+def request(name,text,pics,form):
+    """send with errors the user can understand. 업로드 문구(posting.py)도 함께 씁니다. Returns the answer and its cost in dollars."""
+    try:d,used=send(name,text,pics,form)
+    except urllib.error.HTTPError as e:
+        raise ValueError(f'{name} 오류 {e.code}. '+{401:'API 키를 확인하세요.',403:'키의 권한을 확인하세요.',404:'이 계정에서 쓸 수 없는 모델입니다.',413:'그림이 너무 큽니다.',429:'사용 한도나 잔액을 확인하세요.'}.get(e.code,'잔액과 서비스 상태를 확인하세요.')) from None
+    except (urllib.error.URLError,TimeoutError,ConnectionError):raise ValueError(f'{name}에 연결하지 못했습니다. 인터넷을 확인하세요.') from None
+    except (KeyError,TypeError,json.JSONDecodeError):raise ValueError(f'{name}의 답을 읽지 못했습니다. 다시 시도하세요.') from None
+    _,_,a,b=SERVICES[name];return d,((used.get('input_tokens') or 0)*a+(used.get('output_tokens') or 0)*b)/1e6
 
 def advise(name,files,info,duration,ratio,topic='',song=None,genre=None,last=''):
     """Ask once and return a checked plan: genre, title, small, end, words, moments ((file, frame) in order), lyrics, music, reason and cost.
     genre = choice of the user or None, last = genre of the video before, to get some change."""
     genres=[genre] if genre else list(PRESETS)
     rows=pictures(files,info)
-    try:d,used=send(name,ask_text(len(rows),duration,ratio,topic.strip(),song,genre,last),[r[2] for r in rows],genres)
-    except urllib.error.HTTPError as e:
-        raise ValueError(f'{name} 오류 {e.code}. '+{401:'API 키를 확인하세요.',403:'키의 권한을 확인하세요.',404:'이 계정에서 쓸 수 없는 모델입니다.',413:'그림이 너무 큽니다.',429:'사용 한도나 잔액을 확인하세요.'}.get(e.code,'잔액과 서비스 상태를 확인하세요.')) from None
-    except (urllib.error.URLError,TimeoutError,ConnectionError):raise ValueError(f'{name}에 연결하지 못했습니다. 인터넷을 확인하세요.') from None
-    except (KeyError,TypeError,json.JSONDecodeError):raise ValueError(f'{name}의 답을 읽지 못했습니다. 다시 시도하세요.') from None
+    d,cost=request(name,ask_text(len(rows),duration,ratio,topic.strip(),song,genre,last),[r[2] for r in rows],schema(genres))
     if not isinstance(d,dict) or d.get('genre') not in genres:raise ValueError(f'{name}의 답을 읽지 못했습니다. 다시 시도하세요.')
     def line(v,most):return ' '.join(str(v or '').split())[:most]
     order=[k-1 for k in dict.fromkeys(d.get('order') or ()) if type(k)==int and 1<=k<=len(rows)];words=[w for w in (line(v,12) for v in d.get('words') or ()) if w][:3]
-    _,_,a,b=SERVICES[name]
     return dict(genre=d['genre'],title=line(d.get('title'),40),small=line(d.get('small'),30),end=line(d.get('end'),40),words=words if len(words)==3 else None,
-        moments=[rows[k][:2] for k in order],lyrics=str(d.get('lyrics') or '').strip()[:2000] if song else '',music=line(d.get('music'),220),reason=line(d.get('reason'),120),cost=((used.get('input_tokens') or 0)*a+(used.get('output_tokens') or 0)*b)/1e6)
+        moments=[rows[k][:2] for k in order],lyrics=str(d.get('lyrics') or '').strip()[:2000] if song else '',music=line(d.get('music'),220),reason=line(d.get('reason'),120),cost=cost)
 
 def arrange(tl,files,moments,info,good,cuts):
     """Spread the wanted moments in their order over a new timeline. The clips between them show the other videos,

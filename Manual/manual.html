@@ -35,11 +35,12 @@
    Projects\                   ← 여기부터는 프로그램이 알아서 만듭니다
    Exports\music\
    BeatCut-Private\            ← 설정과 암호화된 API 키
-   BeatCut-AI\  BeatCut-Tools\ ← 내려받은 AI와 도구</pre>
+   SharedTools\                ← 내려받은 AI와 도구 (공유 폴더)
+   BeatCut-AI\                 ← AI로 변환한 영상과 기록</pre>
 <div class="note">프로그램은 자기 폴더의 <b>바로 위 폴더</b>에 작업을 저장합니다. 그래서 전용 폴더 안에 넣는 것이 좋습니다. 위 폴더 이름이 <code>dist</code>이면 한 단계 더 위에 저장합니다.</div>
 <p><b>Windows의 PC 보호</b> 창이 나오면 파일을 받은 곳이 믿을 만한지 확인한 뒤 <b>추가 정보 → 실행</b>을 누릅니다. 서명이 없는 프로그램이라 나올 수 있습니다.</p>
 <h2>2단계. 필요한 기능만 추가</h2>
-<p>폴더만 복사해도 편집, 자동 작곡, 효과, 제목, 효과음, 워터마크, 이퀄라이저, 영상 만들기를 쓸 수 있습니다. 아래 도구는 해당 기능을 처음 쓸 때 프로그램이 인터넷에서 받습니다.</p>
+<p>폴더만 복사해도 편집, 자동 작곡, 효과, 제목, 효과음, 워터마크, 이퀄라이저, 영상 만들기를 쓸 수 있습니다. 아래 도구는 해당 기능을 처음 쓸 때 프로그램이 인터넷에서 받아 <b>공유 폴더</b>(<code>SharedTools</code>)에 설치합니다.</p>
 <table><tr><th>기능</th><th>받는 양</th><th>하는 일과 조건</th></tr>
 <tr><td>AI 업스케일</td><td>약 48MB</td><td>창에서 <b>자동 설치</b>를 누릅니다.</td></tr>
 <tr><td>영상 변환의 프레임 늘리기</td><td>약 12MB</td><td>변환을 시작하면 받습니다.</td></tr>
@@ -62,12 +63,19 @@
 <tr><td><code>models\mobilenetv2-7.onnx</code></td><td>장르 추천, AI 자동 배치</td><td>밝기와 움직임만으로 고릅니다.</td></tr>
 <tr><td><code>models\Qwen3\</code> 의 <code>Qwen3-4B-Q4_K_M.gguf</code> (2.5GB), 8B (5.0GB), 14B (9.0GB) 중 하나 이상<br><code>bin\llama-b13604-vulkan</code> 폴더</td><td>무료 가사 쓰기, 추가 요청 번역</td><td>가사와 영어 요청을 직접 적습니다.</td></tr></table>
 <div class="note">프로그램은 <b>BeatCut 폴더 안의 SharedTools → BeatCut 폴더 옆의 SharedTools → E:\SharedTools</b> 순서로 찾습니다. BeatCut 폴더 안에 넣어도 되지만, 새 버전으로 바꾸거나 다시 빌드할 때 함께 지워질 수 있어 옆에 두는 것이 좋습니다. 복사한 뒤에는 프로그램을 다시 켜세요.</div>
+<h2>공유 폴더를 다른 프로젝트에서 쓰기</h2>
+<p>외부 도구와 AI 모델은 모두 공유 폴더에 모입니다. <code>BeatCut</code> 폴더 옆에 <code>SharedTools</code>가 있으면 그곳을, 없고 <code>E:\SharedTools</code>가 있으면 그곳을 씁니다. 둘 다 없으면 <code>BeatCut</code> 폴더 옆에 새로 만듭니다. 다른 프로젝트에서도 아래 위치를 그대로 쓰면 됩니다.</p>
+<table class="tight"><tr><th>SharedTools 아래</th><th>도구</th></tr>
+<tr><td><code>bin\realesrgan</code>, <code>bin\rife</code></td><td>AI 업스케일, 프레임 늘리기</td></tr><tr><td><code>bin\acestep</code></td><td>로컬 노래 만들기</td></tr>
+<tr><td><code>bin\link-tools</code></td><td>링크로 저장 (yt-dlp, Deno)</td></tr><tr><td><code>bin\hyperframes</code></td><td>추가 장면 (HyperFrames, Node.js)</td></tr>
+<tr><td><code>models\yolo11n-seg.onnx</code>, <code>models\plate-yolov9t-640.onnx</code></td><td>자동차 찾기, 번호판 찾기</td></tr></table>
+<p><b>v1.1.0 이하에서 받은 도구 옮기기:</b> 다시 빌드한 뒤 BeatCut을 닫고 <code>Move_To_SharedTools.bat</code>을 한 번 실행합니다. 옮기지 않아도 예전 위치의 도구를 그대로 쓸 수 있습니다.</p>
 <h2>4단계. API 키 다시 등록</h2>
 <p>유료 AI를 쓸 때만 필요합니다. <b>설정 · API 키</b>에서 키를 붙여 넣고 <b>저장</b>을 누릅니다. 키는 저장한 PC와 Windows 계정에서만 열리므로 <b>파일을 복사해도 옮겨지지 않습니다.</b> 원래 PC의 <code>BeatCut-Private</code> 폴더는 복사하거나 다른 사람에게 주지 마세요. 설정과 파일 경로 같은 개인 정보가 들어 있습니다.</p>
 <h2>작업하던 프로젝트 옮기기</h2>
 <ol><li>원래 PC에서 프로그램을 닫습니다.</li><li><code>Projects\프로젝트 이름</code> 폴더와 <code>Exports\music</code> 폴더를 새 PC의 같은 위치에 복사합니다.</li><li>새 PC에서 <b>프로젝트 ▾ → 프로젝트 열기</b>를 누르고 그 폴더의 <code>project.json</code>을 고릅니다.</li></ol>
 <h2>새 버전으로 바꾸기</h2>
-<p>프로그램을 닫고 <code>BeatCut</code> 폴더만 새것으로 바꿉니다. Projects, Exports, BeatCut-Private, BeatCut-AI, BeatCut-Tools, SharedTools는 그대로 둡니다. SharedTools를 BeatCut 폴더 안에 넣었다면 먼저 밖으로 옮기세요. 실행한 뒤 왼쪽 위 버전을 확인하세요.</p>
+<p>프로그램을 닫고 <code>BeatCut</code> 폴더만 새것으로 바꿉니다. Projects, Exports, BeatCut-Private, BeatCut-AI, BeatCut-Tools(있는 경우), SharedTools는 그대로 둡니다. SharedTools를 BeatCut 폴더 안에 넣었다면 먼저 밖으로 옮기세요. 실행한 뒤 왼쪽 위 버전을 확인하세요.</p>
 <h2>설치 확인표</h2>
 <ul class="check"><li>왼쪽 위에 <b>v{{VERSION}}</b>이 보인다.</li><li>영상을 추가하면 첫 장면이 보인다.</li><li>자동 작곡의 <b>▶ 듣기</b>에서 소리가 난다.</li><li>길이 5초로 <b>영상 만들기</b>를 하면 MP4가 저장된다.</li><li>가사 창에 <b>준비된 모델 4B</b>처럼 이름이 나온다. (Qwen을 복사한 경우)</li><li>타임라인의 <b>AI 자동 인식</b>에서 녹색 윤곽이 보인다. (부품 모델을 복사한 경우)</li></ul>
 
@@ -231,7 +239,7 @@
 <tr><td>가사 창에 준비된 모델이 비어 있음</td><td>Qwen3 파일과 실행 폴더가 <code>SharedTools</code> 안의 맞는 위치에 있는지 확인하세요. 파일을 받다 만 경우에도 비어 있습니다.</td></tr>
 <tr><td>그래픽카드에서 실행되지 않음</td><td>그래픽 드라이버를 업데이트하세요. 화질 보정은 <b>기본</b>을, 가사는 <b>CPU 전용</b>을 쓸 수 있습니다.</td></tr>
 <tr><td>링크 저장이 갑자기 안 됨</td><td>링크로 저장 창의 <b>도구 업데이트</b>를 누르세요.</td></tr>
-<tr><td>추가 장면이 만들어지지 않음</td><td>인터넷과 Chrome 또는 Edge를 확인하세요. 기록은 <code>BeatCut-Tools\hyperframes\last-error.txt</code>에 있습니다.</td></tr>
+<tr><td>추가 장면이 만들어지지 않음</td><td>인터넷과 Chrome 또는 Edge를 확인하세요. 기록은 <code>BeatCut-AI\scene-last-error.txt</code>에 있습니다.</td></tr>
 <tr><td>내려받은 파일이 다르다고 나옴</td><td>제작자가 파일을 바꿨을 수 있습니다. 다시 해도 같으면 프로그램을 준 사람에게 버전과 함께 알려 주세요.</td></tr>
 <tr><td>새 비중이나 음악이 타임라인에 안 들어감</td><td>타임라인에서 <b>다시 자동 배치</b>를 누르세요.</td></tr>
 <tr><td>전환 효과가 안 보임</td><td>마지막 클립인지 확인하고, <b>▶ 여기부터</b>로 다음 장면까지 재생하세요.</td></tr></table>
@@ -246,5 +254,5 @@
 <table class="tight"><tr><th>도구</th><th>쓰는 곳</th><th>라이선스</th></tr><tr><td>FFmpeg</td><td>영상과 소리 처리</td><td>배포본에 따라 다름. <code>ffmpeg.exe -L</code>로 확인</td></tr><tr><td>YOLO11n-seg, 차량 부품 모델</td><td>자동차와 부위 찾기</td><td>AGPL-3.0</td></tr><tr><td>Real-ESRGAN</td><td>AI 업스케일</td><td>프로그램 MIT, 모델 BSD 3-Clause</td></tr><tr><td>RIFE ncnn Vulkan</td><td>프레임 늘리기</td><td>MIT</td></tr><tr><td>ACE-Step 1.5, acestep.cpp</td><td>로컬 노래 만들기</td><td>MIT</td></tr><tr><td>open-image-models</td><td>번호판 찾기</td><td>MIT</td></tr></table>
 <p class="small">프로그램을 다른 사람에게 배포하거나 판매하려면 각 라이선스의 조건을 먼저 확인하세요.</p>
 <h2 style="break-before:page">버전 정보</h2>
-<table><tr><th>버전</th><th>날짜</th><th>내용</th></tr><tr><td>v1.1.0</td><td style="white-space:nowrap">2026-12-29</td><td>AI 파일을 프로그램 폴더 안과 옆에서 먼저 찾음. E 드라이브 없이도 AI 기능을 쓸 수 있음.</td></tr><tr><td>v1.0.0</td><td style="white-space:nowrap">2026-12-29</td><td>버전 표시를 처음 넣은 판. 첫 사용 설명서.</td></tr></table>
-<p class="small">번호는 큰 변화, 기능 추가, 오류 수정 순서입니다. 예를 들어 기능이 추가되면 v1.1.0에서 v1.2.0이 됩니다.</p>
+<table><tr><th>버전</th><th>날짜</th><th>내용</th></tr><tr><td>v1.2.0</td><td style="white-space:nowrap">2026-12-29</td><td>내려받는 외부 도구와 AI 모델을 모두 공유 폴더에 설치함. 예전에 받은 도구를 옮기는 <code>Move_To_SharedTools.bat</code> 추가.</td></tr><tr><td>v1.1.0</td><td style="white-space:nowrap">2026-12-29</td><td>AI 파일을 프로그램 폴더 안과 옆에서 먼저 찾음. E 드라이브 없이도 AI 기능을 쓸 수 있음.</td></tr><tr><td>v1.0.0</td><td style="white-space:nowrap">2026-12-29</td><td>버전 표시를 처음 넣은 판. 첫 사용 설명서.</td></tr></table>
+<p class="small">번호는 큰 변화, 기능 추가, 오류 수정 순서입니다. 예를 들어 기능이 추가되면 v1.2.0에서 v1.3.0이 됩니다.</p>

@@ -39,11 +39,11 @@
 | ElevenLabs **목소리 · 노래 방식**(12월 27일 추가) | 짧게 반복은 `song.chop_plan`(music_v1), 멜로디로 이어지게는 `song.melody_plan`(music_v2_5)입니다. 사용자가 짧게 반복은 단조롭다고 했습니다. 멜로디 쪽은 크레딧이 들어 보내는 내용만 확인했습니다. |
 | 원본 장면 띠와 자동차 장면 찾기(12월 27일 추가) | `scenes.py`(찾기와 저장), `strip_ui.py`(띠), `sequence.arrange`. 리눅스에서 실제 모델로 시험했고 사용자의 자동차 영상으로는 확인하지 못했습니다. |
 | 클립 간격 바꾸기(12월 27일 추가) | `timeline.py`의 `recut`, `even`, `faster`, `by_music`과 `timeline_ui.py`의 `pace`. 새 클립은 다른 영상(나누기 포함)은 `fresh`, `split_other`, `recut(other=)`. 리눅스 시험만 통과했습니다. |
-| AI 자동 완성(12월 28일 추가) | `autopilot.py`(음악·컷·효과·장면 결정), `auto_ui.py`(창), `director.py`(선택할 때만 OpenAI·Claude에 장면 사진을 보내 구상을 받음. 모델과 단가는 `SERVICES`), `hyper.py`(HyperFrames 설치, 장면 HTML, 합치기). 결과는 `tl['films']`, 그림은 프로젝트의 `Timeline\film_*` 폴더(WebP). 리눅스에서 TEST05·TEST06의 영상으로 완성까지 확인했습니다. HyperFrames는 ffprobe가 없으면 바로 끝나므로 함께 설치합니다(처음 버전에는 빠져 있어 추가 장면이 나오지 않았습니다). Windows에서의 장면 렌더링과 OpenAI·Claude·ElevenLabs의 실제 응답은 아직 확인하지 못했습니다. 유료 호출은 가짜 응답으로 시험했습니다. 실패 기록은 `BeatCut-Tools\hyperframes\last-error.txt`입니다. |
+| AI 자동 완성(12월 28일 추가) | `autopilot.py`(음악·컷·효과·장면 결정), `auto_ui.py`(창), `director.py`(선택할 때만 OpenAI·Claude에 장면 사진을 보내 구상을 받음. 모델과 단가는 `SERVICES`), `hyper.py`(HyperFrames 설치, 장면 HTML, 합치기). 결과는 `tl['films']`, 그림은 프로젝트의 `Timeline\film_*` 폴더(WebP). 리눅스에서 TEST05·TEST06의 영상으로 완성까지 확인했습니다. HyperFrames는 ffprobe가 없으면 바로 끝나므로 함께 설치합니다(처음 버전에는 빠져 있어 추가 장면이 나오지 않았습니다). Windows에서의 장면 렌더링과 OpenAI·Claude·ElevenLabs의 실제 응답은 아직 확인하지 못했습니다. 유료 호출은 가짜 응답으로 시험했습니다. 실패 기록은 `BeatCut-AI\scene-last-error.txt`입니다. |
 | 비슷한 장면 잇기와 관계로 효과 고르기(12월 28일 추가) | `relation.py`(장면 측정, 비교 `compare`, 순서 `link`, 전환 `joins`, 박자 효과 `accents`), `spin.py`(회전 매치 컷), `cube.py`(좌우 · 위아래 회전), `orbit.py`(차 주위 돌기), `engine.py`의 `turned`와 `rolled`. 차의 각도는 `relation.view`가 차량 부품 모델로 어림하고 `relation.circle`이 순서를 만듭니다. 각도 범위는 TEST03 약 229도, TEST05 약 205도, TEST06 약 214도, 자동차 영상 00 약 237도였습니다. 장면 연결의 선택지는 `relation.WAYS`입니다. 사용자가 AI 자동 완성에 회전이 많으면 정신없다고 해서 AI가 판단에서는 회전을 빼고, 회전을 골라도 `ROW`, `REST`로 줄였습니다. 편집에서는 `timeline_ui.py`의 `turn_menu`로 고릅니다. 닮음 기준은 `ALIKE`입니다. 측정값은 `.cache\relations.json`에 남습니다. 리눅스에서 TEST06의 영상으로 확인했습니다. 결과가 마음에 드는지는 답이 없습니다. |
 | 10단 이퀄라이저(12월 28일 추가) | `equalizer.py`(계산, 기본 설정 `PRESETS`), `eq_ui.py`(창). 설정은 `app.eq`이고 프로젝트에 저장됩니다. `engine.finish_audio`에서 적용하므로 미리보기와 출력이 같습니다. 리눅스에서 주파수별 수치와 완성 영상까지 확인했습니다. 소리가 마음에 드는지는 사용자의 의견이 필요합니다. |
-| 로컬 AI 보컬 노래(12월 28일 추가) | `local_song.py`(설치 `FILES`, 요청 `request`, 만들기 `make`), `local_song_ui.py`(창). 가사와 목소리는 `song_ui.py`에서만 정하고 이 창은 보여 주기만 합니다(사용자 요청). 보컬 노래와 배경음악은 `vocals['kind']`로 나누며, 실제로 쓸 설정은 항상 `song.effective`로 얻습니다. 배경음악의 가사 없는 목소리는 `chop`이고 로컬에는 `song.humming`이 음절을 만들어 보냅니다. 넣을 소리(목소리 · 동물 · 새로운 소리)의 목록과 영어 설명은 `sounds.py`에 있습니다. 동물과 새로운 소리는 음절 대신 `song.stages`의 구간 이름으로 보내고, 섞은 조합은 `vocals["recipe"]`에 저장합니다. 여성 · 남성 · 남녀 외의 소리는 ElevenLabs에서 항상 music_v2_5를 씁니다. 실제 소리는 아직 들어 보지 않았습니다. ACE-Step 1.5를 acestep.cpp(Vulkan)로 실행합니다. 순서는 `vocals['first']`이고 `BeatCut.local_first`가 유료 요청 전에 창을 엽니다. 넘길 때는 `music.upload`로 올리고 `song.guided`가 구간마다 `conditioning_ref`를 붙입니다. 사용자 PC에서 20초 곡이 1분 안에 만들어졌지만 첫 곡은 반주만 나왔습니다. 그래서 보컬 설명을 맨 앞에 두고 `use_cot_caption`을 껐습니다. 이 수정의 결과는 아직 모릅니다. 보낸 내용과 실행 기록은 `BeatCut-AI\acestep\last-run.txt`, 실패 기록은 `last-error.txt`입니다. ElevenLabs로 넘기기는 가짜 응답으로만 시험했습니다. 제작자가 실행 파일을 같은 주소에서 바꾸면 설치 검사에 걸리므로 `FILES`의 크기와 해시를 새로 적어야 합니다. |
-| 번호판 문구(12월 27일 추가) | `plate.py`(찾기, 따라가기, 그리기), `plate_ui.py`(설정 줄), `engine.py`의 `plated`. 설정은 `tl['plate']`입니다. 모델은 `BeatCut-AI/models/plate-yolov9t-640.onnx`(MIT)로 처음 쓸 때 받습니다. 리눅스에서 사진으로 만든 시험 영상만 확인했습니다. |
+| 로컬 AI 보컬 노래(12월 28일 추가) | `local_song.py`(설치 `FILES`, 요청 `request`, 만들기 `make`), `local_song_ui.py`(창). 가사와 목소리는 `song_ui.py`에서만 정하고 이 창은 보여 주기만 합니다(사용자 요청). 보컬 노래와 배경음악은 `vocals['kind']`로 나누며, 실제로 쓸 설정은 항상 `song.effective`로 얻습니다. 배경음악의 가사 없는 목소리는 `chop`이고 로컬에는 `song.humming`이 음절을 만들어 보냅니다. 넣을 소리(목소리 · 동물 · 새로운 소리)의 목록과 영어 설명은 `sounds.py`에 있습니다. 동물과 새로운 소리는 음절 대신 `song.stages`의 구간 이름으로 보내고, 섞은 조합은 `vocals["recipe"]`에 저장합니다. 여성 · 남성 · 남녀 외의 소리는 ElevenLabs에서 항상 music_v2_5를 씁니다. 실제 소리는 아직 들어 보지 않았습니다. ACE-Step 1.5를 acestep.cpp(Vulkan)로 실행합니다. 순서는 `vocals['first']`이고 `BeatCut.local_first`가 유료 요청 전에 창을 엽니다. 넘길 때는 `music.upload`로 올리고 `song.guided`가 구간마다 `conditioning_ref`를 붙입니다. 사용자 PC에서 20초 곡이 1분 안에 만들어졌지만 첫 곡은 반주만 나왔습니다. 그래서 보컬 설명을 맨 앞에 두고 `use_cot_caption`을 껐습니다. 이 수정의 결과는 아직 모릅니다. 보낸 내용과 실행 기록은 `BeatCut-AI\song-last-run.txt`, 실패 기록은 `song-last-error.txt`입니다. ElevenLabs로 넘기기는 가짜 응답으로만 시험했습니다. 제작자가 실행 파일을 같은 주소에서 바꾸면 설치 검사에 걸리므로 `FILES`의 크기와 해시를 새로 적어야 합니다. |
+| 번호판 문구(12월 27일 추가) | `plate.py`(찾기, 따라가기, 그리기), `plate_ui.py`(설정 줄), `engine.py`의 `plated`. 설정은 `tl['plate']`입니다. 모델은 공유 폴더의 `models/plate-yolov9t-640.onnx`(MIT)로 처음 쓸 때 받습니다. 리눅스에서 사진으로 만든 시험 영상만 확인했습니다. |
 | 타임라인 클립 여러 개 선택(12월 27일 추가) | `timeline_ui.py`의 `many`, `share`, `band`. `share`가 바꾼 항목만 다른 클립에 옮깁니다. 리눅스 시험만 통과했습니다. |
 | 영상 목록 두 번 클릭 재생 | `clip_player.py`. 리눅스 시험만 통과했습니다. |
 | 비트 타코미터 끌어서 옮기기, 휠로 크기 바꾸기 | 리눅스 시험만 통과했습니다. |
@@ -66,9 +66,9 @@
 | `Source` | 소스 전체 |
 | `Projects\이름\project.json` | 프로젝트. `Media`는 복사한 음악·효과음, `Exports`는 완성·변환·링크 저장 영상 |
 | `Exports\music` | 모든 프로젝트의 음악(`tracks.MUSIC`). project.json의 `Exports/...`는 프로젝트 폴더, 이 폴더 순서로 찾습니다(`projects.paths`). 옮긴 기록은 `Exports\음악 옮긴 기록.csv` |
-| `BeatCut-AI` | 업스케일 프로그램과 모델, `rife`는 프레임 늘리기, `models\yolo11n-seg.onnx`는 차 오려 내기 |
-| `BeatCut-AI\acestep` | 로컬 노래 AI의 실행 파일과 모델(약 8.2GB) |
-| `BeatCut-Tools` | 링크 저장용 yt-dlp와 Deno, `hyperframes`는 추가 장면용 Node.js와 HyperFrames |
+| `BeatCut-AI` | AI 변환 영상(`Videos`), 작업 중 임시 파일, 실패 기록. v1.1.0까지는 도구도 여기에 받았습니다 |
+| `BeatCut-Tools` | v1.1.0까지 링크 저장과 추가 장면의 도구를 받던 곳. `Move_To_SharedTools.bat`으로 옮기면 없어집니다 |
+| `SharedTools` | 내려받는 도구: `bin\realesrgan`, `bin\rife`, `bin\acestep`(약 8.2GB), `bin\link-tools`(yt-dlp, Deno), `bin\hyperframes`, `models\*.onnx`. 이 PC에서는 아래의 `E:\SharedTools`입니다 |
 | `BeatCut-Private` | 설정과 API 키. 내용을 출력하지 마세요 |
 | `BeatCut-Sounds` | 사용자가 만들면 그 안의 소리가 효과음 목록에 나옵니다. 아직 없습니다 |
 | `E:\SharedTools` | FFmpeg, Python 패키지(`python\beatcut-py312`), onnxruntime(`python\ort-1.23.2-py312`), 차량 부품 모델(`models\BeatCut-CarParts-v1`). 프로그램은 `shared.py`의 순서로 찾습니다 |
@@ -84,7 +84,7 @@
 | 로컬 AI 노래, ElevenLabs로 넘기기 | `local_song.py`, `local_song_ui.py`, `music.upload`, `song.guided` |
 | 가사 있는 ElevenLabs 곡 | `song.py`의 `lyric_plan`. 한 구간에 짧은 가사를 넣으면 60초 곡이 중간에 끝났다 다시 시작해서 절·후렴으로 나눔. 실제 요청은 시험하지 않음. `chop_plan`은 아직 `music_v1`이고 이 모델은 2027년 1월 31일에 없어질 예정 |
 | 장면 관계, 회전 매치 컷 | `relation.py`, `spin.py`, `cube.py`, `orbit.py` |
-| 추가 장면 디자인 | `designs.py`(디자인 묶음 `SETS`, 분위기별 후보 `FITS`, 최근 사용 기록은 `BeatCut-Tools\hyperframes\designs.json`) |
+| 추가 장면 디자인 | `designs.py`(디자인 묶음 `SETS`, 분위기별 후보 `FITS`, 최근 사용 기록은 `BeatCut-AI\designs.json`) |
 | AI 자동 완성, 추가 장면 | `autopilot.py`(분위기표 `LOOKS`, 장르 묶음 `FAMILY`), `auto_ui.py`, `director.py`(외부 AI, 장면 순서 `arrange`), `hyper.py`(장면 종류 `KINDS`) |
 | 자동 컷 배치, 영상 출력 | `sequence.py`, `engine.py`(`plan`, `Composer`, `run`, `load_audio`) |
 | 타임라인 자료와 화면 | `timeline.py`(자료 검사 `clean`), `timeline_ui.py`(화면), `timeline_player.py`(재생) |
@@ -97,13 +97,16 @@
 | 제목, 속도·색 | `titles.py`, `title_ui.py`, `curve_ui.py`, `grade_ui.py` |
 | 영상 변환, 화질 보정 | `convert.py`, `convert_ui.py`, `quality.py`, `quality_ui.py` |
 | 링크 저장 | `link_save.py`, `link_ui.py` |
+| 완성한 쇼츠 이어 붙이기(v1.2.1) | `stitch.py`(형식 맞추기, 붙이기), `stitch_ui.py`(순서 정하는 창). 결과는 프로젝트의 `Exports\이어 붙인 영상` |
+| 업로드 문구 추천(v1.2.2) | `posting.py`(준비된 문구, 외부 AI 요청, 사이트별 길이 제한), `posting_ui.py`(창). 외부 AI의 실제 응답은 시험하지 않음. 사용자가 나중에 자동 업로드와 예약까지 넣자고 했음(아직 구현하지 않음) |
 | 가사·보컬 | `song.py`, `song_ui.py`, `translate.py`, 추가 요청 예제 `phrases.py`, `voice_bank.py`, `voice_ui.py`, `mix_voice.py`, `lyric_archive.py` |
 | 프로젝트·설정·음원 보관함 | `projects.py`, `preferences.py`, `tracks.py`, `library_ui.py` |
 
 **버전과 설명서**(12월 29일 추가)
-- `shared.py`(v1.1.0): SharedTools의 AI 파일을 프로그램 폴더 → 작업 폴더 → `E:/SharedTools` 순서로 찾습니다. AI 파일 경로를 새로 쓸 때는 `shared.find`, OpenCV 모델은 `shared.net`을 씁니다. 리눅스에서만 시험했고 E 드라이브가 없는 Windows PC에서는 확인하지 못했습니다.
-- `version.py`: 버전 번호와 날짜. 메인 화면, 창 제목, 설명서가 모두 이 값을 읽습니다. 기능을 바꾸면 번호와 날짜를 올립니다(큰 변화.기능 추가.오류 수정).
-- `Manual\manual.html`: 설명서 본문. 기능이 바뀌면 해당 부분과 맨 끝의 버전 정보를 고치고 `Manual\make_manual.py`를 실행하면 새 PDF가 나옵니다(Chrome이나 Edge 필요). 화면이 바뀌면 `Manual\images`의 그림도 바꿉니다.
+- `shared.py`(v1.1.0): SharedTools의 AI 파일을 프로그램 폴더 → 작업 폴더 → `E:/SharedTools` 순서로 찾습니다. AI 파일 경로를 새로 쓸 때는 `shared.find`, OpenCV 모델은 `shared.net`을 씁니다. v1.2.0부터 새로 내려받는 도구의 위치는 `shared.place(새 이름, 예전 위치, 설치 확인 파일)`로 정합니다(사용자 요청: 외부에서 받는 것은 모두 공유 폴더에). BeatCut의 임시 파일과 기록은 공유 폴더에 두지 않고 `quality.WORK`에 둡니다. 리눅스에서만 시험했고 E 드라이브가 없는 Windows PC에서는 확인하지 못했습니다.
+- `version.py`: 버전 번호와 날짜. 메인 화면, 창 제목, 설명서가 모두 이 값을 읽습니다. 기능을 바꾸면 끝자리만 하나씩 올리고 날짜를 고칩니다(사용자 요청, 12월 29일).
+- `move_tools.py`, `Move_To_SharedTools.bat`: 예전 위치의 도구를 공유 폴더로 한 번 옮깁니다. 리눅스에서만 시험했고 사용자 PC에서 실행했는지는 확인이 필요합니다.
+- `Manual\manual.html`: 설명서 본문. **사용자가 요청하기 전에는 고치지 않습니다**(12월 29일). v1.2.1의 쇼츠 이어 붙이기와 v1.2.2의 업로드 문구는 설명서와 README에 아직 없습니다. 요청을 받으면 해당 부분과 맨 끝의 버전 정보를 고치고 `Manual\make_manual.py`를 실행하면 새 PDF가 나옵니다(Chrome이나 Edge 필요). 화면이 바뀌면 `Manual\images`의 그림도 바꿉니다.
 - 설명서의 화면은 리눅스 시험 환경에서 찍었습니다. Windows에서 버전 표시와 `make_manual.py`, 새 PC 설치는 아직 확인하지 못했습니다.
 
 ## 7. 고칠 때 꼭 알아 둘 점

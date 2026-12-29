@@ -1,6 +1,6 @@
 """Own text on the licence plate of the car. The plate is found by a small model on this PC and the text follows it.
 
-The model comes from ankandrew/open-image-models (MIT licence) and is downloaded once into BeatCut-AI.
+The model comes from ankandrew/open-image-models (MIT licence) and is downloaded once into SharedTools/models.
 Settings: tl['plate'] = list of dict(file, text, style, least). file '' = all videos, a row with its own file goes first.
 """
 import math,sys,threading
@@ -9,9 +9,9 @@ from pathlib import Path
 import cv2 as cv
 import numpy as np
 from PIL import Image,ImageDraw,ImageFont
-import car_ai,parts,quality,titles
+import car_ai,parts,quality,shared,titles
 
-FILE=quality.HOME/'models'/'plate-yolov9t-640.onnx'
+FILE=shared.place('models/plate-yolov9t-640.onnx',quality.WORK/'models/plate-yolov9t-640.onnx')
 URL='https://github.com/ankandrew/open-image-models/releases/download/assets/yolo-v9-t-640-license-plates-end2end.onnx'
 HASH='c3c1026ca7d0585dd88084d68182dd897113712fa734ae1557ca70174440c076'
 SIZE=640

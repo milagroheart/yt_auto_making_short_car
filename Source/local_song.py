@@ -4,12 +4,12 @@ Each song is kept as three files in Exports/music: name_LocalAI.mp3, .lyrics.txt
 """
 import hashlib,json,os,re,shutil,subprocess as sp,tempfile,threading,time,urllib.request
 from pathlib import Path
-import quality
+import quality,shared
 from music import PRESETS,HIDE
 import sounds
 from song import FIELDS,VOICE,STYLE,LANG,HOOKS,stages,background,backdrop,chop_voice,effective,humming,intro,lyric_plan,normalize_song
 
-HOME=quality.HOME/'acestep'
+HOME=shared.place('bin/acestep',quality.WORK/'acestep','ace-lm*')   # program and models, usable by other projects too
 MARK='_LocalAI'
 CODES={'한국어':'ko','영어':'en','일본어':'ja','스페인어':'es','중국어':'zh'}
 # The programs compare the whole file name, so .gguf belongs to it.
@@ -141,7 +141,7 @@ def call(args,folder,check):
     if p.returncode&0xffffffff==0xC0000135:raise ValueError('Microsoft Visual C++ 재배포 가능 패키지(x64)가 필요합니다. 설치한 뒤 다시 하세요.\nhttps://aka.ms/vs/17/release/vc_redist.x64.exe')
     if p.returncode:
         # All messages are kept for finding the cause, the window shows only the end.
-        try:(HOME/'last-error.txt').write_text(''.join(log),'utf8')
+        try:(quality.WORK/'song-last-error.txt').write_text(''.join(log),'utf8')
         except OSError:pass
         raise ValueError(f'{Path(args[0]).stem} 실행 실패 ({p.returncode})\n'+' '.join(''.join(log[-4:]).split())[-250:])
     return ''.join(log)
@@ -149,8 +149,8 @@ def call(args,folder,check):
 def make(o,folder,name,say=lambda s:None,check=lambda:None):
     """Make one song in folder. Returns its path."""
     if not installed():raise ValueError('로컬 노래 AI를 먼저 설치하세요.')
-    ask=request(o);folder=Path(folder);folder.mkdir(parents=True,exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=HOME,ignore_cleanup_errors=True) as td:
+    ask=request(o);folder=Path(folder);folder.mkdir(parents=True,exist_ok=True);quality.WORK.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='work-',dir=quality.WORK,ignore_cleanup_errors=True) as td:
         f=Path(td)/'request.json';f.write_text(json.dumps(ask,ensure_ascii=False),'utf8');models=HOME/'models'
         say('1/2  멜로디와 노래 구상 중');log=call([tool('ace-lm'),'--models',models,'--request',f,'--max-seq','4096'],td,check)
         say('2/2  반주와 보컬 만드는 중');synth=[tool('ace-synth'),'--models',models,'--request',Path(td)/'request0.json']
@@ -161,7 +161,7 @@ def make(o,folder,name,say=lambda s:None,check=lambda:None):
         made=next(Path(td).glob('request0*.mp3'),None)
         if not made or made.stat().st_size<10000:raise ValueError('노래 파일이 만들어지지 않았습니다.')
         # What the programs received and answered, for finding out why a song sounds wrong.
-        try:(HOME/'last-run.txt').write_text(json.dumps(ask,ensure_ascii=False,indent=1)+'\n\n'+log,'utf8')
+        try:(quality.WORK/'song-last-run.txt').write_text(json.dumps(ask,ensure_ascii=False,indent=1)+'\n\n'+log,'utf8')
         except OSError:pass
         dest=folder/(name+MARK+'.mp3');shutil.copyfile(made,dest)
     s=normalize_song(o['song'])

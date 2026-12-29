@@ -59,6 +59,7 @@ class UI:
   self.mark=DEFAULT.copy();self.mark_label=tk.StringVar(value='워터마크  OFF')
   small(top,'',lambda:Editor(self),size=14,pady=7).pack(side='right',padx=8);top.winfo_children()[-1].config(textvariable=self.mark_label)
   small(top,'영상 변환',self.convert,size=14,pady=7).pack(side='right')
+  small(top,'쇼츠 이어 붙이기',self.stitch,size=14,pady=7).pack(side='right',padx=8)   # 완성한 쇼츠 여러 개를 하나로, stitch_ui.py
   self.manual_style=False;self.auto_note=''
   self.eq=equalizer.clean({});self.eq_label=tk.StringVar(value=equalizer.label(self.eq))   # equalizer of the finished sound
   self.after_stock=False
@@ -71,6 +72,7 @@ class UI:
   side=tk.Frame(bot,bg=BG);side.pack(side='left',fill='both',expand=True,padx=(0,14))
   line=tk.Frame(side,bg=BG);line.pack(fill='x')
   small(line,'저장 폴더',self.folder,size=12,pady=3).pack(side='right',padx=(6,0))
+  small(line,'업로드 문구',self.posting,size=12,pady=3).pack(side='right',padx=(6,0))   # 제목 · 설명 · 태그 추천, posting_ui.py
   self.open=small(line,'결과 재생',self.play,size=12,pady=3);self.open.pack(side='right');self.open.config(state='disabled')
   self.status=tk.Label(line,text='영상 파일을 추가해 주세요.',font=('맑은 고딕',13),bg=BG,fg=M,anchor='w');self.status.pack(side='left',fill='x',expand=True)
   self.bar=ttk.Progressbar(side,maximum=100);self.bar.pack(fill='x',pady=(7,4))
@@ -223,6 +225,16 @@ class UI:
   if self.busy or self.running:self.info.set('현재 작업이 끝나면 열어 주세요.');return
   from convert_ui import Convert
   self.hush();return Convert(self)
+ def stitch(self):
+  """완성한 쇼츠 여러 개를 순서대로 붙이는 창을 엽니다."""
+  if self.busy or self.running:self.info.set('현재 작업이 끝나면 열어 주세요.');return
+  from stitch_ui import Stitch
+  self.hush();return Stitch(self)
+ def posting(self,video=None):
+  """틱톡과 유튜브에 올릴 제목, 설명, 태그를 추천하는 창을 엽니다."""
+  if self.busy or self.running:self.info.set('현재 작업이 끝나면 열어 주세요.');return
+  from posting_ui import Posting
+  self.hush();return Posting(self,video)
  def lyrics(self):
   if not self.busy and not self.running:Lyrics(self)
   else:self.info.set('현재 작업이 끝나면 열어 주세요.')

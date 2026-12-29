@@ -373,7 +373,8 @@ def run(o,log=print,progress=lambda p:None,cancel=lambda:False,planned=lambda tl
   plain=sum(not quality.source(f,quality.AI)[1] for f in {s['file'] for s in tl['shots']}) if o.get('quality')==quality.AI else 0
   log(f"{'타임라인' if o.get('timeline') else o.get('order','순차')} · {len(cuts)-1}컷 · 영상 출력 중{f' · 기본 보정 {plain}개' if plain else ''}")
   shots=[dict(index=s['index'],file=Path(s['file']).name,start=s['start'],frames=s['frames'],effects=c) for s,c in zip(tl['shots'],art.configs)]
-  (tmp/'beats.json').write_text(json.dumps(dict(zones=o.get('zones',[]),order=o.get('order','순차'),shots=shots,estimated_bpm=tempo,beats=tl['beats'],cuts=cuts,fps=fps),indent=2))
+  # style: 업로드 문구 추천(posting.py)이 읽는 장르. 내 음악이나 원래 소리이면 비워 둡니다.
+  (tmp/'beats.json').write_text(json.dumps(dict(style=o.get('style','') if o['mode'] in (MODES[0],MODES[3]) else '',zones=o.get('zones',[]),order=o.get('order','순차'),shots=shots,estimated_bpm=tempo,beats=tl['beats'],cuts=cuts,fps=fps),indent=2))
   args=[FF,'-loglevel','error','-nostdin','-y','-f','rawvideo','-pix_fmt','bgr24','-s',f'{w}x{h}','-r',str(fps),'-i','pipe:0','-i',str(wav),'-map','0:v:0','-map','1:a:0','-vf','scale=out_color_matrix=bt709:out_range=tv,format=yuv420p','-c:v','libx264','-preset','veryfast','-threads','5','-crf','17','-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709','-c:a','aac','-b:a','192k','-movflags','+faststart',str(mp4)]
   proc=sp.Popen(args,stdin=sp.PIPE,stderr=sp.PIPE,creationflags=HIDE)
   try:

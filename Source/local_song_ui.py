@@ -96,7 +96,7 @@ class LocalSong:
     if self.busy:return
     self.keep()
     if not local_song.installed():
-        if mb.askyesno('로컬 노래 AI 설치',f'ACE-Step 1.5(MIT 라이선스)를 한 번만 내려받습니다.\n모델은 huggingface.co, 실행 파일은 제작자 사이트 serveurperso.com에서 받습니다.\n{local_song.need()/1e9:.1f}GB이며 BeatCut-AI 폴더에 저장합니다. 계속할까요?',parent=self.win):self.run('install',local_song.install)
+        if mb.askyesno('로컬 노래 AI 설치',f'ACE-Step 1.5(MIT 라이선스)를 한 번만 내려받습니다.\n모델은 huggingface.co, 실행 파일은 제작자 사이트 serveurperso.com에서 받습니다.\n{local_song.need()/1e9:.1f}GB이며 아래 폴더에 저장합니다. 계속할까요?\n{local_song.HOME}',parent=self.win):self.run('install',local_song.install)
         return
     now=effective(self.app.vocals)
     if background(now):pass   # music alone needs no lyrics

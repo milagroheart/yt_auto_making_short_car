@@ -1,6 +1,6 @@
 """Picture quality: simple correction while drawing, and AI enlargement that is made once per video and kept.
 
-The original video is never changed. AI copies are stored next to the program in BeatCut-AI, and have the same frames
+The original video is never changed. AI copies are stored next to the program in BeatCut-AI/Videos, and have the same frames
 as the original, so a timeline works with either of them.
 """
 import hashlib,math,os,shutil,subprocess as sp,tempfile,time,urllib.request,uuid,zipfile
@@ -8,13 +8,15 @@ from functools import lru_cache
 from pathlib import Path
 import cv2 as cv
 import numpy as np
+import shared
 from music import FF,HIDE
 from tracks import BASE
 
 AI='AI 업스케일'
 MODES=('끔','기본 · 약하게','기본 · 보통','기본 · 강하게',AI)
 LEVEL={MODES[1]:.5,MODES[2]:1,MODES[3]:1.6,AI:1}   # videos without an AI copy get the normal correction
-HOME=BASE/'BeatCut-AI'
+WORK=BASE/'BeatCut-AI'   # own data of BeatCut: AI copies, temporary files and logs. It never goes into the shared folder.
+HOME=shared.place('bin/realesrgan',WORK,'realesrgan-ncnn-vulkan*')   # the program, usable by other projects too
 TOOL='https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip'
 TOOL_HASH='abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d'
 SMALL='https://raw.githubusercontent.com/upscayl/custom-models/4b6d2cfa59c7442af115dfc6e50fd8d7d40b96ef/models/'
@@ -58,7 +60,7 @@ def _name(path,size,stamp):
 
 def copy_of(path):
     """Where the AI copy of a video belongs."""
-    s=os.stat(path);return HOME/'Videos'/(_name(str(path),s.st_size,int(s.st_mtime))+'.mp4')
+    s=os.stat(path);return WORK/'Videos'/(_name(str(path),s.st_size,int(s.st_mtime))+'.mp4')
 
 def source(path,mode):
     """File to read pictures from, and whether it is an AI copy."""
@@ -127,7 +129,7 @@ def fetch(url,want,dest,say,check):
     finally:discard(part)
 
 def install(say=lambda s:None,check=lambda:None,file=None):
-    """Put the AI program into BeatCut-AI. file = the same zip, downloaded by hand."""
+    """Put the AI program into the shared folder. file = the same zip, downloaded by hand."""
     HOME.mkdir(parents=True,exist_ok=True);pack=HOME/'download.zip'
     try:
         if file:
@@ -150,8 +152,8 @@ def install(say=lambda s:None,check=lambda:None,file=None):
 
 def test(check=lambda:None):
     """Try the AI on a tiny picture, so a missing graphics driver shows up right after installing."""
-    model=next(m for m in MODELS.values() if has(m))
-    with tempfile.TemporaryDirectory(prefix='work-',dir=HOME,ignore_cleanup_errors=True) as td:
+    model=next(m for m in MODELS.values() if has(m));WORK.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='work-',dir=WORK,ignore_cleanup_errors=True) as td:
         a=Path(td)/'in';a.mkdir();save(a/'0000.png',np.full((32,32,3),128,np.uint8));upscale(a,Path(td)/'out',model,check)
 
 # OpenCV's own imwrite and imread fail on Windows without a word when a folder name is Korean. So Python handles the file itself.
@@ -186,7 +188,7 @@ def convert(path,model,progress=lambda done,total,left:None,check=lambda:None):
     dest=copy_of(path);dest.parent.mkdir(parents=True,exist_ok=True);part=dest.with_name(dest.stem+'.'+uuid.uuid4().hex[:6]+'.part.mp4');enc=None;size=None;done=0;start=time.time()
     try:
         if shutil.disk_usage(dest.parent).free<2*1024**3:raise ValueError('저장 공간이 2GB보다 적습니다. 공간을 비운 뒤 다시 시도하세요.')
-        with tempfile.TemporaryDirectory(prefix='work-',dir=HOME,ignore_cleanup_errors=True) as td:
+        with tempfile.TemporaryDirectory(prefix='work-',dir=WORK,ignore_cleanup_errors=True) as td:
             for n in range(0,total,BATCH):
                 a=Path(td)/f'in{n}';b=Path(td)/f'out{n}';a.mkdir();got=0
                 for k in range(min(BATCH,total-n)):

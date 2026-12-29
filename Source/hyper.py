@@ -3,7 +3,7 @@
 A film is a folder of pictures with transparency: dir, a (first frame on the timeline), n (length in frames), fps (of the pictures), count, kind, on.
 Kinds: intro (the car cut out in front of a big title), trio (three slanted pictures), scan (a frame that locks on to the car), outro (closing text over a strip of pictures).
 The look of intro, trio and outro here is the set '사선'. The other sets are in designs.py, look['design'] names the wanted one.
-Node.js and HyperFrames are downloaded once into BeatCut-Tools. No account is needed and nothing is uploaded.
+Node.js and HyperFrames are downloaded once into SharedTools/bin/hyperframes. No account is needed and nothing is uploaded.
 """
 import json,os,re,shutil,subprocess as sp,tempfile,time,uuid,zipfile
 from collections import OrderedDict
@@ -11,17 +11,18 @@ from html import escape
 from pathlib import Path
 import cv2 as cv
 import numpy as np
-import quality,titles
+import quality,shared,titles
 from music import FF,HIDE
 from tracks import BASE
 
-HOME=BASE/'BeatCut-Tools'/'hyperframes'
+HOME=shared.place('bin/hyperframes',BASE/'BeatCut-Tools'/'hyperframes','node_modules/.package-lock.json')   # programs only, usable by other projects too
+WORK=quality.WORK   # pages while they are drawn, the log and the list of recent designs
 VERSION='0.10.79'
 NODE='https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip'
 NODE_HASH='4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366'
 KINDS=dict(intro='인트로',trio='3분할 장면',scan='조준 그래픽',outro='엔딩')
 PROBE=('win32-x64','5.1.0') if os.name=='nt' else ('linux-x64','5.2.0')
-ERRORS=HOME/'last-error.txt'   # what went wrong the last time, for repairs
+ERRORS=WORK/'scene-last-error.txt'   # what went wrong the last time, for repairs
 MOST=12
 
 # ---- the programs
@@ -51,7 +52,7 @@ def installed():
     return bool(node() and cli() and probe() and (HOME/'node_modules'/'.package-lock.json').is_file())
 
 def surroundings(way=None):
-    """Environment for Node: usage reports and update checks off, everything kept inside BeatCut-Tools. way = browser to use."""
+    """Environment for Node: usage reports and update checks off, everything kept inside HOME. way = browser to use."""
     e=dict(os.environ,HYPERFRAMES_NO_TELEMETRY='1',DO_NOT_TRACK='1',HYPERFRAMES_NO_UPDATE_CHECK='1',HYPERFRAMES_NO_AUTO_INSTALL='1',HYPERFRAMES_SKIP_SKILLS='1',NODE_USE_SYSTEM_CA='1',
            HYPERFRAMES_CONFIG_DIR=str(HOME/'config'),HYPERFRAMES_CACHE_DIR=str(HOME/'cache'),npm_config_cache=str(HOME/'npm-cache'),npm_config_update_notifier='false')
     e['PATH']=str(Path(node()).parent)+os.pathsep+e.get('PATH','')
@@ -89,7 +90,7 @@ def call(args,folder,check,tell=lambda s:None,way=None):
     return text
 
 def install(say=lambda s:None,check=lambda:None):
-    HOME.mkdir(parents=True,exist_ok=True);quality.discard(ERRORS)
+    HOME.mkdir(parents=True,exist_ok=True);WORK.mkdir(parents=True,exist_ok=True);quality.discard(ERRORS)
     if not node():
         pack=HOME/(uuid.uuid4().hex+'.zip');new=HOME/('new-'+uuid.uuid4().hex)
         try:
@@ -101,7 +102,7 @@ def install(say=lambda s:None,check=lambda:None):
         say('HyperFrames 설치 중 (약 210MB, 처음 한 번만)')
         (HOME/'package.json').write_text('{"private":true}','utf-8')
         npm=next((p for p in (Path(node()).parent/'node_modules/npm/bin/npm-cli.js',Path(node()).resolve().parent.parent/'lib/node_modules/npm/bin/npm-cli.js') if p.is_file()),None)
-        if not npm:raise ValueError('npm을 찾을 수 없습니다. BeatCut-Tools\\hyperframes 폴더를 지우고 다시 시도하세요.')
+        if not npm:raise ValueError('npm을 찾을 수 없습니다. 이 폴더를 지우고 다시 시도하세요.\n'+str(HOME))
         # Scripts of packages are not needed, so they are not run.
         call([npm,'install','hyperframes@'+VERSION,*([] if probe() else ['@ffprobe-installer/'+'@'.join(PROBE)]),'--ignore-scripts','--no-audit','--no-fund','--save-exact'],HOME,check)
         if not installed():raise ValueError('HyperFrames 설치를 확인하지 못했습니다.')
@@ -261,12 +262,12 @@ def page(specs,look,W,H,length):
 def make(specs,look,pictures,size,fps,folder,say=lambda s:None,check=lambda:None,progress=lambda v:None):
     """Render scenes and return their films. specs = kind, a and n (frames on the timeline), texts and names of pictures.
     pictures = name -> image. The films are kept in folder, one folder for each."""
-    W,H=size;rate=min(30,fps);folder=Path(folder);folder.mkdir(parents=True,exist_ok=True);HOME.mkdir(parents=True,exist_ok=True);at=0
-    for old in HOME.glob('page-*'):   # left over from a program that was closed in the middle
+    W,H=size;rate=min(30,fps);folder=Path(folder);folder.mkdir(parents=True,exist_ok=True);WORK.mkdir(parents=True,exist_ok=True);at=0
+    for old in WORK.glob('page-*'):   # left over from a program that was closed in the middle
         if time.time()-old.stat().st_mtime>86400:shutil.rmtree(old,ignore_errors=True)
     for s in specs:s['count']=max(2,round(s['n']*rate/fps));s['start']=at/rate;s['length']=s['count']/rate;at+=s['count']
     rows=[]
-    with tempfile.TemporaryDirectory(prefix='page-',dir=HOME,ignore_cleanup_errors=True) as td:
+    with tempfile.TemporaryDirectory(prefix='page-',dir=WORK,ignore_cleanup_errors=True) as td:
         td=Path(td)
         for name,img in pictures.items():(td/name).write_bytes(cv.imencode(Path(name).suffix,img,[cv.IMWRITE_JPEG_QUALITY,92] if name.endswith('.jpg') else [])[1].tobytes())
         if installed():quality.discard(ERRORS)
