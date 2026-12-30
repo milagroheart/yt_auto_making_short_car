@@ -2,12 +2,12 @@
 
 Each song is kept as three files in Exports/music: name_LocalAI.mp3, .lyrics.txt and .song.json (the settings it was made with).
 """
-import hashlib,json,os,re,shutil,subprocess as sp,tempfile,threading,time,urllib.request
+import hashlib,json,os,random,re,shutil,subprocess as sp,tempfile,threading,time,urllib.request
 from pathlib import Path
 import quality,shared
 from music import PRESETS,HIDE
-import sounds
-from song import FIELDS,VOICE,STYLE,LANG,HOOKS,stages,background,backdrop,chop_voice,effective,humming,intro,lyric_plan,normalize_song
+import ai_voices,sounds
+from song import FIELDS,VOICE,STYLE,LANG,HOOKS,stages,background,backdrop,chop_voice,effective,entrance,humming,intro,lyric_plan,normalize_song
 
 HOME=shared.place('bin/acestep',quality.WORK/'acestep','ace-lm*')   # program and models, usable by other projects too
 MARK='_LocalAI'
@@ -104,6 +104,8 @@ def request(o):
         words=(humming if who in HOOKS else stages)(dict(o,song=s),who) if who else '[Instrumental]'
         # Animals and sounds that do not exist are described as an instrument, nobody sings them.
         if who and who not in HOOKS:voice=', '.join(sounds.lead(who,s['recipe'],s['melody']==FIELDS['melody'][0]))+', no human singing'
+        lead=entrance(dict(o,song=s),base['duration'])
+        if lead:voice+=f", starts with an instrumental intro, the {'voice' if who in HOOKS else 'lead sound'} enters after about {lead/1000:.0f} seconds"
         # The user's own request (the English translation if there is one) stands before the general words.
         caption=[backdrop(dict(o,song=s),PRESETS[o['style']][-1]),voice,o.get('extra','').strip()[:400],'full arrangement with steady drums and deep bass','polished modern mix']
         return dict(base,caption=', '.join(c for c in caption if c),lyrics=words,vocal_language='unknown')
@@ -149,13 +151,18 @@ def call(args,folder,check,limit=30,note='song-last-error.txt'):
 def make(o,folder,name,say=lambda s:None,check=lambda:None):
     """Make one song in folder. Returns its path."""
     if not installed():raise ValueError('로컬 노래 AI를 먼저 설치하세요.')
-    ask=request(o);folder=Path(folder);folder.mkdir(parents=True,exist_ok=True);quality.WORK.mkdir(parents=True,exist_ok=True)
+    # 저장한 목소리를 골랐으면 그 소리 종류와 시드를 쓰고, 음색 참고 소리를 함께 넘깁니다 (ai_voices.py).
+    voice=ai_voices.get(normalize_song(o['song'])['ai_voice']) if background(normalize_song(o['song'])) else None
+    if voice:o=ai_voices.apply(o,voice)
+    ask=request(o);ask['seed']=voice['seed'] if voice and voice['seed'] is not None else random.randrange(1,2**31)   # 시드를 남겨야 목소리를 저장할 때 함께 기억합니다
+    folder=Path(folder);folder.mkdir(parents=True,exist_ok=True);quality.WORK.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='work-',dir=quality.WORK,ignore_cleanup_errors=True) as td:
         f=Path(td)/'request.json';f.write_text(json.dumps(ask,ensure_ascii=False),'utf8');models=HOME/'models'
         # 90초가 넘는 노래는 오래 걸리고, 구상에 쓰는 기억 공간도 더 필요합니다 (1초에 5칸).
         limit=30 if ask['duration']<=90 else 120;room='4096' if ask['duration']<=300 else '8192'
         say('1/2  멜로디와 노래 구상 중');log=call([tool('ace-lm'),'--models',models,'--request',f,'--max-seq',room],td,check,limit)
         say('2/2  반주와 보컬 만드는 중');synth=[tool('ace-synth'),'--models',models,'--request',Path(td)/'request0.json']
+        if voice:shutil.copyfile(ai_voices.wav(voice['id']),Path(td)/'voice.wav');synth+=['--ref-audio',Path(td)/'voice.wav']   # 한글 경로를 피하려고 복사합니다
         try:log+=call(synth,td,check,limit)
         except InterruptedError:raise
         # Usually the graphics memory was full: once more in smaller pieces.
@@ -168,7 +175,7 @@ def make(o,folder,name,say=lambda s:None,check=lambda:None):
         dest=folder/(name+MARK+'.mp3');shutil.copyfile(made,dest)
     s=normalize_song(o['song'])
     if not background(s):dest.with_suffix('.lyrics.txt').write_text(s['lyrics'],'utf8')
-    dest.with_suffix('.song.json').write_text(json.dumps(dict({k:o[k] for k in ('style','bpm','duration')},extra=o.get('extra',''),song=s),ensure_ascii=False),'utf8')
+    dest.with_suffix('.song.json').write_text(json.dumps(dict({k:o[k] for k in ('style','bpm','duration')},extra=o.get('extra',''),song=s,seed=ask['seed']),ensure_ascii=False),'utf8')
     return dest
 
 def takes(folder):
@@ -177,7 +184,7 @@ def takes(folder):
     for f in Path(folder).glob('*'+MARK+'.song.json'):
         song=f.with_name(f.name[:-len('.song.json')]+'.mp3')
         try:
-            o=json.loads(f.read_text('utf8'));o['song']=normalize_song(o['song']);int(o['bpm']);int(o['duration'])
+            o=json.loads(f.read_text('utf8'));o['song']=normalize_song({'enter':'처음부터',**o['song']});int(o['bpm']);int(o['duration'])   # 이 설정이 없던 때의 노래는 처음부터 소리가 나옵니다
             more=paid(song)
             if (song.is_file() or more) and o['style'] in PRESETS:out.append(((song if song.is_file() else f).stat().st_mtime,song,o,more))
         except (OSError,ValueError,KeyError,TypeError):continue

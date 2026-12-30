@@ -72,6 +72,8 @@ class Library:
     btn(a,'폴더 추가',self.add);btn(a,'새로고침',self.scan)
     a=row();btn(a,'▶ 미리듣기',self.play);btn(a,'■ 정지',self.stop);btn(a,'이 음원 선택',self.choose,True);btn(a,'삭제',self.delete);btn(a,'폴더 열기',self.open);btn(a,'닫기',self.close)
     self.time=tk.StringVar();tk.Label(a,textvariable=self.time,bg=bg,fg=accent,font=('맑은 고딕',14,'bold')).pack(side='right')   # 재생 중인 시간
+    # 재생 위치 막대. 누르거나 끌어서 듣고 싶은 곳으로 옮깁니다
+    self.seeker=soundmeter.Seeker(w,lambda at,all:self.time.set(f'{clock(at)} / {clock(all)}'),lambda:(self.stop(),self.msg.set('재생 위치를 옮기지 못했습니다. 다시 들어 주세요.')));self.seeker.pack(fill='x',pady=(4,2))
     self.msg=tk.StringVar();self.where=tk.StringVar()
     for v,col in [(self.msg,accent),(self.where,fg)]:
         tk.Label(w,textvariable=v,bg=bg,fg=col,anchor='w',justify='left',wraplength=745,font=('맑은 고딕',10)).pack(fill='x',pady=2)
@@ -143,7 +145,7 @@ class Library:
     try:soundmeter.stop()
     except RuntimeError:pass
     if self.tmp:self.tmp.cleanup();self.tmp=None
-    self.time.set('');self.msg.set('재생 준비')
+    self.seeker.show(None);self.time.set('');self.msg.set('재생 준비')
  def play(self):
     self.selected()
     if not self.path:return
@@ -157,7 +159,7 @@ class Library:
     self.window.after(70,self.poll);self.show_lengths()
     if self.tmp:   # 재생 중이면 시간을 보여 주고, 끝나면 정지한 모습으로 돌립니다
         at=soundmeter.spot()
-        if at:self.time.set(f'{clock(at[0])} / {clock(at[1])}')
+        if at:self.seeker.show(at)
         else:self.stop()
     while not self.queue.empty():
         token,x=self.queue.get()

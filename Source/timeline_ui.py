@@ -770,7 +770,7 @@ class Timeline:
  def hit(self,cfg,a,b):
   """First frame in the clip where its effect is on."""
   if not cfg['interval']:return a
-  grid=timeline.beat_grid(self.tl['beats'],self.tl['fps'],self.total)
+  grid=timeline.pulses(self.tl,self.tl['fps'],self.total)
   return next((int(k) for n,k in enumerate(grid) if a<=k<b and n%cfg['interval']==0),None)
  def still(self):
   self.later=None;o=self.job();a,b=timeline.cuts(self.tl)[self.i:self.i+2];cfg=timeline.config(o,self.shot)

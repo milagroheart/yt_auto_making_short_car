@@ -17,13 +17,19 @@ import copy,wave
 from bisect import bisect_right
 import numpy as np
 import drive,effects,hyper,layers,partcut,plate,sfx,titles
-from music import SHORTEST,LONGEST
+from music import SHORTEST,LONGEST,begin,wait
 
 KEYS=('names','power','powers','interval','mute','zoom','shake','curve','points','color')
 
 def beat_grid(beats,fps,n):
     grid=np.unique(np.clip(np.rint(np.asarray(beats,float)*fps).astype(int),0,n-1))
     return np.r_[0,grid] if grid[0]>.20*fps else grid
+
+def pulses(tl,fps,n):
+    """줌과 박자 효과가 뛰는 프레임. 노래 속도가 절반으로 잡혔으면(double) 박자 사이에도 하나씩 넣습니다. 원래 박자는 항상 짝수 번째입니다."""
+    g=beat_grid(tl['beats'],fps,n)
+    if not tl.get('double') or len(g)<2:return g
+    out=np.empty(2*len(g),int);out[::2]=g;out[1:-1:2]=(g[:-1]+g[1:])//2;out[-1]=min(n-1,g[-1]+(g[-1]-g[-2])//2);return np.unique(out)
 
 def beat_marks(grid,fps,n):
     return [0]+[int(k) for k in grid if .15*fps<k<n-.15*fps]+[n]
@@ -42,7 +48,7 @@ def create(o,beats,cuts,plan):
         shots.append(dict(file=str(o['files'][q['index']]),index=q['index'],start=q['start'],frames=q['frames'],
                           slots=marks.index(b)-marks.index(a),effects=None))
     return dict(version=1,fps=fps,duration=o['duration'],loop=bool(o['loop']),closed=o.get('closing') is not None,
-                mode=o['mode'],beats=[float(b) for b in beats],marks=marks,audio='',shots=shots)
+                mode=o['mode'],begin=begin(o),wait=wait(o),beats=[float(b) for b in beats],marks=marks,audio='',shots=shots)   # begin, wait = 배치할 때 쓴 음악의 시작 위치와 노래 지연
 
 def clean(d):
     """Return a safe copy of saved data, or None when it cannot be used."""
@@ -65,7 +71,7 @@ def clean(d):
             if type(s.get('speed'))==int and 10<=s['speed']<=1000 and s['speed']!=100:shots[-1]['speed']=s['speed']
         if sum(s['slots'] for s in shots)!=len(marks)-1:return None
         text=titles.clean(d.get('titles'),marks[-1])
-        return dict(version=1,fps=fps,duration=duration,loop=bool(d['loop']),closed=bool(d['closed']),mode=str(d['mode']),
+        return dict(version=1,fps=fps,duration=duration,loop=bool(d['loop']),closed=bool(d['closed']),mode=str(d['mode']),begin=max(0.,float(d.get('begin') or 0)),wait=max(0.,float(d.get('wait') or 0)),double=d.get('double') is True,
                     beats=beats,marks=marks,audio=str(d['audio']),shots=shots,**layers.clean(d,marks[-1]),**{k:v for k,v in (('titles',text),('films',hyper.clean(d.get('films'),marks[-1])),('sounds',sfx.clean(d.get('sounds'),marks[-1])),('gauge',drive.clean(d.get('gauge'))),('plate',plate.clean(d.get('plate')))) if v})
     except (KeyError,TypeError,ValueError,IndexError,AttributeError):return None
 

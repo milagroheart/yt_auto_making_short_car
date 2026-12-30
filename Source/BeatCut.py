@@ -120,6 +120,8 @@ class UI:
   self.shown=None;self.list.bind('<<TreeviewSelect>>',self.picked)
   # Two clicks on a video play it. Two more clicks, or another video, stop it.
   self.clip=ClipPlayer(root,self.show_frame,self.clip_ended);self.list.bind('<Double-1>',self.toggle_clip);self.list.bind('<Triple-1>',lambda e:'break')   # a third quick click must not stop it again
+  # 원본 영상의 재생 위치 막대. 영상 바로 아래에 항상 보입니다 (자리는 layout_split)
+  self.clip_seek=soundmeter.Seeker(self.split_area,self.say_clip,self.clip.stop,jump=self.clip.seek,where=self.clip.where)
   self.split_area.bind('<Configure>',self.layout_split)
   self.thumb.bind('<Configure>',self.schedule_image)
   actions=tk.Frame(left,bg=P);actions.pack(side='bottom',fill='x',pady=(9,0))
@@ -130,23 +132,33 @@ class UI:
   small(actions,'−',lambda:self.change_weight(-1),A,14,True,4).pack(side='right')
   tk.Label(actions,text='비중',font=('맑은 고딕',12),bg=P,fg=M).pack(side='right',padx=8)
   self.split_area.pack(fill='both',expand=True,pady=(6,0))
-  music=tk.Frame(right,bg=P,padx=20,pady=13);music.pack(fill='x')
+  music=tk.Frame(right,bg=P,padx=20,pady=9);music.pack(fill='x')
   head=tk.Frame(music,bg=P);head.pack(fill='x')
   self.txt(head,'2    음악 고르기',17,T,'bold').pack(side='left')
   small(head,'영상에 맞는 장르 추천',lambda:self.suggest(True),A).pack(side='right')
   self.vocal_btn=tk.StringVar(value='가사 · 보컬');vocal=small(head,'',self.lyrics);vocal.config(textvariable=self.vocal_btn);vocal.pack(side='right',padx=8)
-  Choice(music,self.var['mode'],[(m,*t) for m,t in zip(MODES,[('자동 작곡','무료'),('내 음악','파일 · 보관함'),('영상 소리','첫 영상 사용'),('ElevenLabs','AI 노래 · 배경음악')])],True).pack(fill='x',pady=(10,9))
+  Choice(music,self.var['mode'],[(m,*t) for m,t in zip(MODES,[('자동 작곡','무료'),('내 음악','파일 · 보관함'),('영상 소리','첫 영상 사용'),('ElevenLabs','AI 노래 · 배경음악')])],True).pack(fill='x',pady=(8,6))
   line=tk.Frame(music,bg=P);line.pack(fill='x')
   self.txt(line,'장르',14,M).pack(side='left',padx=(0,8))
   self.genre_box=ttk.Combobox(line,textvariable=self.var['style'],values=STYLES,state='readonly',width=20,font=('맑은 고딕',15));self.genre_box.pack(side='left')
   self.genre_box.bind('<<ComboboxSelected>>',lambda event:self.apply_style(True))
   self.hear=small(line,'▶ 듣기',self.audition,A,14,True);self.hear.config(width=7);self.hear.pack(side='left',padx=8)
   self.songs=tk.Frame(line,bg=P)
+  # 듣는 음악의 재생 위치 막대와 시간. 누르거나 끌어서 듣고 싶은 곳으로 옮깁니다.
+  # 멈춰 있어도 항상 보입니다. 이 줄이 차지하는 만큼 둘레 여백을 줄여 아래 설정이 가려지지 않게 했습니다
+  spot=tk.Frame(music,bg=P);spot.pack(fill='x',pady=(3,0));self.heard=tk.StringVar()
+  tk.Label(spot,textvariable=self.heard,font=('맑은 고딕',12,'bold'),width=12,anchor='e',bg=P,fg=A).pack(side='right')
+  self.seeker=soundmeter.Seeker(spot,lambda at,all:self.heard.set(f'{clock(at)} / {clock(all)}'),lambda:(self.hush(),self.info.set('재생 위치를 옮기지 못했습니다. 다시 들어 주세요.')),self.play_left);self.seeker.pack(side='left',fill='x',expand=True)
   # What stands below the genre depends on the music source. See show_tune.
   self.slot=tk.Frame(music,bg=P);self.slot.pack(fill='x')
   self.file_row=tk.Frame(self.slot,bg=P)
   small(self.file_row,'음원 보관함',lambda:self.library(self.r)).pack(side='right');small(self.file_row,'파일 선택',self.song).pack(side='right',padx=6)
   music_file=self.ent(self.file_row,'music');music_file.config(font=('맑은 고딕',13));music_file.pack(side='left',fill='x',expand=True,ipady=7)
+  # 내 음악을 어디부터 쓸지. 들으면서 고르고, 미리보기 · 편집 · 완성 영상이 모두 이 위치부터 씁니다 (music.begin)
+  self.begin_row=tk.Frame(self.slot,bg=P);self.begin_text=tk.StringVar()
+  tk.Label(self.begin_row,textvariable=self.begin_text,font=('맑은 고딕',14),width=17,anchor='w',bg=P,fg=T).pack(side='left')
+  for text,fn,color in (('여기부터 쓰기',self.begin_here,A),('−0.5초',lambda:self.set_begin(self.begin()-.5,True),T),('+0.5초',lambda:self.set_begin(self.begin()+.5,True),T),('처음부터',lambda:self.set_begin(0,True),T)):small(self.begin_row,text,fn,color,12,pady=3).pack(side='left',padx=(0,6))
+  self.var['music'].trace_add('write',lambda *_:self.var['begin'].set('0'));self.var['begin'].trace_add('write',lambda *_:self.show_begin())
   # ElevenLabs can repeat a short voice even when no lyrics are written.
   self.chop=tk.StringVar(value=self.vocals['chop']);self.chop_row=tk.Frame(self.slot,bg=P)
   self.melody=tk.StringVar(value=self.vocals['melody'])
@@ -159,6 +171,10 @@ class UI:
    cells=tk.Label(self.chop_row,text=title,font=('맑은 고딕',14),bg=P,fg=M,width=8,anchor='w'),Choice(self.chop_row,var,rows,size=13)
    for c,cell in enumerate(cells):cell.grid(row=n,column=c,sticky='w',pady=(0,6))
   self.melody.trace_add('write',lambda *_:self.keep_voice('melody',self.melody))
+  # 배경음악에서 넣을 소리가 나오기 시작하는 때. 그 전에는 반주만 나옵니다 (song.entrance)
+  self.enter=tk.StringVar(value=self.vocals['enter']);self.enter_box=tk.Frame(self.chop_row,bg=P);self.enter_box.grid(row=1,column=1,sticky='e',pady=(0,6))   # 좁은 창에서도 잘리지 않게 노래 방식 단추 옆 빈자리에 둡니다
+  tk.Label(self.enter_box,text='소리',font=('맑은 고딕',13),bg=P,fg=M).pack(side='left',padx=(0,6));ttk.Combobox(self.enter_box,textvariable=self.enter,values=FIELDS['enter'],state='readonly',width=7,font=('맑은 고딕',13)).pack(side='left')
+  self.enter.trace_add('write',lambda *_:self.keep_voice('enter',self.enter))
   # Sung lyrics, or background music. The mood and the wordless voice belong to background music.
   self.kind=tk.StringVar(value=self.vocals['kind']);self.mood=tk.StringVar(value=self.vocals['mood']);self.kind_row=tk.Frame(self.slot,bg=P)
   tk.Label(self.kind_row,text='종류',font=('맑은 고딕',14),bg=P,fg=M,width=8,anchor='w').pack(side='left');Choice(self.kind_row,self.kind,[(v,v) for v in FIELDS['kind']],size=13).pack(side='left')
@@ -174,15 +190,20 @@ class UI:
   self.local_btn=small(self.first_row,'노래 만들기 · 듣기',self.local_song,A);self.first.trace_add('write',lambda *_:self.keep_voice('first',self.first))
   self.note=tk.Label(self.slot,font=('맑은 고딕',13),bg=P,fg=M,anchor='w',justify='left')
   self.tune_part=tk.Frame(self.slot,bg=P);self.build_tune(self.tune_part)
-  form=tk.Frame(right,bg=P,padx=20,pady=13);form.pack(fill='both',expand=True,pady=(12,0))
+  form=tk.Frame(right,bg=P,padx=20,pady=9);form.pack(fill='both',expand=True,pady=(12,0))
   self.txt(form,'3    영상 모양',17,T,'bold').pack(anchor='w')
   def line(title,make):
-   row=tk.Frame(form,bg=P);row.pack(fill='x',pady=(9,0))
+   row=tk.Frame(form,bg=P);row.pack(fill='x',pady=(6,0))
    tk.Label(row,text=title,font=('맑은 고딕',14),width=7,anchor='w',bg=P,fg=M).pack(side='left');make(row).pack(side='left')
   line('비율',lambda p:Choice(p,self.var['ratio'],[('9:16','9:16 세로'),('4:5','4:5'),('1:1','1:1'),('16:9','16:9 가로')]))
   line('길이',lambda p:Length(p,self.var['duration']))
   line('컷 속도',lambda p:Choice(p,self.var['step'],[('1박','빠르게 1박'),('2박','보통 2박'),('4박','느리게 4박'),('8박','8박'),('컷 없이','컷 없이')]))
-  line('화질',lambda p:Choice(p,self.var['resolution'],[('720','720'),('1080','1080')]))
+  def quality_and_wait(p):
+   # 노래 지연: 영상이 먼저 나오고 노래가 뒤에 들어옵니다 (music.later). 모든 음악 종류에 씁니다
+   box=tk.Frame(p,bg=P);Choice(box,self.var['resolution'],[('720','720'),('1080','1080')]).pack(side='left')
+   self.txt(box,'노래 지연',14,M).pack(side='left',padx=(28,8));pick=ttk.Combobox(box,textvariable=self.var['wait'],values=list(WAITS),state='readonly',width=6,font=('맑은 고딕',14));pick.pack(side='left')
+   pick.bind('<<ComboboxSelected>>',lambda e:self.show_wait());return box
+  line('화질',quality_and_wait)
   self.detail=Fold(form,'세부 설정','BPM · fps · 화면 맞춤 · 화질 보정 · 비트 줌 · 흔들림 등',lambda:(self.tune_fold.set(False),self.show_tune()));self.detail.after=self.show_tune
   self.tune_fold.before=lambda:self.detail.set(False)
   grid=tk.Frame(self.detail.box,bg=P);grid.pack(fill='x')
@@ -318,16 +339,20 @@ class UI:
   g=sounds.group(self.chop.get());self.sound.set(g)
   for part in (self.sound_pick,self.remix):part.pack_forget()
   self.sound_box.grid_remove()
+  if g==sounds.NONE:self.enter_box.grid_remove()
+  else:self.enter_box.grid()
   if g==sounds.NEW:self.remix.pack(side='left');self.sound_box.grid()
   elif len(sounds.GROUPS[g])>1:self.sound_pick.config(values=sounds.GROUPS[g]);self.sound_pick.pack(side='left');self.sound_box.grid()
  def voice_text(self,o):
   """What an ElevenLabs song without written lyrics will be."""
+  return self.voice_kind(o)+(f" 반주로 시작해 소리는 {o['song']['enter']}에 나옵니다." if chop_voice(o) and o['song']['enter']!=FIELDS['enter'][0] else '')
+ def voice_kind(self,o):
   who=chop_voice(o);long=o['song']['melody']!=FIELDS['melody'][0]
   if who and who not in sounds.PLAIN:return sound_name(o)+(' 소리가 긴 멜로디를 맡는 곡을 요청합니다.' if long else ' 소리를 박자에 맞춰 반복하는 곡을 요청합니다.')
   if long:return f'{who} 목소리의 긴 멜로디와 전개가 있는 곡을 요청합니다.' if who else '악기 멜로디와 전개가 있는 반주를 요청합니다.'
   return f'짧은 {who} 목소리를 반복하는 곡을 요청합니다.' if who else '반주만 생성합니다.'
  def mode(self,*_):
-  enabled=effective(self.vocals)['enabled'];self.kind.set(self.vocals['kind']);self.mood.set(self.vocals['mood']);self.first.set(self.vocals['first']);self.chop.set(self.vocals['chop']);self.melody.set(self.vocals['melody']);self.show_sound()
+  enabled=effective(self.vocals)['enabled'];self.kind.set(self.vocals['kind']);self.mood.set(self.vocals['mood']);self.first.set(self.vocals['first']);self.chop.set(self.vocals['chop']);self.melody.set(self.vocals['melody']);self.enter.set(self.vocals['enter']);self.show_sound()
   self.vocal_btn.set('가사 · 보컬 ON' if enabled else '가사 · 보컬')
   self.note.config(text=['로컬에서 직접 작곡합니다. 별도 비용이 없습니다.','음원에서 박자를 찾습니다. BPM은 감지 실패 시 사용합니다.','첫 번째 영상의 소리로 전체 영상을 편집합니다.','작곡 설명만 전송합니다. 생성 시 계정 크레딧이 사용됩니다.'][MODES.index(self.var['mode'].get())])
   if not enabled and self.var['mode'].get()==MODES[3]:self.note.config(text=self.voice_text(dict(song=self.vocals,style=self.var['style'].get()))+' 생성 시 계정 크레딧이 사용됩니다.')
@@ -365,7 +390,7 @@ class UI:
   for k,v in self.tune_vars.items():v.set(t[k])
   self.song_no.set(f"곡 {t['song']}")
   # The free composer shows its controls. The other sources show one line of help.
-  for part in (self.songs,self.file_row,self.note,self.tune_part,self.kind_row,self.first_row,self.chop_row):part.pack_forget()
+  for part in (self.songs,self.file_row,self.begin_row,self.note,self.tune_part,self.kind_row,self.first_row,self.chop_row):part.pack_forget()
   if mode==0:self.songs.pack(side='left');self.tune_part.pack(fill='x')
   elif mode==1:self.file_row.pack(fill='x',pady=(9,0))
   local=self.local_first();s=effective(self.vocals);alone=background(s)
@@ -380,6 +405,7 @@ class UI:
   # Opened detail settings need the space of these rows.
   tight=hasattr(self,'detail') and self.detail.opened
   if mode==3 and tight:self.first_row.pack_forget()
+  if mode==1 and not tight:self.begin_row.pack(fill='x',pady=(6,0));self.show_begin()
   if mode==3 and alone and not tight:self.chop_row.pack(fill='x',pady=(9,0))
   if mode:self.note.pack(fill='x',pady=(9,0))
   # Paid music is never started from this button.
@@ -403,6 +429,46 @@ class UI:
   self.playing.set();self.playing=None;self.hear.config(text='▶ 듣기')
   if self.play_job:self.r.after_cancel(self.play_job);self.play_job=None
   if self.play_dir:soundmeter.stop();self.play_dir.cleanup();self.play_dir=None
+ def begin(self):return float(self.var['begin'].get() or 0)
+ def show_begin(self):
+  v=self.begin();self.begin_text.set(f'시작  {clock(v)}.{round(v*10)%10}부터' if v else '시작  처음부터')
+ def show_wait(self):
+  """노래 지연을 고르면 무엇이 달라지는지 알려 줍니다."""
+  v=self.var['wait'].get();text='노래가 처음부터 나옵니다.' if not WAITS.get(v) else f'영상이 먼저 나오고 {v} 뒤에 노래가 시작됩니다.'
+  if self.moved():text+=' 만들어 둔 편집에는 다시 자동 배치해야 반영됩니다.'
+  self.status.config(text=text)
+ def begin_here(self):
+  """지금 들리는 자리를 음악의 시작 위치로 정합니다."""
+  at=soundmeter.spot() if self.play_dir and self.seeker.span else None
+  if at:self.set_begin(at[0])
+  else:self.info.set('▶ 듣기를 누르고 원하는 곳에서 여기부터 쓰기를 누르세요.')
+ def set_begin(self,v,hear=False):
+  """시작 위치를 v초로 바꿉니다. hear = 듣는 중이면 그 자리부터 다시 들려줍니다."""
+  at=soundmeter.spot() if self.play_dir and self.seeker.span else None;v=round(max(0,min(v,LONGEST-1,at[1]-1 if at else LONGEST)),1)
+  self.var['begin'].set(f'{v:g}');text='음악을 '+(f'{clock(v)}.{round(v*10)%10}부터' if v else '처음부터')+' 씁니다.'
+  try:d=int(self.var['duration'].get())
+  except ValueError:d=0
+  if at:
+   self.seeker.span=v,v+d
+   if at[1]-v<d:text+=' 남은 음악이 영상보다 짧아 이 위치부터 반복됩니다.'
+   if hear:
+    try:soundmeter.seek(v);self.play_left(at[1]-v)
+    except Exception:self.hush()
+  if self.timeline:text+=' 만들어 둔 편집에는 다시 자동 배치해야 반영됩니다.'
+  self.info.set(text)
+ def play_left(self,left):
+  """재생 위치를 옮긴 뒤, 남은 시간(초)에 맞춰 끝나게 합니다."""
+  if self.play_job:self.r.after_cancel(self.play_job)
+  self.play_job=self.r.after(round(left*1000)+200,self.hush)
+ def show_spot(self):
+  """메인 화면의 두 재생 위치 막대(음악, 원본 영상)를 지금 자리로 옮깁니다. 팝업창에서 트는 소리는 그 창의 막대가 보여 줍니다."""
+  at=soundmeter.spot() if self.play_dir else None
+  if at or self.seeker.at:self.seeker.show(at)
+  if not at and self.heard.get():self.heard.set('')
+  at=self.clip.where()
+  if at or self.clip_seek.at:self.clip_seek.show(at)
+ def say_clip(self,at,whole):
+  if not self.running:self.status.config(text=f'재생 중  {clock(at)} / {clock(whole)}  ·  다시 두 번 클릭하면 멈춥니다.')
  def show_eq(self):on=equalizer.active(self.eq);self.eq_state.config(text='EQ\n'+('ON' if on else 'OFF'),fg=A if on else M)
  def set_eq(self,eq):self.eq=eq;self.eq_label.set(equalizer.label(eq))
  def equalize(self):
@@ -429,7 +495,8 @@ class UI:
   path=self.var['music'].get() if mode==1 else self.files[0] if mode==2 and self.files else ''
   if mode and not Path(path).is_file():return '음악 파일을 먼저 선택하세요.' if mode==1 else '영상을 먼저 추가하세요.'
   style=self.var['style'].get();tune=self.tune();loop=self.var['loop'].get()
-  return lambda:compose(d,b,style,tune)[0] if mode==0 else fit_audio(decode(path,d),RATE*d,loop),d
+  at=self.begin() if mode==1 else 0
+  return lambda:compose(d,b,style,tune)[0] if mode==0 else fit_audio(decode(path,d,at),RATE*d,loop),d
  def audition(self):
   """Play the free tune, the chosen file or the first video's sound, with the equalizer."""
   if self.playing is not None:self.hush();return
@@ -437,7 +504,10 @@ class UI:
   if self.var['mode'].get()==MODES[3] or self.running:return
   got=self.tune_source()
   if isinstance(got,str):self.info.set(got);return
-  load,d=got;stop=self.playing=threading.Event();q=queue.Queue();volume=self.vol.get()/100;eq=copy.deepcopy(self.eq)
+  load,d=got;at=0;self.seeker.span=None
+  if self.var['mode'].get()==MODES[1]:   # 내 음악은 시작 위치를 고를 수 있게 곡 전체를 시작 위치부터 들려줍니다
+   path=self.var['music'].get();load=lambda:decode(path,LONGEST);at=self.begin();self.seeker.span=at,at+d
+  stop=self.playing=threading.Event();q=queue.Queue();volume=self.vol.get()/100;eq=copy.deepcopy(self.eq)
   self.hear.config(text='준비 중')
   def work():
    try:q.put(equalizer.apply(load(),eq)*volume)
@@ -448,11 +518,12 @@ class UI:
    if q.empty():self.play_job=self.r.after(50,poll);return
    x=q.get()
    if isinstance(x,str):self.hush();self.info.set(x);return
+   if at>=len(x)/RATE:self.hush();self.info.set('시작 위치가 곡보다 뒤에 있습니다. 처음부터를 눌러 주세요.');return
    try:
     self.play_dir=tempfile.TemporaryDirectory(dir=APP,prefix='.preview-',ignore_cleanup_errors=True)
-    f=Path(self.play_dir.name)/'music.wav';soundmeter.play(f,x)
+    f=Path(self.play_dir.name)/'music.wav';soundmeter.play(f,x,at)
    except Exception:self.hush();self.info.set('오디오 출력 장치 확인');return
-   self.hear.config(text='■ 정지');self.play_job=self.r.after(d*1000+200,self.hush)
+   self.hear.config(text='■ 정지');self.play_left(len(x)/RATE-at)
   threading.Thread(target=work,daemon=True).start();poll()
  def genre_choices(self,picks,why):
   w=tk.Toplevel(self.r);w.title('영상 분석 · 추천 장르');w.transient(self.r);w.configure(bg=P,padx=18,pady=16)
@@ -545,7 +616,7 @@ class UI:
     else:
      if mode==3:
       MUSIC.mkdir(parents=True,exist_ok=True);path=soundtrack(MUSIC/('Music_'+uuid.uuid4().hex[:10]+'.mp3'),o)
-     x=decode(path or (o['music'] if mode==1 else files[0]),d)
+     x=decode(path or (o['music'] if mode==1 else files[0]),d,begin(o))
     self.q.put(('listen',(equalizer.apply(x,eq),path)))
    except Exception as e:self.q.put(('listen_error',str(e)[:300]))
   threading.Thread(target=worker,daemon=True).start()
@@ -689,7 +760,7 @@ class UI:
   free=max(2,self.split_area.winfo_height()-22)
   limit=min(80,free//2)
   top=max(limit,min(free-limit,round(free*self.split_ratio)))
-  self.thumb.place(x=0,y=0,relwidth=1,height=top)
+  self.thumb.place(x=0,y=0,relwidth=1,height=max(1,top-22));self.clip_seek.place(x=0,y=max(1,top-22),relwidth=1,height=22)   # 영상, 위치 막대, 나누는 줄, 목록 순서
   self.divider.place(x=0,y=top,relwidth=1,height=22)
   self.list.place(x=0,y=top+22,relwidth=1,height=free-top)
  def drag_split(self,e):
@@ -776,12 +847,21 @@ class UI:
   o['song']=effective(self.vocals);o['tune']=self.tune();o['eq']=copy.deepcopy(self.eq)
   o.update(self.order_config());o['watermark']=self.mark.copy()
   return o
+ def moved(self):
+  """배치한 뒤에 노래의 시작 위치나 지연을 바꿨으면 알림 문구를, 아니면 빈 글을 돌려줍니다."""
+  if not self.timeline:return ''
+  tl=self.timeline;own=self.var['mode'].get()==MODES[1]==tl['mode'];was=tl.get('begin',0) if own else 0,tl.get('wait',0);now=self.begin() if own else 0,WAITS.get(self.var['wait'].get(),0)
+  if all(abs(a-b)<.05 for a,b in zip(was,now)):return ''
+  name=lambda q:(f'노래 {clock(q[0])}.{round(q[0]*10)%10}초부터' if q[0] else '노래 처음부터')+(f', {q[1]:g}초 지연' if q[1] else ', 지연 없음')
+  return f'노래 시작 설정이 아직 들어가지 않았습니다.\n지금 타임라인: {name(was)}\n새로 고른 설정: {name(now)}\n\n'
  def start(self,kind='auto',wish=None):
   if self.busy:self.status.config(text="분석 또는 음원 준비가 끝나면 다시 눌러 주세요.");return
   self.hush();soundmeter.stop()
   if self.running:self.stop.set();self.status.config(text='취소 중…');return
+  late=self.moved()   # 시작 위치를 바꾸고 예전 배치로 출력하는 실수를 막습니다
+  if kind=='timeline' and late and not mb.askyesno('영상 만들기',late+'예전 설정 그대로 출력할까요?\n새 설정을 넣으려면 아니요를 누르고, 다시 자동 배치 또는 AI 자동 완성을 하세요.',parent=self.r):return
   if kind=='auto' and self.timeline:
-   answer=mb.askyesnocancel('영상 만들기','편집한 타임라인 그대로 출력할까요?\n\n예: 타임라인대로 출력합니다.\n아니요: 음악과 장면을 새로 배치합니다. 지금 타임라인은 새 배치로 바뀝니다.',parent=self.r)
+   answer=mb.askyesnocancel('영상 만들기',late+'편집한 타임라인 그대로 출력할까요?\n\n예: 타임라인대로 출력합니다.\n아니요: 음악과 장면을 새로 배치합니다. 지금 타임라인은 새 배치로 바뀝니다.',parent=self.r)
    if answer is None:return
    if answer:kind='timeline'
   try:o=self.job()
@@ -823,6 +903,7 @@ class UI:
   if self.clock['text']!=text:self.clock.config(text=text,padx=8)
  def pump(self):
   if self.running:self.show_clock()
+  self.show_spot()
   while not self.q.empty():
    k,x=self.q.get()
    if k=='suggest':
@@ -849,7 +930,7 @@ class UI:
     try:
      # The listening button of the main window stops this song too.
      self.hush();self.playing=threading.Event();self.play_dir=tempfile.TemporaryDirectory(dir=APP,prefix='.preview-',ignore_cleanup_errors=True)
-     f=Path(self.play_dir.name)/'preview.wav';soundmeter.play(f,data*self.vol.get()/100)
+     self.seeker.span=None;f=Path(self.play_dir.name)/'preview.wav';soundmeter.play(f,data*self.vol.get()/100)
      self.hear.config(text='■ 정지');self.play_job=self.r.after(round(len(data)/RATE*1000)+200,self.hush)
      self.info.set('생성곡 선택 완료' if path else '미리듣기')
      if path:self.status.config(text='노래를 완성해 내 음악으로 선택했습니다. 지금 재생 중입니다.')
@@ -877,7 +958,7 @@ class UI:
   """Show the choices of the AI in the window, so that the timeline can be edited and exported like any other."""
   if o['wish']['music']!=autopilot.OWN:
    if o['wish']['music']==autopilot.AI:self.var['mode'].set(MODES[0]);self.tunes[o['style']]=tuning.clean(o['tune'])
-   self.var['style'].set(o['style']);self.apply_style()
+   self.var['style'].set(o['style']);self.apply_style();self.var['amount'].set(str(o['amount']));self.var['shake'].set(o['shake'])   # 비트 줌과 흔들림은 사용자가 고른 값을 지킵니다
   elif o['step']:self.var['step'].set(f"{o['step']}박")
   self.keep_timeline(tl,True);self.info.set(report);self.auto_note=note
  def keep_timeline(self,tl,fresh=False):

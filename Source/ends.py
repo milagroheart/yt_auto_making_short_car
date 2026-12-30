@@ -18,8 +18,9 @@ def join(a,b,k=round(.04*RATE)):
 
 def longer_song(x,source,n):
     """The original file when it is the same song and goes on after x, else None."""
+    source,at,late=source if isinstance(source,tuple) else (source,0,0)   # (파일, 시작 위치 초, 노래 지연 초)
     if not source or not Path(source).is_file():return None
-    try:y=decode(source,n//RATE+1)
+    try:y=decode(source,n//RATE+1,at);y=np.concatenate([np.zeros((round(late*RATE),2),y.dtype),y])
     except Exception:return None
     m=len(x)-RATE//2
     if len(y)<n or m<RATE:return None
@@ -62,6 +63,7 @@ def attach(tl,file,index,secs,front,info,play=True,source=None):
     fps=tl['fps'];old=tl['duration'];total=tl['marks'][-1];k=secs*fps
     if secs<1 or old+secs>LONGEST:raise ValueError(f'전체 길이는 {LONGEST}초까지입니다. 지금 {old}초입니다.')
     x=layers.load(tl['audio'],old,{});x=np.pad(x[:old*RATE],((0,max(0,old*RATE-len(x))),(0,0)))
+    if front and not x[RATE//20:RATE//4].any():play=False   # 노래가 늦게 들어오는 영상은 앞에 붙인 부분도 조용하게 둡니다
     if play:x=more_music(x,tl['beats'],secs,front,source)
     else:
         quiet=np.zeros((secs*RATE,2),np.float32);x=np.concatenate([quiet,x] if front else [x,quiet])

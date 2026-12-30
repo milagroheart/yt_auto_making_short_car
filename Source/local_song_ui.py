@@ -2,10 +2,10 @@
 
 The words and the voice are only shown here. They are chosen in the window of song_ui.py."""
 import tkinter as tk
-from tkinter import ttk,messagebox as mb
+from tkinter import ttk,simpledialog,messagebox as mb
 import queue,tempfile,threading,time
 from pathlib import Path
-import equalizer,local_song,soundmeter
+import ai_voices,equalizer,local_song,soundmeter
 from song import FIELDS,background,chop_voice,sound_name,effective,normalize_song
 from song_ui import Lyrics
 from translate import korean
@@ -33,18 +33,27 @@ class LocalSong:
     bar=row();label(bar,'01   이 PC에서 노래 만들기 (무료)',A);label(bar,f"장르 {app.var['style'].get()}  ·  {app.var['bpm'].get()} BPM  ·  {app.var['duration'].get()}초")
     self.singer=tk.StringVar();bar=row();tk.Label(bar,textvariable=self.singer,font=F,bg=BG,fg=T).pack(side='left',padx=4)
     if not background(app.vocals):tk.Button(bar,text='가사 · 보컬 고치기',command=self.edit,font=F,bg=B,fg=T,bd=0,padx=10,pady=5).pack(side='right',padx=3)
+    # 저장한 목소리 고르기. 가사 없는 배경음악에서만 씁니다.
+    self.voice=tk.StringVar();self.voices={}
+    if background(app.vocals):
+        bar=row();label(bar,'쓸 목소리');self.voice_box=ttk.Combobox(bar,font=F,textvariable=self.voice,state='readonly',width=26);self.voice_box.pack(side='left',padx=3)
+        self.voice_box.bind('<<ComboboxSelected>>',lambda e:self.pick_voice());self.voice_hear=button(bar,'▶ 목소리 듣기',self.play_voice);button(bar,'이름 바꾸기',self.rename_voice);button(bar,'목소리 삭제',self.delete_voice)
     self.text=tk.Text(w,height=7,width=70,wrap='word',font=('맑은 고딕',12),bg=BG,fg=M,state='disabled',cursor='arrow',takefocus=0,padx=10,pady=6)   # only shows the words
     self.text.pack(fill='both',expand=True)
     bar=row();self.create=button(bar,'',self.make,True);button(bar,'중지',self.halt)
     self.clock=tk.StringVar();tk.Label(bar,textvariable=self.clock,bg=BG,fg=A,font=F).pack(side='right')
     bar=row();label(bar,'02   들어 보고 고르기',A)
     self.heard=tk.StringVar();tk.Label(bar,textvariable=self.heard,bg=BG,fg=A,font=('맑은 고딕',13,'bold')).pack(side='right')   # 재생 중인 시간
+    # 재생 위치 막대. 누르거나 끌어서 듣고 싶은 곳으로 옮깁니다
+    self.seeker=soundmeter.Seeker(w,lambda at,all:self.heard.set(f'재생 중  {clock(at)} / {clock(all)}'),lambda:(self.quiet(),self.status.set('재생 위치를 옮기지 못했습니다. 다시 들어 주세요.')),lambda left:setattr(self,'end',time.monotonic()+left+.3));self.seeker.pack(fill='x')
     sty=ttk.Style(w);sty.configure('Compare.Treeview',font=F,rowheight=28);sty.configure('Compare.Treeview.Heading',font=F)
     self.table=t=ttk.Treeview(w,style='Compare.Treeview',columns=('when','kind','length','style','words'),show='headings',height=6,selectmode='browse')
     for k,text,size in (('when','만든 때',120),('kind','종류',110),('length','길이',70),('style','장르',180),('words','가사',310)):t.heading(k,text=text);t.column(k,width=size,anchor='e' if k=='length' else 'w')
     self.sorter=Sorter(t,dict(when=lambda i:self.rows[i][2].stat().st_mtime if self.rows[i][2].is_file() else 0,length=lambda i:self.length(i) or 0))   # 화면에는 연도가 없어 파일 시각으로 비교
     t.pack(fill='x');t.bind('<Double-1>',lambda e:self.play());t.bind('<Delete>',lambda e:self.delete())
-    bar=row();self.hear=button(bar,'▶ 듣기',self.play);button(bar,'영상에 쓰기',self.use,True);button(bar,'삭제',self.delete);label(bar,'고른 노래를 추가 비용 없이 그대로 씁니다.')
+    bar=row();self.hear=button(bar,'▶ 듣기',self.play);button(bar,'영상에 쓰기',self.use,True);button(bar,'삭제',self.delete)
+    if background(app.vocals):button(bar,'목소리 저장',self.save_voice)   # 다음 노래에서 다시 쓰기
+    label(bar,'고른 노래를 추가 비용 없이 그대로 씁니다.')
     label(row(),'03   마음에 드는 노래를 ElevenLabs로 넘기기 (유료)',A)
     bar=row();choice(bar,'hand','넘길 내용',18);button(bar,'ElevenLabs로 넘기기',self.hand,True);button(bar,'닫기',self.close)
     # What the chosen way sends, what comes back and what it costs.
@@ -53,7 +62,7 @@ class LocalSong:
     self.about=tk.StringVar();tk.Label(row(),textvariable=self.about,font=F,bg=BG,fg=M,justify='left').pack(side='left',padx=4)
     tell=lambda *_:self.about.set(about[v['hand'].get()]);v['hand'].trace_add('write',tell);tell()
     self.status=tk.StringVar(value=note);tk.Label(w,textvariable=self.status,anchor='w',justify='left',bg=BG,fg=A,font=F,wraplength=820).pack(fill='x',pady=4)
-    w.protocol('WM_DELETE_WINDOW',self.close);self.show();self.ready();self.fill();center(w,app.r);w.grab_set();self.job=w.after(120,self.poll)
+    w.protocol('WM_DELETE_WINDOW',self.close);self.fill_voices();self.show();self.ready();self.fill();center(w,app.r);w.grab_set();self.job=w.after(120,self.poll)
  def ready(self):
     """The first press installs the AI, later ones make songs."""
     self.create.config(text='노래 만들기' if local_song.installed() else f'로컬 노래 AI 설치 ({local_song.need()/1e9:.1f}GB)')
@@ -62,8 +71,10 @@ class LocalSong:
     s=self.app.vocals;extra=self.app.request()
     if korean(extra):extra+='\n(한국어 그대로 씁니다. 설정 · API 키에서 영어로 번역하면 더 잘 반영됩니다.)'
     if background(s):
-        who=chop_voice(dict(song=s,style=self.app.var['style'].get()));self.singer.set('배경음악만  ·  가사 없음  ·  넣을 소리 '+sound_name(dict(song=s,style=self.app.var['style'].get()))+('  ·  '+s['melody'] if who else '')+'  ·  분위기 '+s['mood'])
-        words='장르, BPM, 길이, 분위기에 어울리는 배경음악을 만듭니다.\n추가 요청: '+(extra or '없음 (메인 화면의 설정 · API 키에서 적을 수 있습니다)')+'\n\n종류, 넣을 소리, 분위기는 메인 화면에서 바꿉니다.'
+        o=dict(song=s,style=self.app.var['style'].get());voice=ai_voices.get(s['ai_voice'])
+        if voice:o=ai_voices.apply(o,voice)   # 저장한 목소리가 메인 화면의 넣을 소리보다 먼저입니다
+        who=chop_voice(o);self.singer.set('배경음악만  ·  가사 없음  ·  넣을 소리 '+sound_name(o)+('  ·  '+s['melody']+'  ·  소리 시작 '+s['enter'] if who else '')+'  ·  분위기 '+s['mood'])
+        words='장르, BPM, 길이, 분위기에 어울리는 배경음악을 만듭니다.\n추가 요청: '+(extra or '없음 (메인 화면의 설정 · API 키에서 적을 수 있습니다)')+(f"\n\n저장한 목소리 '{voice['name']}'의 음색을 참고합니다. 음색은 비슷해지지만 똑같지는 않습니다." if voice else '\n\n종류, 넣을 소리, 분위기는 메인 화면에서 바꿉니다.')
     else:words=s['lyrics'] or '아직 가사가 없습니다. 오른쪽 위의 가사 · 보컬 고치기에서 적거나 Qwen으로 만드세요.'
     if not background(s) and extra:words='추가 요청: '+extra+'\n\n'+words   # the request goes to the local AI as well
     if not background(s):self.singer.set('  ·  '.join((s['voice'],s['sing'],s['language'],s['start']))+(f"  ·  음색 변환 {s['voice_name']} (ElevenLabs로 넘길 때만)" if s['voice_id'] else ''))
@@ -126,6 +137,53 @@ class LocalSong:
     elif self.busy:self.stop.set();self.status.set('중지 중…')
     else:self.quiet()
 
+ # ---- 저장한 AI 목소리 (ai_voices.py). ElevenLabs의 음색 보관함과는 다릅니다
+ def fill_voices(self):
+    """목록을 다시 채우고 고른 목소리를 보여 줍니다. 지워진 목소리면 새 목소리로 돌아갑니다."""
+    if not background(self.app.vocals):return
+    rows=ai_voices.saved();self.voices={d['name']:d for d in rows};self.voice_box.config(values=[ai_voices.NEW,*self.voices])
+    now=next((d['name'] for d in rows if d['id']==self.app.vocals['ai_voice']),'')
+    if not now:self.app.vocals['ai_voice']=''
+    self.voice.set(now or ai_voices.NEW)
+ def pick_voice(self,vid=None):
+    """고른 목소리를 작업 설정에 넣습니다. 프로젝트와 함께 저장됩니다."""
+    if vid is None:d=self.voices.get(self.voice.get());vid=d['id'] if d else ''
+    self.quiet();self.app.vocals['ai_voice']=vid;self.fill_voices();self.show()
+ def own_voice(self):
+    d=self.voices.get(self.voice.get())
+    if self.busy:self.status.set('작업이 끝난 뒤 다시 누르세요.');return
+    if not d:self.status.set('먼저 쓸 목소리에서 저장한 목소리를 고르세요. 없으면 아래 목록에서 노래를 고르고 목소리 저장을 누르세요.')
+    return d
+ def save_voice(self):
+    got=self.chosen()
+    if self.busy or not got:return
+    song,o,_=got   # ElevenLabs 줄을 골랐어도 원래의 로컬 노래에서 저장합니다
+    if not background(o['song']) or not chop_voice(o):self.status.set('가사 없는 목소리가 들어간 배경음악을 고르세요. 이 노래에는 저장할 목소리가 없습니다.');return
+    name=simpledialog.askstring('목소리 저장','이 노래의 목소리를 어떤 이름으로 저장할까요?',initialvalue=sound_name(o)[:20]+' 목소리',parent=self.win)
+    if not name or not name.strip():return
+    try:d=ai_voices.save(name,song,o)
+    except (OSError,ValueError) as ex:self.status.set('목소리를 저장하지 못했습니다. '+str(ex)[:150]);return
+    self.pick_voice(d['id']);self.status.set(f"'{d['name']}'을(를) 저장했습니다. 이제 노래 만들기를 누르면 이 목소리와 비슷하게 만듭니다.")
+ def rename_voice(self):
+    d=self.own_voice()
+    if not d:return
+    name=simpledialog.askstring('이름 바꾸기','목소리의 새 이름',initialvalue=d['name'],parent=self.win)
+    if name and name.strip():
+        try:ai_voices.rename(d['id'],name)
+        except OSError:self.status.set('이름을 바꾸지 못했습니다.');return
+        self.fill_voices();self.show()
+ def delete_voice(self):
+    d=self.own_voice()
+    if not d or not mb.askyesno('목소리 삭제',f"'{d['name']}' 목소리를 휴지통으로 보낼까요?\n이 목소리로 이미 만든 노래는 그대로 남습니다.",default='no',parent=self.win):return
+    self.quiet()
+    try:ai_voices.delete(d['id'])
+    except OSError:self.status.set('삭제하지 못했습니다. 다른 프로그램에서 쓰고 있는지 확인하세요.');self.fill_voices();return
+    self.pick_voice('');self.status.set('휴지통으로 보냈습니다 · '+d['name'])
+ def play_voice(self):
+    if self.temp:self.quiet();return
+    d=self.own_voice()
+    if d:self.sound(ai_voices.wav(d['id']),ai_voices.PIECE*ai_voices.PIECES,self.voice_hear,'■ 정지')
+
  # ---- list and listening
  def fill(self,pick=None):
     self.table.delete(*self.table.get_children());self.rows={}
@@ -165,17 +223,21 @@ class LocalSong:
     self.status.set('먼저 노래를 만들고 목록에서 고르세요.')
  def quiet(self):
     if self.temp:soundmeter.stop();self.temp.cleanup();self.temp=None
-    self.end=None;self.heard.set('');self.hear.config(text='▶ 듣기')
+    self.end=None;self.seeker.show(None);self.heard.set('');self.hear.config(text='▶ 듣기')
+    if self.voices:self.voice_hear.config(text='▶ 목소리 듣기')
  def play(self):
     if self.temp:self.quiet();return
     got=self.chosen()
     if self.busy or not got:return
+    self.sound(got[2],got[1]['duration'],self.hear,'■ 정지')
+ def sound(self,path,length,press,text):
+    """파일을 이퀄라이저와 음량을 적용해 틀고, 누른 단추(press)를 정지로 바꿉니다."""
     try:
-        x=equalizer.apply(decode(got[2],got[1]['duration']),self.app.eq)*(self.app.vol.get()/100)
+        x=equalizer.apply(decode(path,length),self.app.eq)*(self.app.vol.get()/100)
         self.temp=tempfile.TemporaryDirectory(dir=APP,prefix='.preview-',ignore_cleanup_errors=True)
         f=Path(self.temp.name)/'song.wav';soundmeter.play(f,x)
     except Exception as ex:self.quiet();self.status.set(str(ex)[:150]);return
-    self.hear.config(text='■ 정지');self.end=time.monotonic()+len(x)/RATE+.3   # 설정한 길이가 아니라 실제 소리의 길이
+    press.config(text=text);self.end=time.monotonic()+len(x)/RATE+.3   # 설정한 길이가 아니라 실제 소리의 길이
  def use(self):
     """The song becomes the music file of the video, so nothing is paid again."""
     got=self.chosen()
@@ -186,7 +248,7 @@ class LocalSong:
     self.job=self.win.after(120,self.poll)
     if self.busy:self.clock.set(f'경과 {time.monotonic()-self.started:.0f}초')
     at=soundmeter.spot() if self.end else None
-    if at:self.heard.set(f'재생 중  {clock(at[0])} / {clock(at[1])}')
+    if at:self.seeker.show(at)
     if self.end and time.monotonic()>self.end:self.quiet()
     while not self.q.empty():
         event,a,b=self.q.get()

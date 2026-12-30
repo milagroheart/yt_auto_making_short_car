@@ -49,7 +49,7 @@ class Ends:
    secs=self.number(self.add);f=str(self.app.files[n]);rate,count=win.info(f)
    if secs>max(1,int(count/rate)):raise ValueError(f'이 영상은 {count/rate:.1f}초입니다. 더 짧게 적어 주세요.')
   except ValueError as ex:self.say.set(str(ex)[:150]);return
-  front=self.front.get();music=self.app.var['music'].get()
+  front=self.front.get();music=self.app.var['music'].get(),win.tl.get('begin',0),win.tl.get('wait',0)   # 타임라인을 배치할 때 쓴 위치
   self.run(lambda:ends.attach(win.tl,f,n,secs,front,win.info,self.play.get(),music),lambda:0 if front else len(win.tl['shots'])-1,f"{'맨 앞' if front else '맨 뒤'}에 {secs}초를 붙였습니다.")
  def trim(self):
   try:secs=self.number(self.cut)

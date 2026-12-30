@@ -1,6 +1,6 @@
 import vocal,sounds,shared
 from pathlib import Path
-import os,re,subprocess as sp,time,tempfile,threading,random
+import math,os,re,subprocess as sp,time,tempfile,threading,random
 EXE=shared.find('bin/llama-b13604-vulkan/llama-completion.exe')   # 프로그램 폴더를 먼저 찾습니다 (shared.py)
 MODELS={'4B':2497280256,'8B':5027783488,'14B':9001752960}
 LANG={'한국어':'Korean','영어':'English','일본어':'Japanese','스페인어':'Spanish','중국어':'Mandarin Chinese'}
@@ -19,9 +19,13 @@ FIELDS['kind']=['보컬 있는 노래','배경음악만']   # sung lyrics, or ba
 # Mood of background music, added to the description of the genre.
 MOODS={'장르에 맞춤':'','강렬하게':'intense, aggressive, high energy','어둡게':'dark, tense, brooding','신나게':'uplifting, energetic, feel-good','차분하게':'calm, relaxed, gentle','몽환적으로':'dreamy, atmospheric, spacious reverb','웅장하게':'epic, cinematic, building to a huge climax'}
 FIELDS['mood']=list(MOODS)
+# 배경음악에서 목소리나 다른 소리가 나오기 시작하는 때. 그 전에는 반주만 나옵니다. 가사 있는 노래는 START를 씁니다
+ENTER={'처음부터':0,'3초 후':3,'5초 후':5,'8초 후':8,'12초 후':12,'16초 후':16,'20초 후':20}
+FIELDS['enter']=list(ENTER)
 HOOKS=sounds.VOICES
 DEFAULT={k:v[0] for k,v in FIELDS.items()}
-DEFAULT.update(enabled=False,lyrics='',topic='',backing='',stem='',leadvol='100',backvol='75',offset='0',origin='직접 입력',voice_id='',voice_name='',recipe='')   # recipe: what the new sound is mixed of
+DEFAULT.update(enabled=False,lyrics='',topic='',backing='',stem='',leadvol='100',backvol='75',offset='0',origin='직접 입력',voice_id='',voice_name='',recipe='',ai_voice='',enter='5초 후')   # enter: 처음부터 목소리가 나오면 부자연스러워서 반주로 시작합니다.
+# recipe: what the new sound is mixed of. ai_voice: 저장한 로컬 AI 목소리의 번호(ai_voices.py)
 def normalize_song(d):
     out=DEFAULT.copy()
     if isinstance(d,dict):
@@ -29,7 +33,7 @@ def normalize_song(d):
         if 'kind' not in d:d=dict(d,kind=FIELDS['kind'][d.get('enabled') is not True])
         for k,vals in FIELDS.items():
             if d.get(k) in vals:out[k]=d[k]
-        for k in ('lyrics','topic','backing','stem','leadvol','backvol','offset','origin','voice_id','voice_name','recipe'):
+        for k in ('lyrics','topic','backing','stem','leadvol','backvol','offset','origin','voice_id','voice_name','recipe','ai_voice'):
             if isinstance(d.get(k),str):out[k]=d[k]
         out['enabled']=d.get('enabled') is True
     return out
@@ -75,9 +79,11 @@ def chop_plan(o,style,who):
     if extra:base.append(extra)
     voice=[f'{name} vocal chops','one short vocal sample sliced and repeated rhythmically','chopped vocal stabs locked to the beat','vocal hook starts immediately']
     # 한 구간은 120초까지라서 긴 노래는 같은 구간을 여러 개로 나눕니다.
-    size=o['duration']*1000;count=1 if size<=90000 else -(-size//60000);edges=[size*k//count for k in range(count+1)];pieces=list(zip(edges,edges[1:]))
+    lead=entrance(o,o['duration']);size=o['duration']*1000-lead;count=1 if size<=90000 else -(-size//60000);edges=[size*k//count for k in range(count+1)];pieces=list(zip(edges,edges[1:]))
+    if lead:voice[-1]='vocal hook enters right after the instrumental intro'
+    first=[dict(section_name='Intro',positive_local_styles=['instrumental intro','groove and bass set the mood'],negative_local_styles=['vocals','singing','voice'],duration_ms=lead,lines=[])] if lead else []   # 반주만 나오는 앞부분
     return dict(model_id='music_v1',composition_plan=dict(positive_global_styles=base,negative_global_styles=['full lyrics','verses','storytelling singing','rap'],
-        sections=[dict(section_name='Hook',positive_local_styles=voice,negative_local_styles=['long sung sentences'],duration_ms=b-a,lines=list(lines)) for a,b in pieces]),respect_sections_durations=True)
+        sections=first+[dict(section_name='Hook',positive_local_styles=voice,negative_local_styles=['long sung sentences'],duration_ms=b-a,lines=list(lines)) for a,b in pieces]),respect_sections_durations=True)
 # Long wordless phrases. Each line answers the one before, so the tune keeps moving.
 PHRASES=[['(ooooh, ah-ah-aaah)','(na na na, oh-oh-ooooh)','(ooh-ah, na na naaa)','(ah-ah-ah, heeey, oooooh)'],
  ['(oh-oh-oh, eh-eh, ooooh)','(la la la, ah-ah-aaah)','(oh-eh-oh, la la laaa)','(eh-oh, ooooh, ah-aaah)'],
@@ -98,19 +104,31 @@ def parts(duration,bpm):
         done+=share;at=round(duration*done/bar)*bar
         while at<edges[-1]+3:at+=bar
         edges.append(at)
-    edges=[round(1000*x) for x in edges]+[duration*1000]
+    edges=[round(1000*x) for x in edges]+[round(duration*1000)]
     return [(name,b-a) for (name,_),a,b in zip(rows,edges,edges[1:])]
+def entrance(o,length):
+    """반주만 나오는 앞부분의 길이(ms). 마디에 맞추고, 곡의 40%를 넘지 않으며, 한 구간의 최소인 3초가 안 되면 0입니다."""
+    secs=min(ENTER[normalize_song(o.get('song'))['enter']],length*.4) if chop_voice(o) else 0
+    if secs<3:return 0
+    bar=240/o['bpm'];return round(1000*bar*max(math.ceil(3/bar),round(secs/bar)))
+def sections(o,length):
+    """parts와 같지만, 소리가 늦게 나오면 맨 앞에 반주 구간 Lead를 둡니다."""
+    lead=entrance(o,length)
+    if not lead:return parts(length,o['bpm'])
+    return [('Lead',lead)]+[('Build' if n=='Intro' else n,ms) for n,ms in parts(length-lead/1000,o['bpm'])]
+QUIET_INTRO='[Intro - instrumental]'   # 로컬 AI에 반주만 나오는 구간을 알리는 이름
 def syllables(who,short):return HOOKS[who][1] if short or who=='비트박스' else random.choice(PHRASES)   # a beatbox has no long melody
 def stages(o,who):
     """Song parts for the local AI that name an animal or a new sound. Syllables would be sung by a person."""
     what='strange creature sound' if who==sounds.NEW else sounds.ANIMALS[who]   # the description tells the rest
     names={'Intro':'Intro','Build':'Build','Drop':'Drop','Break':'Break','Final Drop':'Drop'}
-    return '\n\n'.join(f'[{names[p]} - {what}]' for p,_ in parts(max(10,o['duration']),o['bpm']))
+    return '\n\n'.join(QUIET_INTRO if p=='Lead' else f'[{names[p]} - {what}]' for p,_ in sections(o,max(10,o['duration'])))
 def humming(o,who):
     """Lines without words for the local AI: short repeated syllables, or long phrases that go on."""
     lines=syllables(who,normalize_song(o['song'])['melody']==FIELDS['melody'][0])
     names={'Intro':'Intro','Build':'Verse','Drop':'Chorus','Break':'Bridge','Final Drop':'Chorus'};text=[];used=0
-    for part,size in parts(max(10,o['duration']),o['bpm']):
+    for part,size in sections(o,max(10,o['duration'])):
+        if part=='Lead':text.append(QUIET_INTRO);continue
         count=max(1,min(4,round(size/1000/(480/o['bpm']))));text.append('\n'.join([f'[{names[part]}]']+[lines[(used+k)%4] for k in range(count)]));used+=count
     return '\n\n'.join(text)
 def melody_plan(o,style,who):
@@ -131,12 +149,15 @@ def melody_plan(o,style,who):
     moves={'Intro':['melody introduced softly over a light beat','atmospheric, building anticipation'],'Build':['rising energy, snare build, melody climbing higher'],
         'Drop':['full beat and deep bass','melody opens up with wide leaps'],'Break':['beat drops away, intimate emotional melody','spacious reverb'],
         'Final Drop':['biggest energy of the song','melody varied and higher than before, with harmony','ending that loops back to the start']}
-    lines=syllables(who,short) if name else [];chunks=[];used=0
-    for part,size in parts(o['duration'],o['bpm']):
+    lines=syllables(who,short) if name else [];chunks=[];used=0;used_base=False
+    for part,size in sections(o,o['duration']):
+        if part=='Lead':   # 반주만 나오는 앞부분
+            chunks.append(dict(text='[Intro]\n{instrumental}',duration_ms=size,positive_styles=[p for p in base if not re.search(r'\b(vocals?|voice)\b',p)]+['instrumental intro','groove and bass set the mood','anticipation before the lead enters'],
+                negative_styles=['vocals','singing','voice','spoken words']+(['animal sounds','creature sounds'] if other else [])));continue
         # About one phrase for two bars.
         count=max(1,min(6,round(size/1000/(480/o['bpm']))));text=[f'[{part}]']+([lines[(used+k)%4] for k in range(count)] if name else ['{instrumental}']);used+=count
-        chunks.append(dict(text='\n'.join(text),duration_ms=size,positive_styles=(base if not chunks else base[:3])+tune+moves[part],
-            negative_styles=['monotonous one-note loop','static arrangement','full lyrics','rap']+([] if name else ['human singing'] if other else ['vocals'])))
+        chunks.append(dict(text='\n'.join(text),duration_ms=size,positive_styles=(base if not used_base else base[:3])+tune+moves[part],
+            negative_styles=['monotonous one-note loop','static arrangement','full lyrics','rap']+([] if name else ['human singing'] if other else ['vocals'])));used_base=True
     return dict(model_id='music_v2_5',composition_plan=dict(chunks=chunks))
 def payload(o,style,prompt):
     s=effective(o.get('song'));who=chop_voice(o)

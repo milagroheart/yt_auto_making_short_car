@@ -3,7 +3,7 @@ import queue, threading, time, tempfile
 from pathlib import Path
 import cv2 as cv, numpy as np
 import effects,soundmeter
-from music import SHORTEST,LONGEST,MODES,compose,decode,fit_audio,analyze,RATE,dims,APP
+from music import SHORTEST,LONGEST,MODES,begin,wait,later,compose,decode,fit_audio,analyze,RATE,dims,APP
 from engine import motion,fit,read_info
 from parts import Track
 import equalizer   # same sound as the finished video
@@ -14,9 +14,10 @@ def render(o,cfg,z,check):
     if not SHORTEST<=d<=LONGEST or not 70<=bpm<=200:raise ValueError('길이와 BPM을 확인하세요.')
     if mode==0:x,beats=compose(d,bpm,o['style'])
     else:
-        x=fit_audio(decode(o['original'] if mode==2 else o['music'],d),RATE*d,o['loop'])
+        x=fit_audio(decode(o['original'] if mode==2 else o['music'],d,begin(o)),RATE*d,o['loop'])
         beats=analyze(x,bpm)
     if len(beats)<2:beats=np.arange(0,d,60/bpm)
+    x,beats=later(x,beats,wait(o))   # 노래 지연
     check()
     if mode==0 and not o['loop']:x[-12000:]*=np.linspace(1,0,12000)[:,None]
     if o['breakend']:

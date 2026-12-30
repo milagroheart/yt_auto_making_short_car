@@ -57,7 +57,7 @@ SIZES={'9:16':(9,16),'16:9':(16,9),'1:1':(1,1),'4:5':(4,5)}
 def dims(r,s):
  a,b=SIZES[r];return tuple(round(x*s/min(a,b)/2)*2 for x in [a,b])
 def defaults():
- return dict(files=[],music='',mode=MODES[0],style=STYLES[0],duration=20,bpm=144,ratio='9:16',resolution=1080,fps=60,step=2,amount=75,shake=True,flash=True,loop=True,fit='중앙 크롭',quality='끔',out=str(APP.parent/'Exports'))
+ return dict(files=[],music='',mode=MODES[0],style=STYLES[0],duration=20,bpm=144,ratio='9:16',resolution=1080,fps=60,step=2,amount=75,shake=True,flash=True,loop=True,fit='중앙 크롭',quality='끔',begin='0',wait='없음',out=str(APP.parent/'Exports'))
 def writeaudio(p,x):
  with wave.open(str(p),'wb') as w:
   w.setparams((2,2,RATE,0,'NONE',''));w.writeframes((np.clip(x,-.99,.99)*32767).astype('<i2').tobytes())
@@ -223,10 +223,23 @@ def eleven(path,o):
    try:remember(path.parent)
    except OSError:pass
  except urllib.error.HTTPError as e:raise RuntimeError(f'ElevenLabs 오류 {e.code}. 음악 권한과 잔여 크레딧을 확인하세요.') from None
-def decode(path,d):
- p=sp.run([FF,'-v','error','-nostdin','-i',str(path),'-vn','-t',str(d+.25),'-ar',str(RATE),'-ac','2','-f','f32le','-'],capture_output=True,creationflags=HIDE)
- a=np.frombuffer(p.stdout,'<f4').reshape(-1,2)
- if p.returncode or len(a)<RATE//2 or np.max(abs(a))<.0001:raise ValueError('사용할 수 있는 음원이 없습니다. 다른 음악을 선택하세요.')
+def begin(o):
+ """내 음악을 몇 초부터 쓸지 (메인 화면의 시작 위치). 다른 음악 종류는 항상 처음부터입니다."""
+ return max(0.,float(o.get('begin') or 0)) if o.get('mode')==MODES[1] else 0.
+WAITS={'없음':0.,'0.5초':.5,'1초':1.,'1.5초':1.5,'2초':2.,'3초':3.}   # 메인 화면의 노래 지연
+def wait(o):
+ """영상이 먼저 나오고 노래가 몇 초 뒤에 들어오는지. 모든 음악 종류에 씁니다."""
+ return WAITS.get(o.get('wait'),0.)
+def later(x,beats,s):
+ """노래 x를 s초 늦춥니다. 앞은 조용하고, 넘친 끝은 0.5초 동안 줄이며 끝냅니다. 박자도 같이 옮깁니다."""
+ if not s:return x,beats
+ k=round(s*RATE);y=np.zeros_like(x);y[k:]=x[:len(x)-k];m=min(RATE//2,len(y));y[-m:]*=np.linspace(1,0,m)[:,None].astype(y.dtype)
+ y[k:k+240]*=np.linspace(0,1,240)[:,None].astype(y.dtype);b=np.asarray(beats,float)+s;return y,b[b<len(x)/RATE]
+def decode(path,d,at=0):
+ """음원을 at초부터 d초쯤 읽습니다. mp3는 중간부터 바로 읽으면 위치가 어긋날 수 있어, 처음부터 풀고 앞을 버립니다."""
+ p=sp.run([FF,'-v','error','-nostdin','-i',str(path),'-vn','-t',str(at+d+.25),'-ar',str(RATE),'-ac','2','-f','f32le','-'],capture_output=True,creationflags=HIDE)
+ a=np.frombuffer(p.stdout,'<f4').reshape(-1,2)[round(at*RATE):]
+ if p.returncode or len(a)<RATE//2 or np.max(abs(a))<.0001:raise ValueError('사용할 수 있는 음원이 없습니다. '+('음악의 시작 위치를 앞으로 옮기거나 ' if at else '')+'다른 음악을 선택하세요.')
  return a
 def fit_audio(a,n,loop):
  # 짧은 파일은 교차 연결하고 루프에 필요한 꼬리를 시작 부분과 혼합

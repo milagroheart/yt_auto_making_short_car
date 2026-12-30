@@ -11,7 +11,7 @@ from song import normalize_song
 import json,uuid
 from pathlib import Path
 from tracks import BASE
-from music import SHORTEST,LONGEST,MODES,STYLES,SIZES
+from music import SHORTEST,LONGEST,MODES,STYLES,SIZES,WAITS
 from sequence import MODES_ORDER
 
 FILE=BASE/'BeatCut-Private'/'settings.json'
@@ -43,6 +43,9 @@ def restore(a,d):
         elif k in ('duration','bpm') and isinstance(v,str) and v.isdecimal() and len(v)<4:
             lo,hi=(SHORTEST,LONGEST) if k=='duration' else (70,200)
             if lo<=int(v)<=hi:a.var[k].set(v)
+    # 음악의 시작 위치. 음악 파일을 넣으면 0으로 돌아가므로 그 뒤에 넣습니다
+    v=edit.get('begin');a.var['begin'].set(v if isinstance(v,str) and v.replace('.','',1).isdecimal() and float(v)<LONGEST else '0')
+    a.var['wait'].set(edit['wait'] if edit.get('wait') in WAITS else '없음')   # 노래 지연
     for k,allowed in [('vol',[25,50,75,90,100]),('samples',[6,12,24])]:
         if audio.get(k) in allowed:getattr(a,k).set(audio[k])
     for k in ('auto','end'):

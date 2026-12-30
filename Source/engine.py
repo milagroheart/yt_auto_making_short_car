@@ -76,12 +76,13 @@ def plan(o,log=print,progress=lambda p:None,cancel=lambda:False,label=None):
   if mode==3:
    log('음원 준비 중');path=soundtrack(music_dir(o,out)/((label or new_label())+'_ElevenLabs.mp3'),o)
   else:path=o['music'] if mode==1 else files[0]
-  log('음악 분석 중');x=fit_audio(decode(path,duration),RATE*duration,o['loop']);beats=analyze(x,o['bpm'])
+  log('음악 분석 중');x=fit_audio(decode(path,duration,begin(o)),RATE*duration,o['loop']);beats=analyze(x,o['bpm'])
  check()
  if mode==0 and not o['loop']:x[-12000:]*=np.linspace(1,0,12000)[:,None]
  if len(beats)<2:beats=np.arange(0,duration,60/o['bpm'])
- step=o['step'];grid=timeline.beat_grid(beats,fps,n)
- cuts=[0]+([int(k) for k in grid[step::step] if .15*fps<k<n-.15*fps] if step else [])+[n]
+ x,beats=later(x,beats,wait(o))   # 노래 지연: 영상이 먼저 나옵니다
+ step=o['step'];grid=timeline.beat_grid(beats,fps,n);first=1 if wait(o) else step   # 늦게 들어오는 노래의 첫 박자에서 컷을 바꿉니다
+ cuts=[0]+([int(k) for k in grid[first::step] if .15*fps<k<n-.15*fps] if step else [])+[n]
  progress(4)
  shots=arrange(o,info,cuts,finish_audio(dict(o,eq=None),dict(duration=duration,beats=beats),x),RATE,log,check)
  tl=timeline.create(o,beats,cuts,shots)
@@ -110,8 +111,8 @@ class Composer:
  def __init__(self,o,tl,w,h,a=0,b=None,check=lambda:None,log=lambda s:None):
   self.o=o;self.tl=tl;self.w=w;self.h=h;self.check=check;self.log=log;self.first=None;self.next=None;self.car=None;self.plates={};self.pairs={};self.past=None;self.told=set();self.rolling={};self.landed=self.below=None
   self.fps=tl['fps'];self.n=self.fps*tl['duration'];b=self.n if b is None else b
-  self.cuts=timeline.cuts(tl);self.grid=timeline.beat_grid(tl['beats'],self.fps,self.n)
-  used=self.grid[self.grid<self.n-.19*self.fps];self.lastbeat=used[-1] if len(used) else self.n-1
+  self.cuts=timeline.cuts(tl);self.grid=timeline.pulses(tl,self.fps,self.n)   # 줌과 박자 효과가 뛰는 자리
+  used=timeline.beat_grid(tl['beats'],self.fps,self.n);used=used[used<self.n-.19*self.fps];self.lastbeat=used[-1] if len(used) else self.n-1
   self.mark=Mark(o['watermark'],w,h) if o.get('watermark',{}).get('enabled') else None
   self.configs=[timeline.config(o,s) for s in tl['shots']]
   self.tracks={};self.names={}

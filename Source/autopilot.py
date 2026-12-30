@@ -31,6 +31,17 @@ LOOKS={
  '시네마':dict(soft=True,accent='#f2c27b',beat=('빛 번짐','빛 훑기'),calm=('빛 훑기',),cut=('모션 블러','페이지 넘김','휩 팬'),tone=('비네팅','필름 그레인'),color=dict(contrast=10,warm=10),
   titles=(('THE ART OF DRIVE','TIMELESS','PURE DESIGN'),('AFTER MIDNIGHT','TIMELESS','PURE DESIGN')),small='EVERY DETAIL MATTERS',words=('LINE','LIGHT','SOUL'),end='DRIVE BEAUTIFUL')}
 
+# 화면을 흔들거나 튀게 하는 박자 효과. 메인 화면의 흔들림을 끄면 SHAKY를, 비트 줌이 0이면 JUMPY까지 쓰지 않습니다
+SHAKY=('카메라 흔들림','좌우 스윙','충격파')
+JUMPY=SHAKY+('글리치','줌 블러','방사형 블러','반전 플래시','어안 렌즈','거울 타일')
+
+LEAP=('휩 팬',warps.JUMP,aefx.SLICE,carzoom.NAME)   # 크게 튀는 전환. 비트가 없는 구간 안에서는 쓰지 않습니다
+
+def steady(look,o):
+    """메인 화면의 비트 줌과 흔들림을 따르는 분위기. zoom = 클립에 넣을 수 있는 가장 큰 줌."""
+    out=JUMPY if not o['amount'] else () if o['shake'] else SHAKY
+    return dict(look,zoom=o['amount'],beat=tuple(k for k in look['beat'] if k not in out)+(look['calm'] if out==JUMPY else ()))   # 줄어든 자리는 조용한 효과로 채웁니다
+
 def mood(style):
     """Look that belongs to a genre."""
     if any(k in style for k in ('로파이','시네마틱','칠','앰비언트','레인','선셋','드림','딥')):return '시네마'
@@ -49,12 +60,41 @@ def energies(x,cuts,fps):
     e=[float(np.sqrt(np.mean(x[int(a*RATE/fps):max(int(a*RATE/fps)+1,int(b*RATE/fps))]**2)+1e-12)) for a,b in zip(cuts,cuts[1:])];lo,hi=min(e),max(e)
     return [(v-lo)/(hi-lo) if hi-lo>.08*hi else .5 for v in e]
 
+def thumps(x):
+    """1초에 100번 잰 낮은 소리(30~130Hz)의 크기와, 그 소리가 갑자기 커지는 정도."""
+    m=x.mean(axis=1);m=m[:len(m)//48*48];y=np.pad(m.reshape(-1,48).mean(1),64)   # 1초 1000개로 줄여 가볍게 계산
+    low=np.abs(np.fft.rfft(np.lib.stride_tricks.sliding_window_view(y,128)[::10]*np.hanning(128),axis=1))[:,4:17]
+    low=np.sqrt((low**2).sum(1));return low,np.maximum(0,np.diff(low,prepend=low[:1]))
+
+def halved(tl,x,beat):
+    """노래 속도가 실제의 절반으로 잡혔으면 True (150 BPM을 75로 잡은 경우). 비트 구간에서 박자와 박자 한가운데의 드럼 소리가 박자만큼 센지 봅니다."""
+    b=np.asarray(tl['beats'],float);cuts=[c/tl['fps'] for c in timeline.cuts(tl)]
+    if len(b)<8 or np.median(np.diff(b))<.7:return False
+    m=np.pad(x.mean(axis=1),512);w=np.lib.stride_tricks.sliding_window_view(m,1024)[::480];win=np.hanning(1024);rise=np.zeros(len(w))
+    for k in range(0,len(w),2000):   # 긴 노래도 메모리를 적게 쓰도록 나누어 계산
+        p=max(0,k-1);f=np.log1p(np.abs(np.fft.rfft(w[p:k+2000]*win,axis=1))[:,:320]);d=np.maximum(0,np.diff(f,axis=0)).sum(1);rise[p+1:p+1+len(d)]=d
+    top=lambda t:float(rise[max(0,int(t*100)-5):int(t*100)+7].max(initial=0));on=lambda t:any(q and p<=t<r for q,p,r in zip(beat,cuts,cuts[1:]))
+    rows=[(top(p),top((p+q)/2)) for p,q in zip(b,b[1:]) if on(p)]
+    if len(rows)<6:return False
+    first,middle=np.median(rows,axis=0);return bool(middle>.6*first)
+
+def drums(x,cuts,fps):
+    """클립마다 드럼과 저음 비트가 있으면 True. 목소리나 잔잔한 소리만 있는 곳은 False.
+    30~130Hz 소리의 크기와 순간적으로 커지는 정도를, 그 노래에서 가장 센 부분과 비교합니다."""
+    low,hit=thumps(x);at=[int(c*100/fps) for c in cuts]
+    rows=np.array([[v[a:max(a+1,b)].mean() if a<len(v) else 0 for v in (low,hit)] for a,b in zip(at,at[1:])]);top=np.percentile(rows,90,axis=0)
+    if top[1]<.6*float(np.sqrt(np.mean(x.mean(axis=1)**2)))+1e-6:return [False]*len(rows)   # 노래 전체에 비트가 거의 없음
+    v=(rows/(top+1e-9)).mean(1);on=[bool(q>=.48) for q in v]
+    # 비트가 이어지는 중에 한 클립만 조금 약해진 곳은 비트가 있는 것으로 봅니다
+    return [q or 0<k<len(on)-1 and on[k-1] and on[k+1] and v[k]>.3 for k,q in enumerate(on)]
+
 def pace(tl,files,info,soft,last):
     """Short clips where the music is strong and long ones where it is quiet."""
-    size=len(tl['marks'])-1;beat=float(np.median(np.diff(tl['marks'])))/tl['fps'];found=timeline.by_music(tl,0,size) or [2]*size;sizes=[];k=0
+    size=len(tl['marks'])-1;beat=float(np.median(np.diff(tl['marks'])))/tl['fps'];found=timeline.by_music(tl,0,size) or [2]*size;k=0
+    lead=1 if tl.get('wait') and size>1 else 0;sizes=[1]*lead   # 노래가 늦게 들어오면 그 전까지를 첫 클립으로 둡니다
     # Clips much longer than their source would play in slow motion.
     most=max(1,int(float(np.median([n/r for r,n in map(info,files)]))*1.25/beat))
-    for at in range(0,size,4):
+    for at in range(lead,size,4):
         while k<len(found)-1 and sum(found[:k+1])<=at:k+=1
         sizes+=timeline.even(min(4,size-at),max(1,min(most,4,max(2 if soft else 1,min(found[k],2 if soft else 4)*(2 if beat<.4 else 1)))))
     def good(file,span):return scenes.starts(scenes.known(file,info(file)),info(file),span)
@@ -67,14 +107,20 @@ def seen(shot,info):
 def decorate(tl,x,look,info,rows,turning=None,walks=()):
     """Effects of every clip, chosen by relation.py from what the clips show and how they belong together. The music decides how strong they are.
     rows = moments of every clip. walks = cuts inside a walk around the car. Returns the names of the transitions."""
-    cuts=timeline.cuts(tl);power=energies(x,cuts,tl['fps']);cars=[seen(s,info) for s in tl['shots']];strong=float(np.quantile(power,.6))
-    links=[(orbit.NAME,r) if k in walks else (q,r) for k,(q,r) in enumerate(relation.joins(rows,power,look,turning))];beats=relation.accents(rows,power,strong,look,links,cars)
+    cuts=timeline.cuts(tl);power=energies(x,cuts,tl['fps']);cars=[seen(s,info) for s in tl['shots']];beat=drums(x,cuts,tl['fps']);tl['double']=halved(tl,x,beat);full=[p for p,q in zip(power,beat) if q]
+    # 비트가 있는 클립 가운데 센 곳에 튀는 효과를 넣습니다. 조용한 곳이 많을수록 비트 구간에 더 많이 들어갑니다
+    strong=float(np.quantile(full,.6*len(full)/len(power))) if full else 2.
+    links=[(orbit.NAME,r) if k in walks else (q,r) for k,(q,r) in enumerate(relation.joins(rows,power,look,turning))]
+    # 목소리만 나오는 조용한 구간 안에서는 장면도 튀지 않게 바꿉니다. 장면 연결을 직접 고른 때는 그대로 둡니다
+    if not turning:links=[(None if q in LEAP and not (beat[k] or beat[k+1]) else q,r) for k,(q,r) in enumerate(links)]
+    beats=relation.accents(rows,[p if q else -1. for p,q in zip(power,beat)],strong,look,links,cars)
     for n,s in enumerate(tl['shots']):
         e=power[n];long=(cuts[n+1]-cuts[n])/tl['fps'];names=list(look['tone']);powers={k:35 for k in names};level=int(45+35*e)
         if beats[n]:names.append(beats[n]);powers[beats[n]]=level
         turn=links[n][0] if n<len(links) else None
         if turn:names.append(turn);powers[turn]=min(100,level+15)
-        cfg=dict(names=names,powers=powers,interval=1 if e>=strong else 2,zoom=20 if look['soft'] else round(35+45*e),color=look['color'])
+        cfg=dict(names=names,powers=powers,interval=1 if beat[n] and (e>=strong or s['slots']<2 and not tl['double']) else 2,zoom=min(look['zoom'],20 if look['soft'] else round(35+45*e)) if beat[n] else 0,color=look['color'])
+        if not beat[n]:cfg['shake']=0   # 비트가 없는 곳은 줌도 흔들림도 없습니다
         if long>1.5 and s['frames']/info(s['file'])[0]>1 and cars[n]>.3:cfg['curve']='히어로 (가운데 느리게)' if not look['soft'] else '플래시 인 (빠르게 시작)'
         s['effects']=timeline.override(cfg)
     return [k for k,_ in links if k]
@@ -217,17 +263,17 @@ def run(o,wish,log=print,progress=lambda p:None,cancel=lambda:False,bought=lambd
         if p not in cache:cache[p]=read_info(p)
         return cache[p]
     log('AI가 영상을 살펴보는 중');style=wish.get('style') or choose_music(files,rng,o.get('style',''))[0];check();progress(3)
-    idea=wish.get('plan') or {};look=dict(LOOKS[mood(style)]);o=dict(o,order='AI 자동',avoid=len(files)>1)
+    idea=wish.get('plan') or {};look=steady(LOOKS[mood(style)],o);o=dict(o,order='AI 자동',avoid=len(files)>1)
     kinds=[k for k in hyper.KINDS if k in wish['scenes']];note=''
     if idea.get('words'):look=dict(look,words=tuple(idea['words']))
-    if wish['music'] in (AI,PAID):bpm,step,amount,shake,flash,_=PRESETS[style];o.update(style=style,bpm=bpm,step=step,amount=amount,shake=shake,flash=flash)
+    if wish['music'] in (AI,PAID):bpm,step,_,_,flash,_=PRESETS[style];o.update(style=style,bpm=bpm,step=step,flash=flash)   # 비트 줌과 흔들림은 메인 화면에서 고른 값을 지킵니다
     if kinds and not hyper.installed():
         # Before anything is paid. A failure here only costs the extra scenes.
         try:hyper.install(log,check)
         except InterruptedError:raise
         except (ValueError,OSError) as ex:note=str(ex)[:200]
     if wish['music']==PAID:
-        check();log('ElevenLabs로 새 노래 만드는 중 (1~3분)');path=soundtrack(music_dir(o,o['out'])/(new_label()+'_ElevenLabs.mp3'),dict(o,mode=MODES[3],song=wish['song'],extra=(o.get('extra','')+'. '+idea.get('music','')).strip('. ')[:400]));bought(path);o.update(mode=MODES[1],music=str(path))
+        check();log('ElevenLabs로 새 노래 만드는 중 (1~3분)');path=soundtrack(music_dir(o,o['out'])/(new_label()+'_ElevenLabs.mp3'),dict(o,mode=MODES[3],song=wish['song'],extra=(o.get('extra','')+'. '+idea.get('music','')).strip('. ')[:400]));bought(path);o.update(mode=MODES[1],music=str(path),begin='0')   # 새 노래는 처음부터 씁니다
     elif wish['music']==AI:o.update(mode=MODES[0],tune=dict(tuning.DEFAULT,song=rng.randint(1,999)))
     elif not o['step']:o['step']=2
     tl,x=plan(o,log,lambda p:None,cancel);progress(12)

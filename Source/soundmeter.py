@@ -2,6 +2,7 @@
 
 Windows는 한 번에 한 소리만 내므로(winsound) 재는 소리도 하나(NOW)만 기억합니다."""
 import time,wave,winsound
+from pathlib import Path
 import tkinter as tk
 import numpy as np
 from music import RATE,writeaudio
@@ -13,20 +14,34 @@ WHOLE=-42,0                # L · R 막대는 전체 소리라서 더 크므로 
 QUIET=-60                  # 이보다 작으면 소리가 없는 것으로 봅니다
 FALL=2.5                   # 막대가 한 번에 내려가는 크기 (dB). 갑자기 꺼지지 않고 부드럽게 내려옵니다
 NOW=None                   # (소리, 1초의 표본 수, 시작한 시각)
+FILE=PART=None             # 처음에 튼 wav와, 위치를 옮겨서 새로 만든 wav
 
-def play(path,x=None):
-    """소리를 틀고 재기 시작합니다. x가 있으면 path에 먼저 저장하고, 없으면 이미 있는 wav를 틉니다."""
-    global NOW
-    NOW=None;rate=RATE
+def play(path,x=None,at=0):
+    """소리를 틀고 재기 시작합니다. x가 있으면 path에 먼저 저장하고, 없으면 이미 있는 wav를 틉니다. at = 시작할 자리(초)."""
+    global NOW,FILE,PART
+    NOW=PART=None;FILE=Path(path);rate=RATE
     if x is not None:writeaudio(path,x)
     else:
         with wave.open(str(path),'rb') as w:rate=w.getframerate();x=np.frombuffer(w.readframes(w.getnframes()),'<i2').reshape(-1,w.getnchannels())
+    if at:NOW=x,rate,time.perf_counter();seek(at);return
     winsound.PlaySound(str(path),winsound.SND_FILENAME|winsound.SND_ASYNC|winsound.SND_NODEFAULT)
     NOW=x,rate,time.perf_counter()
 def stop():
     """소리와 표시를 함께 멈춥니다. 언제 불러도 됩니다."""
     global NOW
     NOW=None;winsound.PlaySound(None,0)
+def seek(at):
+    """at초부터 이어서 틉니다. winsound는 중간부터 틀지 못해서, 그 뒤만 담은 wav를 옆에 새로 만들어 틉니다."""
+    global NOW,PART
+    if NOW is None:return
+    x,rate,_=NOW;k=max(0,min(int(at*rate),len(x)-rate//10));stop();old=PART
+    PART=FILE.with_name(f'part-{time.perf_counter_ns()}.wav')
+    with wave.open(str(FILE),'rb') as a,wave.open(str(PART),'wb') as b:b.setparams(a.getparams());a.setpos(k);b.writeframes(a.readframes(len(x)-k))
+    winsound.PlaySound(str(PART),winsound.SND_FILENAME|winsound.SND_ASYNC|winsound.SND_NODEFAULT)
+    NOW=x,rate,time.perf_counter()-k/rate
+    if old:
+        try:old.unlink()
+        except OSError:pass   # 아직 쓰는 중이면 창이 임시 폴더를 비울 때 지워집니다
 def spot():
     """(지금 위치, 전체 길이) 초. 들리는 소리가 없으면 None."""
     if NOW is None:return None
@@ -95,6 +110,41 @@ class Columns(Leds):
     def spots(self,r,name):
         x=r*self.WIDE;low=self.CELL*self.COUNT;self.name(x+self.WIDE/2,low+8,name,'center',7)
         return [(x+1,low-self.CELL*(k+1)+1,x+self.WIDE-2,low-self.CELL*k-1) for k in range(self.COUNT)]
+
+class Seeker(tk.Canvas):
+    """재생 위치 막대. 누르거나 끌어서 놓으면 그 자리부터 들립니다.
+    say(지금 초, 전체 초)는 시간 글씨를 바꾸고, moved(남은 초)는 자리를 옮긴 뒤, failed()는 옮기지 못했을 때 부릅니다.
+    소리가 아닌 것(메인 화면의 원본 영상)은 옮기는 일(jump)과 지금 자리(where)를 따로 줍니다."""
+    EDGE=9   # 손잡이가 잘리지 않게 양 끝을 비워 둡니다
+    def __init__(self,parent,say,failed,moved=lambda left:None,jump=None,where=None):
+        super().__init__(parent,height=22,bg=parent['bg'],highlightthickness=0,bd=0)
+        self.say=say;self.failed=failed;self.moved=moved;self.jump=jump or seek;self.where=where or spot;self.at=None;self.span=None;self.held=None   # span: 영상에 쓰는 구간 (시작 초, 끝 초). held: 끄는 동안의 위치 (초)
+        self.bind('<ButtonPress-1>',self.drag);self.bind('<B1-Motion>',self.drag);self.bind('<ButtonRelease-1>',self.drop);self.bind('<Configure>',lambda e:self.draw())
+    def show(self,at):
+        """soundmeter.spot()의 값을 보여 줍니다. None이면 멈춘 모습입니다."""
+        self.at=at
+        if at is None:self.held=None
+        else:self.say(at[0] if self.held is None else self.held,at[1])
+        self.draw()
+    def drag(self,e):
+        if self.at is None:return   # 재생 중일 때만 옮길 수 있습니다
+        if e.type==tk.EventType.Motion and self.held is None:return   # 끄는 동안 곡이 끝났습니다
+        self.held=self.at[1]*max(0,min(1,(e.x-self.EDGE)/max(1,self.winfo_width()-2*self.EDGE)));self.show(self.at)
+    def drop(self,e):
+        if self.held is None:return
+        at,self.held=self.held,None
+        try:self.jump(at)
+        except Exception:self.failed();return
+        now=self.where();self.show(now)
+        if now:self.moved(now[1]-now[0])
+    def draw(self):
+        self.delete('all');a=self.EDGE;b=max(a+1,self.winfo_width()-a);on=self.at is not None;self.config(cursor='hand2' if on else '')
+        self.create_line(a,11,b,11,fill='#303946',width=6,capstyle='round')
+        if on and self.span:   # 영상에 쓰는 구간을 막대 아래에 표시합니다
+            p,q=(a+(b-a)*min(1,v/self.at[1]) for v in self.span);self.create_line(p,19,max(p+2,q),19,fill='#ffd75e',width=3)
+        if on:
+            x=a+(b-a)*(self.at[0] if self.held is None else self.held)/self.at[1]
+            self.create_line(a,11,x,11,fill='#a6f4a1',width=6,capstyle='round');self.create_oval(x-8,3,x+8,19,fill='#f3f5f7',outline='')
 
 def spectrum(parent,**k):
     """메인 화면의 10단 LED."""
