@@ -10,7 +10,7 @@ from mark_ui import Editor
 from watermark import DEFAULT,Mark
 from projects import Projects,asset
 from tracks import MUSIC,clock
-from clip_player import ClipPlayer
+from clip_player import ClipPlayer,Controls
 from song_ui import Lyrics
 from voice_bank import confirm_text
 from mix_voice import soundtrack
@@ -47,14 +47,14 @@ class UI:
   logo=self.txt(top,'BEATCUT',21,A,'bold');logo.config(cursor='hand2');logo.pack(side='left');logo.bind('<Double-Button-1>',lambda e:self.help())   # 더블클릭하면 도움말, help_ui.py
   self.help_win=None
   tk.Label(top,text=f'{version.label()}  ·  {version.DATE}',font=('맑은 고딕',12),bg=BG,fg=M).pack(side='left',padx=(8,0),pady=(8,0))   # 설명서와 맞춰 볼 버전
-  self.busy=False;self.auto=tk.BooleanVar(value=True);self.vol=tk.IntVar(value=100);self.end=tk.BooleanVar();self.samples=tk.IntVar(value=12);self.extra=tk.StringVar();self.extra_en=tk.StringVar();self.info=tk.StringVar(value='영상 추가 시 음악 추천');self.tmp=None
+  self.busy=False;self.auto=tk.BooleanVar(value=True);self.vol=tk.IntVar(value=100);self.loud=tk.IntVar(value=100);self.end=tk.BooleanVar();self.samples=tk.IntVar(value=12);self.extra=tk.StringVar();self.extra_en=tk.StringVar();self.info=tk.StringVar(value='영상 추가 시 음악 추천');self.tmp=None
   # The English text belongs to one Korean text. Changing the Korean text clears it.
   self.extra_from='';self.extra.trace_add('write',lambda *_:self.extra.get()!=self.extra_from and self.extra_en.set(''));self.extra_en.trace_add('write',lambda *_:self.extra_en.get() and setattr(self,'extra_from',self.extra.get()))
   self.project_name=tk.StringVar(value='프로젝트  ▾')
   menu=tk.Menubutton(top,textvariable=self.project_name,font=('맑은 고딕',14),bg=B,fg=T,activebackground=B,activeforeground=A,padx=14,pady=9,relief='flat',cursor='hand2')
   items=tk.Menu(menu,tearoff=False,font=('맑은 고딕',14))
   menu.config(menu=items);menu.pack(side='left',padx=20)
-  for label,kind in [('새 프로젝트   Ctrl+N','new'),('프로젝트 열기   Ctrl+O','open'),('저장   Ctrl+S','save'),('프로젝트 폴더 열기','folder')]:
+  for label,kind in [('새 프로젝트   Ctrl+N','new'),('프로젝트 열기   Ctrl+O','open'),('저장   Ctrl+S','save'),('프로젝트 폴더 열기','folder'),('안 쓰는 파일 정리','clean')]:   # 정리 창은 cleanup_ui.py
    items.add_command(label=label,command=lambda k=kind:self.project_action(k))
   for key,kind in [('n','new'),('o','open'),('s','save')]:
    root.bind('<Control-'+key+'>',lambda event,k=kind:self.project_action(k))
@@ -73,6 +73,9 @@ class UI:
   # From the videos alone to a finished short, see autopilot.py.
   self.ai=self.btn(bot,'AI 자동 완성',self.autopilot);self.ai.config(font=('맑은 고딕',17,'bold'),fg=A,pady=13);self.ai.pack(side='right')
   # 지금 들리는 소리의 주파수별 크기. 가운데에 뜨는 창에 가려지지 않게 왼쪽 아래 모서리에 둡니다.
+  # 그 왼쪽의 세로 볼륨은 듣는 소리만 바꿉니다(loud). 완성 영상의 음량은 설정 창의 음량(vol)입니다.
+  self.loud.trace_add('write',lambda *_:soundmeter.volume(self.loud.get()));soundmeter.volume(self.loud.get())
+  self.loud_bar=soundmeter.Volume(bot,self.loud,98,bg=BG);self.loud_bar.pack(side='left',padx=(0,4))
   self.leds=soundmeter.spectrum(bot,bg=BG,cursor='hand2');self.leds.pack(side='left')
   # 그래프 오른쪽의 이퀄라이저 상태. 그래프나 이 글씨를 더블클릭하면 설정 창이 열립니다.
   self.eq_state=tk.Label(bot,font=('맑은 고딕',11,'bold'),bg=BG,width=4,cursor='hand2');self.eq_state.pack(side='left',padx=(4,10))
@@ -124,6 +127,7 @@ class UI:
   self.clip=ClipPlayer(root,self.show_frame,self.clip_ended);self.list.bind('<Double-1>',self.toggle_clip);self.list.bind('<Triple-1>',lambda e:'break')   # a third quick click must not stop it again
   # 원본 영상의 재생 위치 막대. 영상 바로 아래에 항상 보입니다 (자리는 layout_split)
   self.clip_seek=soundmeter.Seeker(self.split_area,self.say_clip,self.clip.stop,jump=self.clip.seek,where=self.clip.where)
+  self.clip_btns=Controls(self.split_area,self.play_clip,self.pause_clip,self.clip.stop)   # 재생, 일시정지, 정지
   self.split_area.bind('<Configure>',self.layout_split)
   self.thumb.bind('<Configure>',self.schedule_image)
   actions=tk.Frame(left,bg=P);actions.pack(side='bottom',fill='x',pady=(9,0))
@@ -469,8 +473,20 @@ class UI:
   if not at and self.heard.get():self.heard.set('')
   at=self.clip.where()
   if at or self.clip_seek.at:self.clip_seek.show(at)
+  self.clip_btns.mark('pause' if self.clip.held is not None else 'play' if self.clip.path else None)
  def say_clip(self,at,whole):
-  if not self.running:self.status.config(text=f'재생 중  {clock(at)} / {clock(whole)}  ·  다시 두 번 클릭하면 멈춥니다.')
+  if not self.running:self.status.config(text=f"{'재생 중' if self.clip.held is None else '일시정지'}  {clock(at)} / {clock(whole)}")
+ def play_clip(self):
+  """재생 단추. 일시정지한 자리가 있으면 이어서, 없으면 고른 영상을 처음부터 봅니다."""
+  if self.clip.held is not None:self.clip.resume();return
+  if self.clip.path:return
+  i=self.list.curselection() or self.list.get_children()[:1]
+  if not i or int(i[0])>=len(self.files):self.status.config(text='영상을 먼저 추가하세요.');return
+  self.start_clip(int(i[0]))
+ def pause_clip(self):
+  """일시정지 단추. 한 번 더 누르면 이어서 봅니다."""
+  if self.clip.held is not None:self.clip.resume()
+  else:self.clip.pause()
  def show_eq(self):on=equalizer.active(self.eq);self.eq_state.config(text='EQ\n'+('ON' if on else 'OFF'),fg=A if on else M)
  def set_eq(self,eq):self.eq=eq;self.eq_label.set(equalizer.label(eq))
  def equalize(self):
@@ -744,14 +760,16 @@ class UI:
  def toggle_clip(self,event):
   row=self.list.identify_row(event.y)
   if not row or int(row)>=len(self.files):return
-  p=self.files[int(row)]
-  if self.clip.path==p:self.clip.stop();return 'break'
-  if not Path(p).is_file():self.status.config(text='원본 파일을 찾을 수 없습니다.');return 'break'
+  if self.clip.path==self.files[int(row)]:self.clip.stop();return 'break'
+  self.start_clip(int(row));return 'break'
+ def start_clip(self,row):
+  """목록의 row번째 원본 영상을 처음부터 틉니다."""
+  p=self.files[row]
+  if not Path(p).is_file():self.status.config(text='원본 파일을 찾을 수 없습니다.');return
   # Show the video first, so that the late selection event finds nothing to change and does not stop it.
-  if p!=self.shown:self.list.selection_set(row);self.preview()
+  if p!=self.shown:self.list.selection_set(str(row));self.preview()
   self.hush();self.clip.play(p,self.thumb.winfo_width(),self.thumb.winfo_height())
-  if self.clip.path and not self.running:self.status.config(text='재생 중 · 다시 두 번 클릭하면 멈춥니다.')
-  return 'break'
+  if self.clip.path and not self.running:self.status.config(text='재생 중')
  def show_frame(self,img):
   h,w=img.shape[:2];self.pic=tk.PhotoImage(data=b'P6 %d %d 255\n'%(w,h)+cv.cvtColor(img,cv.COLOR_BGR2RGB).tobytes());self.thumb.config(image=self.pic,text='')
  def clip_ended(self,message):
@@ -762,7 +780,8 @@ class UI:
   free=max(2,self.split_area.winfo_height()-22)
   limit=min(80,free//2)
   top=max(limit,min(free-limit,round(free*self.split_ratio)))
-  self.thumb.place(x=0,y=0,relwidth=1,height=max(1,top-22));self.clip_seek.place(x=0,y=max(1,top-22),relwidth=1,height=22)   # 영상, 위치 막대, 나누는 줄, 목록 순서
+  # 영상, 재생 단추와 위치 막대, 나누는 줄, 목록 순서
+  y=max(1,top-32);self.thumb.place(x=0,y=0,relwidth=1,height=y);self.clip_btns.place(x=0,y=y+2);self.clip_seek.place(x=98,y=y+5,relwidth=1,width=-98,height=22)
   self.divider.place(x=0,y=top,relwidth=1,height=22)
   self.list.place(x=0,y=top+22,relwidth=1,height=free-top)
  def drag_split(self,e):

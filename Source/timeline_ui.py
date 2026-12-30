@@ -82,7 +82,7 @@ class Timeline:
   return tk.Label(p,text=t,font=(F,11),bg=p['bg'],fg=color,**k)
  def build_preview(self,body):
   left=self.left=tk.Frame(body,bg=P,padx=FRAME[0]//2,pady=FRAME[1]//2,width=300);left.pack(side='left',fill='y');left.pack_propagate(False)
-  soundmeter.stereo(left,bg=P,width=280).pack(side='bottom',fill='x',pady=(8,0))   # 지금 들리는 소리의 왼쪽 · 오른쪽 크기
+  soundmeter.stereo(left,self.app.loud,bg=P,width=240).pack(side='bottom',fill='x',pady=(8,0))   # 듣는 음량과, 지금 들리는 소리의 왼쪽 · 오른쪽 크기
   box=self.screen=tk.Frame(left,bg='#0b0e11',width=440);box.pack(fill='both',expand=True);box.pack_propagate(False)
   self.pic=None;self.image=tk.Label(box,bg='#0b0e11',fg=M,font=(F,11),bd=0,padx=0,pady=0);self.image.pack(expand=True)
   box.bind('<Configure>',self.screen_changed)

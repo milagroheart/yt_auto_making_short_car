@@ -23,7 +23,7 @@ SEARCH={'provider':['전체','Pexels','Pixabay'],'shape':['전체','세로','가
 
 def snapshot(a):
     return dict(version=1,vocals=a.vocals.copy(),watermark=a.mark.copy(),edit={k:v.get() for k,v in a.var.items()},
-        audio={k:getattr(a,k).get() for k in ('vol','auto','end','samples','extra','extra_en')},
+        audio={k:getattr(a,k).get() for k in ('loud','vol','auto','end','samples','extra','extra_en')},
         manual=a.manual_style,split=a.split_ratio,search=a.search_prefs.copy(),
         selected=(a.list.curselection() or [0])[0],files=list(a.files),timeline=copy.deepcopy(a.timeline),eq=copy.deepcopy(a.eq),tl_view=dict(a.tl_view),tunes=copy.deepcopy(a.tunes),**a.order_config())
 
@@ -48,6 +48,9 @@ def restore(a,d):
     a.var['wait'].set(edit['wait'] if edit.get('wait') in WAITS else '없음')   # 노래 지연
     for k,allowed in [('vol',[25,50,75,90,100]),('samples',[6,12,24])]:
         if audio.get(k) in allowed:getattr(a,k).set(audio[k])
+    # 듣는 음량은 프로그램을 켤 때만 되살립니다. 다른 프로젝트를 열어도 지금 듣는 크기가 바뀌지 않습니다
+    if not getattr(a,'loud_kept',False) and type(audio.get('loud'))==int and 0<=audio['loud']<=100:a.loud.set(audio['loud'])
+    a.loud_kept=True
     for k in ('auto','end'):
         if type(audio.get(k))==bool:getattr(a,k).set(audio[k])
     if isinstance(audio.get('extra'),str):a.extra.set(audio['extra'])

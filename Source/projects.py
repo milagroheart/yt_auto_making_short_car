@@ -156,12 +156,16 @@ class Projects:
         self.app.r.after_cancel(self.timer)
     def action(self,kind):
         a=self.app
-        if a.running or a.busy:a.status.config(text='진행 중인 작업을 마친 뒤 프로젝트를 전환하세요.');return
+        if a.running or a.busy:a.status.config(text='진행 중인 작업을 마친 뒤 '+('정리하세요.' if kind=='clean' else '프로젝트를 전환하세요.'));return
         try:
             if kind=='folder':
                 if self.file:os.startfile(str(self.file.parent))
                 return
             if self.file or kind=='save':self.save()
+            if kind=='clean':   # 저장한 뒤 안 쓰는 파일을 찾아 보여 줌
+                if not self.file:raise ValueError('먼저 프로젝트를 열거나 새로 만드세요.')
+                from cleanup_ui import Cleanup
+                return Cleanup(a,self.file)
             if kind=='save':a.status.config(text='저장 완료 · '+self.file.parent.name);return
             if kind=='new':
                 name=simpledialog.askstring('새 프로젝트','프로젝트 이름을 입력하세요.',parent=a.r)

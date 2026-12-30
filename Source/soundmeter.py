@@ -1,7 +1,7 @@
 """지금 들리는 소리를 재는 곳. 모든 듣기 단추가 여기서 소리를 틀어서, 어느 창에서 틀어도 메인 화면의 LED와 편집 창의 L · R 막대가 함께 움직입니다.
 
 Windows는 한 번에 한 소리만 내므로(winsound) 재는 소리도 하나(NOW)만 기억합니다."""
-import time,wave,winsound
+import ctypes,time,wave,winsound
 from pathlib import Path
 import tkinter as tk
 import numpy as np
@@ -16,10 +16,22 @@ FALL=2.5                   # 막대가 한 번에 내려가는 크기 (dB). 갑�
 NOW=None                   # (소리, 1초의 표본 수, 시작한 시각)
 FILE=PART=None             # 처음에 튼 wav와, 위치를 옮겨서 새로 만든 wav
 
+LOUD=100                   # 듣는 음량 (0~100). 완성 영상의 음량과는 관계가 없습니다
+
+def volume(v=None):
+    """듣는 음량을 바꿉니다. 재생 중에도 바로 바뀝니다. Windows에서 BeatCut의 소리만 바뀌고 다른 프로그램은 그대로입니다."""
+    global LOUD
+    if v is not None:LOUD=max(0,min(100,int(v)))
+    n=round((LOUD/100)**2*0xffff)   # 귀에는 제곱으로 줄여야 고르게 작아집니다
+    try:
+        mm=ctypes.windll.winmm
+        for k in (-1,*range(mm.waveOutGetNumDevs())):mm.waveOutSetVolume(ctypes.c_void_p(k),ctypes.c_uint32(n|n<<16))   # -1: 지금 쓰는 스피커. 나머지는 스피커를 바꿔 쓸 때를 위한 것
+    except (AttributeError,OSError):pass   # Windows가 아니거나 스피커가 없을 때
+
 def play(path,x=None,at=0):
     """소리를 틀고 재기 시작합니다. x가 있으면 path에 먼저 저장하고, 없으면 이미 있는 wav를 틉니다. at = 시작할 자리(초)."""
     global NOW,FILE,PART
-    NOW=PART=None;FILE=Path(path);rate=RATE
+    NOW=PART=None;FILE=Path(path);rate=RATE;volume()   # 그사이 스피커가 바뀌었어도 고른 음량으로 들립니다
     if x is not None:writeaudio(path,x)
     else:
         with wave.open(str(path),'rb') as w:rate=w.getframerate();x=np.frombuffer(w.readframes(w.getnframes()),'<i2').reshape(-1,w.getnchannels())
@@ -96,9 +108,27 @@ class Leds(tk.Canvas):
     def end(self,e):
         if e.widget is self and self.job:self.after_cancel(self.job);self.job=None
 
+class Volume(tk.Canvas):
+    """세로 볼륨 막대. 누르거나 끌고, 마우스 휠로도 바꿉니다. 듣는 소리만 바뀝니다. var를 함께 쓰는 막대는 같이 움직입니다."""
+    EDGE=8
+    def __init__(self,parent,var,height,**k):
+        super().__init__(parent,width=30,height=height,highlightthickness=0,bd=0,cursor='sb_v_double_arrow',**k);self.var=var
+        for e in ('<ButtonPress-1>','<B1-Motion>'):self.bind(e,self.drag)
+        self.bind('<MouseWheel>',self.wheel);self.bind('<Configure>',lambda e:self.draw());self.bind('<Destroy>',self.end);self.trace=var.trace_add('write',lambda *_:self.draw())
+    def low(self):return max(self.EDGE+1,self.winfo_height()-14-self.EDGE)   # 막대의 아래 끝. 그 밑에 숫자를 씁니다
+    def drag(self,e):self.var.set(round(100*max(0,min(1,(self.low()-e.y)/(self.low()-self.EDGE)))))
+    def wheel(self,e):self.var.set(max(0,min(100,self.var.get()+(5 if e.delta>0 else -5))));return 'break'
+    def end(self,e):
+        if self.trace:self.var.trace_remove('write',self.trace);self.trace=None
+    def draw(self):
+        self.delete('all');v=self.var.get();x=15;low=self.low();y=low-(low-self.EDGE)*v/100;color='#a6f4a1' if v else '#ff6b5e'
+        self.create_line(x,self.EDGE,x,low,fill='#303946',width=6,capstyle='round')
+        if v:self.create_line(x,y,x,low,fill=color,width=6,capstyle='round')
+        self.create_oval(x-7,y-7,x+7,y+7,fill='#f3f5f7' if v else color,outline='');self.create_text(x,self.winfo_height()-6,text=str(v),font=('맑은 고딕',8),fill='#aab5c1' if v else color)
+
 class Rows(Leds):
     """위아래로 놓인 줄이 오른쪽으로 늘어납니다. 폭이 바뀌면 LED 수도 바뀝니다."""
-    LINE,LEFT=14,22
+    LINE,LEFT=26,22   # 옆의 볼륨 막대와 키를 맞춥니다
     def __init__(self,parent,names,*a,**k):super().__init__(parent,names,*a,height=self.LINE*len(names),**k)
     def spots(self,r,name):
         y=r*self.LINE;self.name(self.LEFT-6,y+self.LINE/2,name,'e',10)
@@ -149,6 +179,6 @@ class Seeker(tk.Canvas):
 def spectrum(parent,**k):
     """메인 화면의 10단 LED."""
     return Columns(parent,[f'{b//1000}k' if b>=1000 else str(b) for b in BANDS],bands,RANGE,**k)
-def stereo(parent,**k):
-    """편집 창의 L · R 막대."""
-    return Rows(parent,['L','R'],sides,WHOLE,**k)
+def stereo(parent,var,**k):
+    """편집 창의 L · R 막대와 그 왼쪽의 볼륨 막대."""
+    box=tk.Frame(parent,bg=k['bg']);Volume(box,var,64,bg=k['bg']).pack(side='left',padx=(0,4));box.leds=Rows(box,['L','R'],sides,WHOLE,**k);box.leds.pack(side='left',fill='x',expand=True);return box
