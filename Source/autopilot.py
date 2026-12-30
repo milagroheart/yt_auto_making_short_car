@@ -8,7 +8,7 @@ import colorsys,random
 from pathlib import Path
 import cv2 as cv
 import numpy as np
-import aefx,carzoom,designs,drive,effects,director,frames,hyper,orbit,partcut,relation,scenes,sfx,spin,timeline,warps
+import aefx,carzoom,designs,drive,effects,director,frames,hyper,orbit,partcut,relation,scenes,soundplan,spin,timeline,warps
 import tune as tuning
 from engine import Composer,dims,fit,music_dir,new_label,plan,read_info
 from mix_voice import soundtrack
@@ -196,22 +196,6 @@ def films(o,tl,x,look,texts,kinds,info,rng,log,check,progress):
     rows=hyper.make(sorted(specs,key=lambda s:s['a']),look,names,size,fps,Path(o['track_dir']),log,check,progress)
     tl['films']=rows;return note
 
-def noises(tl,look):
-    """A few quiet sounds at the extra scenes."""
-    rows=[]
-    def put(name,at,gain):
-        if 0<=at<tl['marks'][-1]:rows.append(dict(sound='*'+name,at=int(at),size=None,gain=gain))
-    fps=tl['fps'];soft=look['soft']
-    for r in tl.get('films',()):
-        if r['kind']=='intro':
-            if not soft:put('부웅 부웅 · 스포츠카',0,38)
-            put('휙 · 장면 전환',r['a']+r['n']-round(.45*fps),40);put('쿵 · 강한 타격',r['a']+r['n'],22 if soft else 45)
-        elif r['kind']=='trio':put('휙 · 장면 전환',max(0,r['a']-round(.15*fps)),40)
-        elif r['kind']=='scan':put('카메라 셔터',r['a']+round(.3*fps),40)
-        else:put('휙 · 장면 전환',r['a'],30)
-    rows=sfx.clean(rows,tl['marks'][-1])
-    if rows:tl['sounds']=rows
-
 def words(tl,look,texts,kinds):
     """Title and closing text drawn by BeatCut itself, for when the extra scenes could not be made."""
     n=tl['marks'][-1];fps=tl['fps'];k=min(n//3,round(2.4*fps));import titles
@@ -259,7 +243,7 @@ def run(o,wish,log=print,progress=lambda p:None,cancel=lambda:False,bought=lambd
         else:short='차를 여러 방향에서 찍은 장면이 부족해 차 주위 돌기 대신 AI가 판단으로 연결했습니다. 앞, 옆, 뒤가 보이는 영상을 더 넣어 보세요.'
         held=[]   # the walk decides the order
     relation.link(tl,files,spots,info,good,energies(x,timeline.cuts(tl),tl['fps']),weights,clips or (held[:1]+held[-1:] if turning else held),turning);check();progress(14)
-    log('장면 사이의 관계에 맞는 효과 고르는 중');turns=decorate(tl,x,look,info,relation.exact(tl,spots,info,shape,o['fit'],check),turning,walks);check();progress(16)
+    log('장면 사이의 관계에 맞는 효과 고르는 중');rows=relation.exact(tl,spots,info,shape,o['fit'],check);turns=decorate(tl,x,look,info,rows,turning,walks);check();progress(16)
     joined=', '.join(f'{k} {turns.count(k)}' for k in dict.fromkeys(turns))
     dark=float(np.mean([f.mean() for f in frames.each(lambda p:frame(p,info(p)[1]//2,200),files) if f is not None] or [128]))<75
     texts=dict(title=wish['title'].strip()[:40] or idea.get('title') or rng.choice(look['titles'][dark]),small=wish['small'].strip()[:30] or idea.get('small') or look['small'],end=wish['end'].strip()[:40] or idea.get('end') or look['end'])
@@ -269,8 +253,10 @@ def run(o,wish,log=print,progress=lambda p:None,cancel=lambda:False,bought=lambd
         except InterruptedError:raise
         except (ValueError,OSError) as ex:note=str(ex)[:200]   # the video is still finished, with plain titles
     if kinds and not tl.get('films'):words(tl,look,texts,kinds);note='추가 장면을 만들지 못해 제목 글자만 넣었습니다.\n원인: '+note
-    noises(tl,look);progress(60)
+    # 엔진음과 효과음은 음악, 장면, 분위기에 맞춰 고르고 직전 영상과 다르게 합니다 (soundplan.py).
+    heard=soundplan.plan(tl,look,style,energies(x,timeline.cuts(tl),tl['fps']),rows,rng);progress(60)
     made=', '.join(hyper.KINDS[r['kind']] for r in tl.get('films',()))
     name={AI:style,PAID:'새 노래 '+style}.get(wish['music'],'내 음악');report=f"{name} · {mood(style)} 분위기 · {len(tl['shots'])}컷"+(f' · 전환 {joined}' if joined else '')+walked+(f" · 추가 장면 {made} ({look['design']} 디자인)" if made else ' · 추가 장면 없음')
+    if heard:report+=' · 효과음 '+heard
     if idea:report+=f" · {idea['name']} 약 {idea['cost']:.3f}달러"
     return o,tl,report,'\n'.join(q for q in (short,note) if q)

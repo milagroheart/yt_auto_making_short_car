@@ -13,10 +13,10 @@ def grid(w,h):
     """Sample places about every eighth pixel. Maps are smooth, so they are computed small and enlarged."""
     y,x=np.mgrid[0:h-1:complex(max(2,h//8)),0:w-1:complex(max(2,w//8))].astype(np.float32);return x,y
 
-def remap(img,x,y):
+def remap(img,x,y,how=cv.INTER_LINEAR):
     h,w=img.shape[:2];m=np.float32([[(x.shape[1]-1)/(w-1),0,0],[0,(x.shape[0]-1)/(h-1),0]])
     big=[cv.warpAffine(v.astype(np.float32),m,(w,h),flags=cv.INTER_LINEAR|cv.WARP_INVERSE_MAP,borderMode=cv.BORDER_REPLICATE) for v in (x,y)]
-    return cv.remap(img,*big,cv.INTER_LINEAR,borderMode=cv.BORDER_REFLECT_101)
+    return cv.remap(img,*big,how,borderMode=cv.BORDER_REFLECT_101)
 
 def apply(img,names,level,beat,dt,t=None):
     """level(name) gives the strength 0 to 1. Without t the effect fades after the beat, with t it keeps moving."""
@@ -73,19 +73,35 @@ DECAY={SWIRL:5.,HOLE:5.5,STRETCH:4.5,JELLY:4.5,TUNNEL:6.5}
 
 @lru_cache(4)
 def stars(w,h):
-    """Thin lines of light from the middle to the edge, at quarter size."""
-    w,h=max(2,w//4),max(2,h//4);rng=np.random.default_rng(9);y,x=np.mgrid[0:h,0:w].astype(np.float32);u,v=x-w/2,y-h/2
-    turn=((np.arctan2(v,u)/(2*np.pi)+.5)*900).astype(int)%900;r=np.sqrt(u*u+v*v)/math.hypot(w/2,h/2)
-    line=np.where(rng.random(900)>.86,rng.random(900)**.6,0).astype(np.float32);begin=rng.random(900).astype(np.float32)*.55+.12
-    return cv.GaussianBlur(line[turn]*np.clip((r-begin[turn])*4,0,1),(0,0),.7)
+    """가운데에서 가장자리로 뻗는 빛줄기. 실제 크기로 부드럽게 그려 점선처럼 깨지지 않습니다. 0~1 값."""
+    rng=np.random.default_rng(9);far=math.hypot(w/2,h/2);unit=min(w,h)/1080;pic=np.zeros((h,w),np.uint8)
+    for turn in (np.arange(110)+rng.random(110)*.9)*2*np.pi/110:
+        begin,light,wide=.2+.5*rng.random(),.3+.7*rng.random()**1.5,(1.2+3*rng.random()**2)*unit;c,s=math.cos(turn),math.sin(turn)
+        # 안쪽은 가늘고 바깥쪽은 굵은 긴 삼각형. 좌표를 1/16 픽셀까지 써서 선이 매끈합니다.
+        a,b=begin*far,far*1.05;tip=(w/2+c*a,h/2+s*a);end=(w/2+c*b,h/2+s*b)
+        shape=np.float32([tip,(end[0]-s*wide,end[1]+c*wide),(end[0]+s*wide,end[1]-c*wide)])
+        cv.fillConvexPoly(pic,np.round(shape*16).astype(np.int32),int(255*light),cv.LINE_AA,4)
+    y,x=np.mgrid[0:h,0:w].astype(np.float32);r=np.sqrt((x-w/2)**2+(y-h/2)**2)/far
+    line=pic.astype(np.float32)/255*np.clip((r-.18)*2.2,0,1)
+    # 선 둘레에만 옅은 빛 번짐을 더합니다.
+    return np.minimum(1,line+.35*cv.GaussianBlur(line,(0,0),max(.6,5*unit)))
+
+@lru_cache(4)
+def edge(w,h):
+    """질주하는 번짐을 섞는 정도. 가운데는 0이라 장면이 또렷하게 남고 가장자리로 갈수록 1에 가까워집니다."""
+    y,x=np.mgrid[0:h,0:w].astype(np.float32);r=np.sqrt((x-w/2)**2+(y-h/2)**2)/math.hypot(w/2,h/2);r=np.clip((r-.12)/.6,0,1)
+    return cv.merge([r*r*(3-2*r)]*3)
 
 def jump(img,v,power,arriving):
-    """v runs up to 1 at the cut. Leaving, the scene is drawn into lines of light. Arriving, it comes out of them."""
+    """v는 컷에서 1이 됩니다. 떠날 때는 장면이 빛줄기로 빨려 들어가고, 도착할 때는 빛줄기에서 나옵니다.
+    화질을 지키려고 줄이지 않고 실제 크기로 그리며, 번짐은 가장자리에만 넣습니다."""
     h,w=img.shape[:2];x,y=grid(w,h);u,q=x-w/2,y-h/2;r=np.sqrt(u*u+q*q)/math.hypot(w/2,h/2);e=v*v*power
-    # Near the middle the picture grows a lot, at the edge it is pulled outwards.
-    k=(1+e*(-.62 if not arriving else .55)*np.exp(-r*1.1));img=remap(img,w/2+u*k,h/2+q*k)
-    small=cv.resize(img,(max(2,w//2),max(2,h//2)),interpolation=cv.INTER_AREA);H,W=small.shape[:2]
-    for n in range(6):small=cv.addWeighted(small,.5,cv.warpAffine(small,cv.getRotationMatrix2D((W/2,H/2),0,1+.9*e/2**(n+1)),(W,H),flags=cv.INTER_LINEAR,borderMode=cv.BORDER_REFLECT_101),.5,0)
-    mix=min(1,v*4);img=cv.addWeighted(img,1-mix,cv.resize(small,(w,h),interpolation=cv.INTER_LINEAR),mix,0)
-    light=cv.resize(stars(w,h),(w,h),interpolation=cv.INTER_LINEAR)*(v**1.4*(.4+.6*power));flash=max(0,v-.7)/.3*.45*power
-    return (img+cv.merge([light*255,light*235,light*205])+flash*255).clip(0,255).astype(np.uint8)
+    # 가운데를 너무 크게 늘리면 흐려지므로 확대는 최대 1.7배 정도로 둡니다.
+    k=1+e*(-.42 if not arriving else .45)*np.exp(-r*1.1);img=remap(img,w/2+u*k,h/2+q*k,cv.INTER_CUBIC)
+    blur=img
+    for n in range(6):blur=cv.addWeighted(blur,.5,cv.warpAffine(blur,cv.getRotationMatrix2D((w/2,h/2),0,1+.5*e/2**(n+1)),(w,h),flags=cv.INTER_LINEAR,borderMode=cv.BORDER_REFLECT_101),.5,0)
+    out=img+(blur.astype(np.float32)-img)*(edge(w,h)*min(1,v*3))
+    # 흰색을 덮으면 화면이 뿌옇게 되므로 밝기를 곱해서 번쩍입니다. 검은색은 검게 남습니다.
+    out*=1+max(0,v-.6)/.4*.45*power
+    light=stars(w,h)*(v**1.4*(.45+.55*power))
+    return (out+cv.merge([light*255,light*235,light*205])).clip(0,255).astype(np.uint8)
