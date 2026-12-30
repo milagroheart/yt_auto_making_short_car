@@ -201,9 +201,9 @@ def near(marks,k):return min(marks,key=lambda m:abs(m-k))
 
 def films(o,tl,x,look,texts,kinds,info,rng,log,check,progress):
     """Decide where the wanted extra scenes go, collect their pictures and have them made. Returns a note about what was left out."""
-    fps=tl['fps'];n=tl['marks'][-1];marks=tl['marks'];secs=tl['duration'];size=dims(o['ratio'],o['resolution']);pics=best_pictures(tl,info,6);check()
+    fps=tl['fps'];n=tl['marks'][-1];marks=tl['marks'];secs=tl['duration'];size=dims(o['ratio'],min(1080,o['resolution']));pics=best_pictures(tl,info,6);check()
     if not pics:raise ValueError('영상에서 그림을 읽지 못했습니다.')
-    note=''
+    note=''   # 추가 장면은 4K로 출력할 때도 1080으로 그린 뒤 키웁니다 (hyper.picture). 4K로 그리면 시간과 용량이 너무 커집니다
     log('추가 장면에 쓸 자동차 찾는 중');car=cut_car(o['files'],info,check);look=dict(look,accent=accent(car[0] if car else pics[0],look['accent']))
     names={f'p{k}.jpg':p for k,p in enumerate(pics)};back=cv.GaussianBlur(fit(cv.resize(car[1] if car else pics[0],None,fx=.35,fy=.35,interpolation=cv.INTER_AREA),size[0]//3,size[1]//3,'중앙 크롭'),(0,0),6)
     names['back.jpg']=cv.convertScaleAbs(back,alpha=.62);keys=[k for k in names if k!='back.jpg'];specs=[];busy=[]
@@ -249,10 +249,12 @@ def words(tl,look,texts,kinds):
     rows=titles.clean([q for q,k in ((dict(base,text=texts['title'],a=0,b=k,y=30,enter='서서히' if look['soft'] else '쾅 찍기',pulse='박자에 커지기'),'intro'),(dict(base,text=texts['end'],a=n-k,b=n,y=40,size=11,enter='글자씩 튀어오르기'),'outro')) if k in kinds],n)
     if rows:tl['titles']=rows
 
-def run(o,wish,log=print,progress=lambda p:None,cancel=lambda:False,bought=lambda path:None):
+def run(o,wish,log=print,progress=lambda p:None,cancel=lambda:False,bought=lambda path:None,stage=lambda name:None,ask=None):
     """o = settings of the main window. wish = title, small, end (texts, may be empty), music (AI, OWN or PAID), scenes (kinds of hyper.KINDS), joint (one of relation.WAYS),
     style (genre or None = chosen here), for PAID also song (settings of song.py).
     plan = the answer of director.advise, when an AI outside this PC was asked. bought is told the file of a paid song at once, so that it is never lost.
+    stage = 'song', 'look', 'films' 단계가 시작될 때 알립니다. 남은 시간 계산에 씁니다 (eta.py).
+    ask = 내 음악에서 박자를 못 찾았을 때 BPM을 물어보는 함수 (engine.plan).
     Returns the settings that were used, the timeline and a short report."""
     def check():
         if cancel():raise InterruptedError('취소했습니다.')
@@ -273,10 +275,10 @@ def run(o,wish,log=print,progress=lambda p:None,cancel=lambda:False,bought=lambd
         except InterruptedError:raise
         except (ValueError,OSError) as ex:note=str(ex)[:200]
     if wish['music']==PAID:
-        check();log('ElevenLabs로 새 노래 만드는 중 (1~3분)');path=soundtrack(music_dir(o,o['out'])/(new_label()+'_ElevenLabs.mp3'),dict(o,mode=MODES[3],song=wish['song'],extra=(o.get('extra','')+'. '+idea.get('music','')).strip('. ')[:400]));bought(path);o.update(mode=MODES[1],music=str(path),begin='0')   # 새 노래는 처음부터 씁니다
+        check();stage('song');log('ElevenLabs로 새 노래 만드는 중 (1~3분)');path=soundtrack(music_dir(o,o['out'])/(new_label()+'_ElevenLabs.mp3'),dict(o,mode=MODES[3],song=wish['song'],extra=(o.get('extra','')+'. '+idea.get('music','')).strip('. ')[:400]));bought(path);o.update(mode=MODES[1],music=str(path),begin='0');stage('look')   # 새 노래는 처음부터 씁니다
     elif wish['music']==AI:o.update(mode=MODES[0],tune=dict(tuning.DEFAULT,song=rng.randint(1,999)))
     elif not o['step']:o['step']=2
-    tl,x=plan(o,log,lambda p:None,cancel);progress(12)
+    tl,x=plan(o,log,lambda p:None,cancel,ask=ask if wish['music']==OWN else None);progress(12)
     log('음악에 맞춰 컷 고르는 중');pace(tl,files,info,look['soft'],o.get('closing') is not None);turning=relation.WAYS.get(wish.get('joint'))
     def good(file,span):return scenes.starts(scenes.known(file,info(file)),info(file),span)
     held=director.arrange(tl,files,idea.get('moments',()),info,good,timeline.cuts(tl));shape=dims(o['ratio'],o['resolution'])
@@ -294,7 +296,7 @@ def run(o,wish,log=print,progress=lambda p:None,cancel=lambda:False,bought=lambd
     dark=float(np.mean([f.mean() for f in frames.each(lambda p:frame(p,info(p)[1]//2,200),files) if f is not None] or [128]))<75
     texts=dict(title=wish['title'].strip()[:40] or idea.get('title') or rng.choice(look['titles'][dark]),small=wish['small'].strip()[:30] or idea.get('small') or look['small'],end=wish['end'].strip()[:40] or idea.get('end') or look['end'])
     if kinds and not note:
-        look['design']=designs.choose(mood(style),rng)   # one design set for the whole video
+        stage('films');look['design']=designs.choose(mood(style),rng)   # one design set for the whole video
         try:note=films(o,tl,x,look,texts,kinds,info,rng,log,check,lambda v:progress(20+v*.4))
         except InterruptedError:raise
         except (ValueError,OSError) as ex:note=str(ex)[:200]   # the video is still finished, with plain titles

@@ -13,7 +13,8 @@ from recommend import recommend
 BG='#101317';P='#1b2027';T='#f3f5f7';M='#b5c0cd';A='#a6f4a1';B='#303946'
 F=('맑은 고딕',11)
 class Lyrics:
- def __init__(self,app):
+ def __init__(self,app,song=None):
+    self.song=song   # 노래 만들기 창에서 열면 그 창의 장르, BPM, 길이로 작사합니다. 없으면 메인 화면의 값
     self.app=app;self.busy=False;self.stop=threading.Event();self.q=queue.Queue();self.results={};self.started=None
     self.origin=app.vocals.get('origin','직접 입력');self.saved_text=app.vocals['lyrics']
     self.win=w=tk.Toplevel(app.r);w.title('BeatCut   /   가사 · 보컬 정하기');w.transient(app.r);w.configure(bg=BG,padx=16,pady=12)
@@ -106,11 +107,12 @@ class Lyrics:
     s=self.values();files=self.app.files.copy();samples=self.app.samples.get()
     if s['source']=='영상 기반' and not files:
         self.status.set('먼저 영상을 추가하거나 직접 주제를 선택하세요.');return
+    o=self.song or {k:self.app.var[k].get() for k in ('style','bpm','duration')}
     try:
-        d=int(self.app.var['duration'].get());b=int(self.app.var['bpm'].get())
+        d=int(o['duration']);b=int(o['bpm'])
         if not (SHORTEST<=d<=LONGEST and 70<=b<=200):raise ValueError()
-    except ValueError:self.status.set('메인 화면의 길이와 BPM을 확인하세요.');return
-    style=PRESETS[self.app.var['style'].get()][-1]
+    except ValueError:self.status.set('노래 만들기 창의 길이와 BPM을 확인하세요.' if self.song else '메인 화면의 길이와 BPM을 확인하세요.');return
+    style=PRESETS[o['style']][-1]
     self.v['method'].set('Qwen 작사');self.stop.clear();self.busy=True;self.started=time.perf_counter()
     self.results.clear();self.table.delete(*self.table.get_children());self.status.set('영상 분석 중…' if s['source']=='영상 기반' else '모델 준비 중…')
     def work():

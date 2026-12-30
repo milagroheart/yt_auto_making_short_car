@@ -47,10 +47,11 @@ def installed():
 
 def has(model):return all((HOME/'models'/(model+s)).is_file() for s in ('.param','.bin'))
 
-def target(w,h):
-    """Size of the AI copy, or None when the video is already large enough for a 1080 vertical picture."""
+def target(w,h,side=1080):
+    """Size of the AI copy, or None when the video is already large enough. side = shorter side of the finished video."""
     # A wide video is cropped to its full height, so it needs 1920 lines. A tall one needs 1080 columns.
-    r=min(4,1920/h if w>=h else max(1080/w,1920/h))
+    # 4K 출력(side=2160)이면 세로 영상은 2160×3840까지 키웁니다. 가로 영상은 그대로 두면 파일이 8K에 가까워져 1080용 크기를 같이 씁니다.
+    k=2 if side>1080 and w<h else 1;r=min(4,1920/h if w>=h else k*max(1080/w,1920/h))
     return None if r<1.05 else (round(w*r/2)*2,round(h*r/2)*2)
 
 @lru_cache(256)
@@ -58,17 +59,19 @@ def _name(path,size,stamp):
     # Projects keep their own copy of a video with the same name, size and time, so both find the same AI copy.
     return hashlib.sha256(f'{Path(path).name}|{size}|{stamp}'.encode()).hexdigest()[:20]
 
-def copy_of(path):
-    """Where the AI copy of a video belongs."""
-    s=os.stat(path);return WORK/'Videos'/(_name(str(path),s.st_size,int(s.st_mtime))+'.mp4')
+def copy_of(path,side=1080,size=None):
+    """Where the AI copy of a video belongs. 4K용 사본은 이름 끝에 -4k가 붙습니다. size = 원본의 (폭, 높이). 가로 영상은 4K에서도 1080용 사본을 씁니다."""
+    big=side>1080 and not (size and size[0]>=size[1])
+    s=os.stat(path);return WORK/'Videos'/(_name(str(path),s.st_size,int(s.st_mtime))+('-4k' if big else '')+'.mp4')
 
-def source(path,mode):
-    """File to read pictures from, and whether it is an AI copy."""
+def source(path,mode,side=1080):
+    """File to read pictures from, and whether it is an AI copy. side에 맞는 사본을 먼저 찾고, 없으면 다른 크기의 사본을 씁니다."""
     if mode==AI:
-        try:
-            p=copy_of(path)
-            if p.is_file():return str(p),True
-        except OSError:pass
+        for want in ((2160,1080) if side>1080 else (1080,2160)):
+            try:
+                p=copy_of(path,want)
+                if p.is_file():return str(p),True
+            except OSError:pass
     return str(path),False
 
 def reason(ex):
@@ -182,10 +185,10 @@ def upscale(folder,out,model,check):
         raise ValueError('AI 변환에 실패했습니다. 그래픽 드라이버를 업데이트하거나 다른 모델을 골라 보세요.')
     return made
 
-def convert(path,model,progress=lambda done,total,left:None,check=lambda:None):
-    """Make the AI copy of one video. It appears only when complete."""
+def convert(path,model,progress=lambda done,total,left:None,check=lambda:None,side=1080):
+    """Make the AI copy of one video. It appears only when complete. side = 완성 영상의 짧은 변. 2160이면 4K용 사본을 만듭니다."""
     path=str(path);cap=cv.VideoCapture(path);rate=cap.get(cv.CAP_PROP_FPS);total=int(cap.get(cv.CAP_PROP_FRAME_COUNT))
-    dest=copy_of(path);dest.parent.mkdir(parents=True,exist_ok=True);part=dest.with_name(dest.stem+'.'+uuid.uuid4().hex[:6]+'.part.mp4');enc=None;size=None;done=0;start=time.time()
+    dest=copy_of(path,side,(int(cap.get(cv.CAP_PROP_FRAME_WIDTH)),int(cap.get(cv.CAP_PROP_FRAME_HEIGHT))));dest.parent.mkdir(parents=True,exist_ok=True);part=dest.with_name(dest.stem+'.'+uuid.uuid4().hex[:6]+'.part.mp4');enc=None;size=None;done=0;start=time.time()
     try:
         if shutil.disk_usage(dest.parent).free<2*1024**3:raise ValueError('저장 공간이 2GB보다 적습니다. 공간을 비운 뒤 다시 시도하세요.')
         with tempfile.TemporaryDirectory(prefix='work-',dir=WORK,ignore_cleanup_errors=True) as td:
@@ -194,7 +197,7 @@ def convert(path,model,progress=lambda done,total,left:None,check=lambda:None):
                 for k in range(min(BATCH,total-n)):
                     check();ok,f=cap.read()
                     if not ok:break
-                    size=size or target(f.shape[1],f.shape[0])
+                    size=size or target(f.shape[1],f.shape[0],side)
                     if size is None:raise ValueError('이미 충분히 큰 영상입니다.')
                     save(a/f'{k:04}.png',f);got+=1
                 if not got:break

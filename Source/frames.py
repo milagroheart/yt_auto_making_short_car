@@ -9,6 +9,8 @@ import cv2 as cv
 
 NEAR=90       # 이 프레임 수 안쪽이면 위치를 옮기지 않고 이어서 읽습니다
 HOLD=500e6    # 차례를 기다리는 완성 화면이 쓸 수 있는 메모리 (바이트)
+BASE=1080*1920*3   # 이보다 큰 화면을 그리면 일꾼의 메모리를 더 잡습니다
+MORE=60       # 커진 화면 1바이트마다 더 잡는 메모리 (효과를 그릴 때의 임시 그림)
 EACH=1.2e9    # 일꾼 하나가 4K 영상을 풀 때 넉넉히 잡은 메모리 (바이트)
 
 def free():
@@ -19,10 +21,11 @@ def free():
     s=Status();s.size=ctypes.sizeof(s)
     return s.avail if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s)) else None
 
-def workers():
-    """동시에 일할 수. 코어 4개마다 하나, 최대 4. 메모리가 부족하면 줄입니다."""
+def workers(size=0):
+    """동시에 일할 수. 코어 4개마다 하나, 최대 4. 메모리가 부족하면 줄입니다.
+    size = 그릴 화면 하나의 바이트. 4K 화면은 효과를 그릴 때 메모리를 더 쓰므로 일꾼을 더 적게 둡니다."""
     n=max(1,min(4,(os.cpu_count() or 1)//4));room=free()
-    return n if room is None else max(1,min(n,int((room-HOLD)//EACH)))
+    return n if room is None else max(1,min(n,int((room-HOLD)//(EACH+max(0,size-BASE)*MORE))))
 
 class Reader:
     """영상 하나에서 원하는 프레임을 읽습니다. with 문으로 쓰면 저절로 닫힙니다."""

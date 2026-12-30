@@ -13,9 +13,10 @@ from pathlib import Path
 from tracks import BASE
 from music import SHORTEST,LONGEST,MODES,STYLES,SIZES,WAITS
 from sequence import MODES_ORDER
+import local_song
 
 FILE=BASE/'BeatCut-Private'/'settings.json'
-CHOICES={'mode':MODES,'style':STYLES,'ratio':list(SIZES),'resolution':['720','1080'],
+CHOICES={'mode':MODES,'style':STYLES,'ratio':list(SIZES),'resolution':['720','1080','2160'],
  'fps':['24','30','60'],'step':['1박','2박','4박','8박','컷 없이'],
  'fit':['중앙 크롭','전체 보기'],'quality':list(quality.MODES),'amount':['0','20','35','55','75','100']}
 SEARCH={'provider':['전체','Pexels','Pixabay'],'shape':['전체','세로','가로'],
@@ -25,14 +26,14 @@ def snapshot(a):
     return dict(version=1,vocals=a.vocals.copy(),watermark=a.mark.copy(),edit={k:v.get() for k,v in a.var.items()},
         audio={k:getattr(a,k).get() for k in ('loud','vol','auto','end','samples','extra','extra_en')},
         manual=a.manual_style,split=a.split_ratio,search=a.search_prefs.copy(),
-        selected=(a.list.curselection() or [0])[0],files=list(a.files),timeline=copy.deepcopy(a.timeline),eq=copy.deepcopy(a.eq),tl_view=dict(a.tl_view),tunes=copy.deepcopy(a.tunes),**a.order_config())
+        selected=(a.list.curselection() or [0])[0],files=list(a.files),timeline=copy.deepcopy(a.timeline),eq=copy.deepcopy(a.eq),tl_view=dict(a.tl_view),tunes=copy.deepcopy(a.tunes),song_set=dict(a.song_set),**a.order_config())   # song_set: 노래 만들기 창의 장르, BPM, 길이
 
 def exists(p):
     try:return isinstance(p,str) and Path(p).is_file()
     except (OSError,ValueError):return False
 
 def restore(a,d):
-    a.vocals=normalize_song(d.get('vocals'));a.mode()
+    a.vocals=normalize_song(d.get('vocals'));a.song_set=local_song.own_set(d.get('song_set'));a.mode()   # 예전 프로젝트에는 song_set이 없어 메인 화면 값을 씁니다
     a.mark=normalize(d.get('watermark'));a.mark_label.set('워터마크  ON' if a.mark['enabled'] else '워터마크  OFF')
     edit=d['edit'];audio=d['audio']
     a.var['quality'].set('끔')   # older projects do not have this setting

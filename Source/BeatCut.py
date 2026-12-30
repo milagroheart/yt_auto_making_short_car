@@ -14,11 +14,13 @@ from clip_player import ClipPlayer,Controls
 from song_ui import Lyrics
 from voice_bank import confirm_text
 from mix_voice import soundtrack
+from bpm_ui import AskBpm   # 박자를 못 찾았을 때 BPM을 묻는 창
 from song import FIELDS,normalize_song,payload,chop_voice,sound_name,effective,background
 from library_ui import Library,center,place
 from sequence import MODES_ORDER,estimate
 from engine import *
 from recommend import recommend
+import eta   # AI 자동 완성의 예상 시간과 남은 시간
 import soundmeter   # 소리를 틀고 LED로 보여 줌
 import copy
 # from stock_ui import Browser  # 모듈 없음
@@ -30,6 +32,7 @@ class UI:
  def __init__(self,root,remember=True):
   self.vocals=normalize_song({});self.playing=self.play_job=self.play_dir=None
   self.search_prefs={};self.session=None
+  self.song_set={}   # 노래 만들기 창에서 따로 정한 장르, BPM, 길이. 비어 있으면 메인 화면의 값을 씁니다
   self.r=root;root.title(f'BeatCut {version.label()}   /   리듬 영상 편집기');root.configure(bg=BG)
   try:root.iconbitmap(default=str(Path(__file__).with_name('BeatCut.ico')))   # 모든 창의 아이콘. 그림은 make_icon.py로 만듭니다
   except tk.TclError:pass   # 아이콘 파일이 없어도 프로그램은 켜집니다
@@ -89,7 +92,7 @@ class UI:
   self.open=small(line,'결과 재생',self.play,size=12,pady=1);self.open.pack(side='right');self.open.config(state='disabled')
   self.status=tk.Label(side,text='영상 파일을 추가해 주세요.',font=('맑은 고딕',13),bg=BG,fg=M,anchor='w');self.status.pack(fill='x')
   # 진행 막대와 그 오른쪽의 경과 시간. AI 자동 완성과 영상 만들기를 시작하면 흐르고, 끝나면 걸린 시간이 남습니다.
-  row=tk.Frame(side,bg=BG);row.pack(fill='x',pady=(2,2));self.began=0
+  row=tk.Frame(side,bg=BG);row.pack(fill='x',pady=(2,2));self.began=0;self.eta=None   # eta: AI 자동 완성 중일 때만 남은 시간을 셉니다
   self.clock=tk.Label(row,text='',font=('맑은 고딕',12),bg=BG,fg=A,anchor='e');self.clock.pack(side='right')
   self.bar=ttk.Progressbar(row,maximum=100);self.bar.pack(side='left',fill='x',expand=True)
   tk.Label(side,textvariable=self.info,font=('맑은 고딕',12),bg=BG,fg=A,anchor='w').pack(fill='x')
@@ -206,7 +209,7 @@ class UI:
   line('컷 속도',lambda p:Choice(p,self.var['step'],[('1박','빠르게 1박'),('2박','보통 2박'),('4박','느리게 4박'),('8박','8박'),('컷 없이','컷 없이')]))
   def quality_and_wait(p):
    # 노래 지연: 영상이 먼저 나오고 노래가 뒤에 들어옵니다 (music.later). 모든 음악 종류에 씁니다
-   box=tk.Frame(p,bg=P);Choice(box,self.var['resolution'],[('720','720'),('1080','1080')]).pack(side='left')
+   box=tk.Frame(p,bg=P);Choice(box,self.var['resolution'],[('720','720'),('1080','1080'),('2160','4K')]).pack(side='left')   # 4K = 짧은 변 2160
    self.txt(box,'노래 지연',14,M).pack(side='left',padx=(28,8));pick=ttk.Combobox(box,textvariable=self.var['wait'],values=list(WAITS),state='readonly',width=6,font=('맑은 고딕',14));pick.pack(side='left')
    pick.bind('<<ComboboxSelected>>',lambda e:self.show_wait());return box
   line('화질',quality_and_wait)
@@ -217,17 +220,20 @@ class UI:
    cell=tk.Frame(grid,bg=P);cell.grid(row=n//3,column=n%3,sticky='w',padx=(0,14),pady=4,columnspan=2 if k=='quality' else 1)
    tk.Label(cell,text=title,font=('맑은 고딕',13),width=8,anchor='w',bg=P,fg=M).pack(side='left')
    if opts:box=ttk.Combobox(cell,textvariable=self.var[k],values=opts,state='readonly',width=12 if k=='quality' else 8 if k=='fit' else 5,font=('맑은 고딕',13));box.pack(side='left')
-   else:box=self.ent(cell,k);box.config(font=('맑은 고딕',13));box.pack(side='left',ipady=6)
+   else:box=self.bpm_box=self.ent(cell,k);box.config(font=('맑은 고딕',13),disabledbackground=P,disabledforeground=M);box.pack(side='left',ipady=6)
    # Choosing the AI again opens its window again.
    if k=='quality':box.bind('<<ComboboxSelected>>',lambda event:self.upscale() if self.var['quality'].get()==quality.AI else None)
   flags=tk.Frame(self.detail.box,bg=P);flags.pack(fill='x',pady=(4,0))
   for label,k in [('흔들림','shake'),('엔딩 플래시','flash'),('반복 연결','loop')]:
    tk.Checkbutton(flags,text=label,variable=self.var[k],font=('맑은 고딕',13),bg=P,fg=T,selectcolor=BG,activebackground=P,activeforeground=A,bd=0).pack(side='left',padx=(0,14))
-  self.var['mode'].trace_add('write',self.mode);self.mode()
+  self.bpm_auto=tk.StringVar(value='자동');self.asked={}   # asked = 박자를 못 찾은 음악에 사용자가 넣은 BPM
+  self.var['mode'].trace_add('write',self.mode);self.mode();self.var['bpm'].trace_add('write',self.lock_bpm)
   self.var['style'].trace_add('write',self.mode)
   for k in ('music','duration','bpm'):self.var[k].trace_add('write',lambda *_:self.hush())
   for k in ('ratio','fit'):self.var[k].trace_add('write',lambda *_:self.relabel())
   for key in ('ratio','fit','resolution'):self.var[key].trace_add('write',lambda *_:self.schedule_image())
+  # 4K는 오래 걸리므로 고를 때 알려 줍니다
+  self.var['resolution'].trace_add('write',lambda *_:self.info.set('4K는 오래 걸리니 마지막에만 고르세요. 작은 원본은 키워서 넣습니다.') if self.var['resolution'].get()=='2160' else None)
   root.protocol('WM_DELETE_WINDOW',self.close);root.after(120,self.pump)
   if remember:self.session=Projects(self)
  def project_action(self,kind):
@@ -357,10 +363,16 @@ class UI:
   if who and who not in sounds.PLAIN:return sound_name(o)+(' 소리가 긴 멜로디를 맡는 곡을 요청합니다.' if long else ' 소리를 박자에 맞춰 반복하는 곡을 요청합니다.')
   if long:return f'{who} 목소리의 긴 멜로디와 전개가 있는 곡을 요청합니다.' if who else '악기 멜로디와 전개가 있는 반주를 요청합니다.'
   return f'짧은 {who} 목소리를 반복하는 곡을 요청합니다.' if who else '반주만 생성합니다.'
+ def lock_bpm(self,*_):
+  """가지고 있는 음악은 박자를 직접 찾으므로 기준 BPM 칸을 잠그고 '자동'으로 보여 줍니다. 새로 만드는 음악에서는 입력할 수 있습니다."""
+  own=self.var['mode'].get() in MODES[1:3];self.bpm_box.config(textvariable=self.bpm_auto if own else self.var['bpm'],state='disabled' if own else 'normal')
+  now=self.var['bpm'].get()
+  if own and not (now.isdecimal() and 70<=int(now)<=200):self.var['bpm'].set(PRESETS[self.var['style'].get()][0])   # 잠긴 칸의 잘못된 값 때문에 막히지 않게 합니다
  def mode(self,*_):
+  self.lock_bpm()
   enabled=effective(self.vocals)['enabled'];self.kind.set(self.vocals['kind']);self.mood.set(self.vocals['mood']);self.first.set(self.vocals['first']);self.chop.set(self.vocals['chop']);self.melody.set(self.vocals['melody']);self.enter.set(self.vocals['enter']);self.show_sound()
   self.vocal_btn.set('가사 · 보컬 ON' if enabled else '가사 · 보컬')
-  self.note.config(text=['로컬에서 직접 작곡합니다. 별도 비용이 없습니다.','음원에서 박자를 찾습니다. BPM은 감지 실패 시 사용합니다.','첫 번째 영상의 소리로 전체 영상을 편집합니다.','작곡 설명만 전송합니다. 생성 시 계정 크레딧이 사용됩니다.'][MODES.index(self.var['mode'].get())])
+  self.note.config(text=['로컬에서 직접 작곡합니다. 별도 비용이 없습니다.','음악에서 박자를 찾습니다. 못 찾을 때만 BPM을 물어봅니다.','첫 번째 영상의 소리로 전체 영상을 편집합니다.','작곡 설명만 전송합니다. 생성 시 계정 크레딧이 사용됩니다.'][MODES.index(self.var['mode'].get())])
   if not enabled and self.var['mode'].get()==MODES[3]:self.note.config(text=self.voice_text(dict(song=self.vocals,style=self.var['style'].get()))+' 생성 시 계정 크레딧이 사용됩니다.')
   if enabled and self.var['mode'].get()==MODES[3]:
    self.note.config(text='보컬 · '+self.vocals['voice']+' / '+self.vocals['language']+' · 유료 생성 시 가사도 전송합니다.')
@@ -905,22 +917,35 @@ class UI:
  def launch(self,kind,o):
   o['music_dir']=str(MUSIC)   # music of all projects is kept together
   o['track_dir']=str((self.session.file.parent if self.session and self.session.file else Path(o['out']))/'Timeline')
-  self.stop.clear();self.running=True;self.began=time.monotonic();self.show_clock();self.create.config(text='작업 취소');self.edit.config(state='disabled');self.ai.config(state='disabled');self.open.config(state='disabled');self.bar['value']=0
+  self.stop.clear();self.running=True;self.eta=None;self.began=time.monotonic();self.show_clock();self.create.config(text='작업 취소');self.edit.config(state='disabled');self.ai.config(state='disabled');self.open.config(state='disabled');self.bar['value']=0
+  def ask(path):
+   """박자를 못 찾은 음악의 BPM. 창은 화면 쪽(pump)에서 열고, 여기서는 답을 기다립니다."""
+   reply=queue.Queue();self.q.put(('bpm',(str(path),reply)))
+   while not self.stop.is_set():
+    try:v=reply.get(timeout=.2)
+    except queue.Empty:continue
+    if v is None:break
+    return v
+   raise InterruptedError('취소했습니다.')
   def work():
    log=lambda x:self.q.put(('msg',x));pct=lambda x:self.q.put(('pct',x));keep=lambda tl:self.q.put(('timeline',tl))
    try:
-    if kind=='plan':keep(plan(o,log,pct,self.stop.is_set)[0]);self.q.put(('planned',None))
+    if kind=='plan':keep(plan(o,log,pct,self.stop.is_set,ask=ask)[0]);self.q.put(('planned',None))
     elif kind=='ai':
      # Plan everything, show it in the window, then export that timeline.
-     used,tl,report,note=autopilot.run(o,o['wish'],log,pct,self.stop.is_set,lambda p:self.q.put(('bought',str(p))));self.q.put(('auto',(used,copy.deepcopy(tl),report,note)))
-     self.q.put(('done',run(dict(used,timeline=tl),log,lambda x:pct(60+.4*x),self.stop.is_set)))
-    else:self.q.put(('done',run(o,log,pct,self.stop.is_set,keep)))
+     track=self.eta=eta.Track(o,o['wish'],o['wish'].get('found'))
+     used,tl,report,note=autopilot.run(o,o['wish'],log,pct,self.stop.is_set,lambda p:self.q.put(('bought',str(p))),track.stage,ask);self.q.put(('auto',(used,copy.deepcopy(tl),report,note)))
+     track.stage('export')
+     def drawn(x):track.export(x);pct(60+.4*x)
+     made=run(dict(used,timeline=tl),log,drawn,self.stop.is_set);track.finish(tl);self.q.put(('done',made))   # 걸린 시간을 남겨 다음 예상에 씁니다
+    else:self.q.put(('done',run(o,log,pct,self.stop.is_set,keep,ask)))
    except InterruptedError:self.q.put(('cancel',None))
    except Exception as e:self.q.put(('error',str(e)[:440]))
   threading.Thread(target=work,daemon=True).start()
  def show_clock(self,done=False):
-  """작업을 시작한 뒤 지난 시간. done = 끝났을 때 걸린 시간으로 남깁니다."""
+  """작업을 시작한 뒤 지난 시간. AI 자동 완성 중에는 남은 시간도 보여 줍니다. done = 끝났을 때 걸린 시간으로 남깁니다."""
   text=('걸린 시간 ' if done else '경과 ')+clock(time.monotonic()-self.began)
+  if self.eta and not done:text+=' · '+self.eta.text()
   if self.clock['text']!=text:self.clock.config(text=text,padx=8)
  def pump(self):
   if self.running:self.show_clock()
@@ -961,6 +986,12 @@ class UI:
     self.busy=False;self.info.set('음원을 만들지 못했습니다.');self.status.config(text='음원을 만들지 못했습니다.');mb.showerror('음원 오류',x,parent=self.r)
    elif k=='msg':self.status.config(text=x)
    elif k=='pct':self.bar['value']=x
+   elif k=='bpm':
+    path,reply=x;since=time.monotonic();v=AskBpm(self,path,self.asked.get(path) or self.var['bpm'].get()).value
+    if v:self.asked[path]=v
+    gone=time.monotonic()-since;self.began+=gone   # 답을 기다린 시간은 걸린 시간과 남은 시간 계산에서 뺍니다
+    if self.eta:self.eta.since+=gone
+    reply.put(v)
    elif k=='timeline':self.keep_timeline(x)
    elif k=='auto':self.keep_auto(*x)
    elif k=='bought':self.var['music'].set(x);self.var['mode'].set(MODES[1])   # a paid song stays chosen, whatever happens next

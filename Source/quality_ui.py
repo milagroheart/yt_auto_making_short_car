@@ -12,6 +12,7 @@ BG='#101317';P='#1b2027';T='#f3f5f7';M='#aab5c1';A='#a6f4a1';B='#2c343e';F='맑�
 
 class Upscale:
  def __init__(self,app):
+  self.side=int(app.var['resolution'].get())   # 고른 출력 화질. 4K이면 4K용 사본을 만듭니다
   self.app=app;self.stop=threading.Event();self.q=queue.Queue();self.running=False;self.sizes={}
   w=self.w=tk.Toplevel(app.r);w.title('BeatCut   /   AI 업스케일');w.configure(bg=P,padx=20,pady=16);w.transient(app.r)
   self.text('작은 영상을 AI로 크게 만듭니다. 영상마다 한 번만 변환하고 다음부터는 바로 씁니다. 원본은 바뀌지 않습니다.\n변환하지 않은 영상은 기본 보정으로 나옵니다. 번호판이나 로고 모양이 원본과 조금 달라질 수 있습니다.',12,T)
@@ -45,12 +46,12 @@ class Upscale:
  def status(self,f):
   w,h,n=self.size(f)
   if not w or n<1:return '읽을 수 없음'
-  if quality.source(f,quality.AI)[1]:return '변환 완료'
-  return '변환 필요' if quality.target(w,h) else '이미 충분함'
+  if quality.copy_of(f,self.side,(w,h)).is_file():return '변환 완료'
+  return '변환 필요' if quality.target(w,h,self.side) else '이미 충분함'
  def fill(self):
   keep=self.table.selection();self.table.delete(*self.table.get_children())
   for n,f in enumerate(self.files()):
-   w,h,_=self.size(f);to=quality.target(w,h) if w else None
+   w,h,_=self.size(f);to=quality.target(w,h,self.side) if w else None
    self.table.insert('','end',iid=str(n),text=f'{n+1:02}   {Path(f).name}',values=(f'{w}×{h}'+(f'  →  {to[0]}×{to[1]}' if to else ''),self.status(f)))
   self.sorter.again()
   self.table.selection_set([k for k in keep if self.table.exists(k)])
@@ -84,7 +85,7 @@ class Upscale:
  def start(self,chosen):
   every=self.files();rows=[every[int(k)] for k in self.table.selection()] if chosen else every
   # A chosen video that is done is made again, for example with the other model.
-  rows=[f for f in rows if self.status(f)=='변환 필요' or chosen and self.status(f)=='변환 완료' and quality.target(*self.size(f)[:2])]
+  rows=[f for f in rows if self.status(f)=='변환 필요' or chosen and self.status(f)=='변환 완료' and quality.target(*self.size(f)[:2],self.side)]
   if not rows:self.note.set('변환할 영상을 목록에서 선택하세요.' if chosen else '변환이 필요한 영상이 없습니다.');return
   model=quality.MODELS[self.model.get()]
   def fn(say,check):
@@ -92,7 +93,7 @@ class Upscale:
     say(f'{n}/{len(rows)}   {Path(f).name}   준비 중')
     def progress(done,total,left,n=n,f=f):
      self.q.put(('bar',100*done/total));say(f'{n}/{len(rows)}   {Path(f).name}   {done}/{total} 프레임   ·   이 영상 약 {max(1,round(left/60))}분 남음' if left>90 else f'{n}/{len(rows)}   {Path(f).name}   {done}/{total} 프레임   ·   이 영상 약 {round(left)}초 남음')
-    quality.convert(f,model,progress,check);self.q.put(('fill',None))
+    quality.convert(f,model,progress,check,self.side);self.q.put(('fill',None))
    return f'{len(rows)}개 영상을 변환했습니다. 미리보기와 완성 영상에 바로 쓰입니다.'
   self.run(fn)
  def delete(self):
@@ -100,7 +101,7 @@ class Upscale:
   if not rows:self.note.set('삭제할 AI 영상을 목록에서 선택하세요. 원본은 지워지지 않습니다.');return
   if not mb.askyesno('AI 영상 삭제',f'{len(rows)}개의 AI 영상을 삭제할까요? 원본은 그대로 남습니다.',parent=self.w):return
   try:
-   for f in rows:quality.copy_of(f).unlink()
+   for f in rows:quality.copy_of(f,self.side,self.size(f)[:2]).unlink()
   except OSError:self.note.set('사용 중인 영상은 지울 수 없습니다. 잠시 뒤 다시 시도하세요.')
   self.fill()
  def poll(self):

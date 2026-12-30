@@ -259,15 +259,23 @@ def fit_audio(a,n,loop):
   l=240 if loop else 4800
   x[:240]*=np.linspace(0,1,240)[:,None];x[-l:]*=np.linspace(1,0,l)[:,None]
  return x
-def analyze(x,bpm):
+def find_beats(x,path,at,d):
+ """가지고 있는 음악의 박자. 쓸 부분이 조용한 앞부분이라 박자가 없으면 60초까지 들어 보고 찾습니다. 그래도 없으면 빈 배열입니다."""
+ beats=analyze(x)
+ if len(beats)<2 and d<60:beats=analyze(decode(path,60,at));beats=beats[beats<d]
+ return beats
+def analyze(x,bpm=None):
+ """음악의 박자 위치(초). 박자를 못 찾으면 bpm 간격으로 채우고, bpm이 없으면 빈 배열을 돌려줍니다."""
  a=x.mean(axis=1)[::3]; frames=np.lib.stride_tricks.sliding_window_view(a,800)[::160]
  # 긴 음악도 메모리를 적게 쓰도록 나누어 계산합니다.
  f=np.concatenate([np.abs(np.fft.rfft(frames[k:k+4000]*np.hanning(800))[:,:200]) for k in range(0,len(frames),4000)])
  def onset(v):
   d=np.maximum(0,np.diff(v,axis=0)).sum(1);return d/(np.std(d)+1e-8)
  s=onset(f[:,1:9])+.8*onset(np.log1p(f))
- if s.std()<.05:return np.arange(0,len(x)/RATE,60/bpm)
  v=s-s.mean();ac=np.array([v[:len(v)-i]@v[i:] for i in range(min(172,len(v)))])   # 아래에서 쓰는 간격만 계산 (10분 음악에서 수십 초 절약)
+ # 소리가 거의 튀지 않거나(긴 화음) 튀는 간격이 제멋대로면(잡음) 박자가 없는 것으로 봅니다. 사용자 음악 66곡은 .07과 8 이상, 잡음은 .04와 4 이하였습니다.
+ jump=np.std(np.maximum(0,np.diff(f,axis=0)).sum(1))/(f.sum(1).mean()+1e-9);regular=ac[30:].max(initial=0)/(ac[0]+1e-9)*math.sqrt(len(v))
+ if jump<.045 or regular<5:return np.arange(0,len(x)/RATE,60/bpm) if bpm else np.array([])
  lag=max(range(30,86),key=lambda i:ac[i]+.34*ac[i*2])
  # 소수 단위의 박자 간격과 시작 위치를 탐색해 장시간 오차를 줄인다.
  def best(p):

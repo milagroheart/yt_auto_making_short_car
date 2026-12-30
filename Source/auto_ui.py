@@ -2,7 +2,7 @@
 import queue,threading
 import tkinter as tk
 from tkinter import messagebox as mb,ttk
-import autopilot,director,hyper,relation
+import autopilot,director,eta,hyper,relation
 from engine import read_info
 from library_ui import center
 from lyric_archive import record
@@ -42,6 +42,10 @@ class Auto:
    row=self.row(name);self.fields[k]=self.entry(row,old.get(k,''));self.text(row,hint,11,M).pack(side='left',padx=10)
   self.text(w,'글자를 비워 두면 영상 분위기에 맞는 영어 문구를 넣습니다.',11,M).pack(fill='x',pady=(2,4))
   if not hyper.installed():self.text(w,'추가 장면을 만드는 프로그램(약 210MB)을 처음 한 번만 공유 폴더(SharedTools)에 내려받습니다.',11,M).pack(fill='x')
+  # 예상 시간. 영상을 하나씩 열어 보는 일은 뒤에서 하고, 끝나면 poll이 받습니다 (eta.py).
+  self.found=None;self.times=eta.load();self.guess=tk.StringVar(value='예상 시간 계산 중…');tk.Label(w,textvariable=self.guess,font=(F,13),bg=P,fg=T,anchor='w').pack(fill='x',pady=(6,0))
+  for v in self.scenes.values():v.trace_add('write',lambda *_:self.show_guess())
+  threading.Thread(target=lambda files=app.files.copy():self.q.put(('found',eta.look(files))),daemon=True).start()
   self.say=tk.StringVar();tk.Label(w,textvariable=self.say,font=(F,12),bg=P,fg=A,anchor='w',justify='left',wraplength=760).pack(fill='x',pady=(6,0))
   row=tk.Frame(w,bg=P);row.pack(fill='x',pady=(8,0));self.go=small(row,'시작',self.start,BG,16,True,8);self.go.config(bg=A);self.go.pack(side='right');small(row,'닫기',self.close,size=14,pady=8).pack(side='right',padx=8)
   self.music.trace_add('write',lambda *_:self.show());self.brain.trace_add('write',lambda *_:self.new_brain());self.how.trace_add('write',lambda *_:self.show());self.show()
@@ -64,7 +68,15 @@ class Auto:
  def new_brain(self):self.plan=self.style=None;self.show()
  def wanted(self):return None if self.genre.get() not in PRESETS else self.genre.get()   # genre chosen by the user
  def external(self):return self.brain.get()!=director.LOCAL
+ def show_guess(self):
+  """지금 고른 음악과 추가 장면으로 시작하면 걸릴 시간."""
+  if self.found is None:return
+  try:o=self.app.job()
+  except ValueError:self.guess.set('');return
+  total=sum(eta.guess(o,dict(music=self.music.get(),scenes=[k for k,v in self.scenes.items() if v.get()]),self.found,self.times).values());n=self.found[1]
+  self.guess.set(f'예상 시간  {eta.span(total,len(self.times))}'+(f'  ·  처음 분석하는 영상 {n}개' if n else '')+('' if len(self.times)>=3 else '  ·  몇 번 만들면 더 정확해집니다'))
  def show(self):
+  self.show_guess()
   self.about.config(text='줄인 장면 사진(최대 12장)을 보내 분위기, 문구, 장면 순서와 가사를 정합니다. API 요금은 따로 듭니다.' if self.external() else '움직임과 밝기를 보고 정해진 문구와 장르에서 고릅니다. 사진을 밖으로 보내지 않습니다.')
   self.write.config(text='가사 쓰기 (유료)' if self.external() else '가사 쓰기 (무료)')
   if self.music.get()==autopilot.PAID:self.song_box.pack(fill='x',pady=4)
@@ -120,6 +132,7 @@ class Auto:
    k,x=self.q.get()
    if k=='say':self.say.set(x);continue
    if k=='plan':self.plan=x;continue
+   if k=='found':self.found=x;self.show_guess();continue
    self.working=self.app.busy=False;self.buttons()
    if k=='fail':self.say.set(x)
    else:
@@ -143,7 +156,7 @@ class Auto:
  def keep(self):
   Auto.last=dict({k:v.get() for k,v in self.fields.items()},music=self.music.get(),brain=self.brain.get(),genre=self.genre.get(),joint=self.joint.get(),secs=self.app.var['duration'].get(),scenes=[k for k,v in self.scenes.items() if v.get()],voice=self.voice.get(),language=self.language.get(),how=self.how.get(),topic=self.topic.get(),lyrics=self.lines())
  def start(self):
-  a=self.app;kind=self.music.get();wish={k:v.get() for k,v in self.fields.items()};wish.update(music=kind,style=self.wanted(),joint=self.joint.get(),scenes=[k for k,v in self.scenes.items() if v.get()])
+  a=self.app;kind=self.music.get();wish={k:v.get() for k,v in self.fields.items()};wish.update(found=self.found,music=kind,style=self.wanted(),joint=self.joint.get(),scenes=[k for k,v in self.scenes.items() if v.get()])
   if kind==autopilot.OWN and a.var['mode'].get()==MODES[3]:self.say.set('메인 화면의 음악이 ElevenLabs로 되어 있습니다. 여기서 새 노래를 고르거나, 메인 화면에서 내 음악을 고르세요.');return
   if kind==autopilot.PAID:
    if not vault().exists() and not DB.is_file():self.say.set('ElevenLabs API 키가 없습니다. 메인 화면의 설정 · API 키에서 먼저 저장하세요.');return

@@ -5,7 +5,7 @@ Each song is kept as three files in Exports/music: name_LocalAI.mp3, .lyrics.txt
 import hashlib,json,os,random,re,shutil,subprocess as sp,tempfile,threading,time,urllib.request
 from pathlib import Path
 import quality,shared
-from music import PRESETS,HIDE
+from music import PRESETS,HIDE,SHORTEST,LONGEST
 import ai_voices,sounds
 from song import FIELDS,VOICE,STYLE,LANG,HOOKS,stages,background,backdrop,chop_voice,effective,entrance,humming,intro,lyric_plan,normalize_song
 
@@ -93,6 +93,11 @@ def install(say=lambda s:None,check=lambda:None):
     if lib.is_file() and not (HOME/lib.name).exists():shutil.copyfile(lib,HOME/lib.name)
 
 # ---- what the song should be
+def own_set(d):
+    """노래 만들기 창에서 정한 장르, BPM, 길이를 검사합니다. 하나라도 잘못되면 빈 값이고, 그때는 메인 화면의 값을 씁니다."""
+    try:d=dict(style=d['style'],bpm=int(d['bpm']),duration=int(d['duration']))
+    except (KeyError,TypeError,ValueError):return {}
+    return d if d['style'] in PRESETS and 70<=d['bpm']<=200 and SHORTEST<=d['duration']<=LONGEST else {}
 def request(o):
     """Settings for ACE-Step. The parts of the song are the same as in the ElevenLabs plan, so both versions line up."""
     s=effective(o['song'])

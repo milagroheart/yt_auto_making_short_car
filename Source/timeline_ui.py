@@ -805,7 +805,7 @@ class Timeline:
  def signatures(self,o,tl):
   """What each clip's picture depends on, so unchanged clips are not drawn again."""
   c=timeline.cuts(tl);shared=[self.size,[o[k] for k in ('fit','amount','shake','flash','bpm')],o['watermark'],o.get('quality')]
-  sig=[repr((shared,quality.source(s['file'],o.get('quality')),s['start'],s['frames'],a,b,timeline.config(o,s),timeline.zones(o,s))) for s,a,b in zip(tl['shots'],c,c[1:])]
+  sig=[repr((shared,quality.source(s['file'],o.get('quality'),min(self.size)),s['start'],s['frames'],a,b,timeline.config(o,s),timeline.zones(o,s))) for s,a,b in zip(tl['shots'],c,c[1:])]
   sig=[q+repr((s.get('spot'),plate.active(tl,s['file']))) for q,s in zip(sig,tl['shots'])]
   # The gear in the gauge counts the clips.
   sig=[q+(f"gear{n%drive.GEARS}{tl.get('gauge')}" if drive.GAUGE in timeline.config(o,s)['names'] or any(r['name']==drive.GAUGE for r in s.get('ranges',[])) else '') for n,(q,s) in enumerate(zip(sig,tl['shots']))]

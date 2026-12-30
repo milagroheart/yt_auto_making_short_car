@@ -27,9 +27,11 @@ def fit(f,w,h,mode,large=cv.INTER_LINEAR):
  return bg
 def corrected(f,w,h,o,ai):
  """Fit a picture into the frame with the chosen quality correction. AI copies are already clean."""
- level=quality.LEVEL.get(o.get('quality'))
- if level is None or ai:return fit(f,w,h,o['fit'])
- ih,iw=f.shape[:2];ratio=(max if o['fit']=='중앙 크롭' else min)(w/iw,h/ih)
+ level=quality.LEVEL.get(o.get('quality'));ih,iw=f.shape[:2];ratio=(max if o['fit']=='중앙 크롭' else min)(w/iw,h/ih)
+ if level is None or ai:
+  # 4K 출력에서 원본이 작으면 화질 보정을 꺼 두어도 더 나은 방식으로 키우고 살짝 선명하게 합니다. 1080 이하는 예전 그대로입니다.
+  if min(w,h)>1080 and ratio>1.05:return quality.crisp(fit(f,w,h,o['fit'],cv.INTER_CUBIC),ratio,.5)
+  return fit(f,w,h,o['fit'])
  if iw*ih<2.3e6:f=quality.soften(f,level)   # large videos lose their noise when they are made smaller
  return quality.crisp(fit(f,w,h,o['fit'],cv.INTER_CUBIC),ratio,level)
 def motion(g,cfg,beat,dt,o,ctx=None):
@@ -50,8 +52,8 @@ def motion(g,cfg,beat,dt,o,ctx=None):
 
 def check_output(o):
  if not o['out'].strip():raise ValueError('저장 위치를 선택하세요.')
- out=Path(o['out']);out.mkdir(exist_ok=True,parents=True)
- if shutil.disk_usage(out).free<350*1024**2:raise ValueError('저장 공간이 부족합니다.')
+ out=Path(o['out']);out.mkdir(exist_ok=True,parents=True);big=o.get('resolution',0)>1080   # 4K 파일은 훨씬 큽니다
+ if shutil.disk_usage(out).free<(3*1024**3 if big else 350*1024**2):raise ValueError('저장 공간이 부족합니다.'+(' 4K 출력은 3GB 이상 비워 두세요.' if big else ''))
  sp.run([FF,'-version'],stdout=sp.DEVNULL,stderr=sp.DEVNULL,check=True,creationflags=HIDE)
  return out
 def music_dir(o,out):
@@ -59,8 +61,9 @@ def music_dir(o,out):
  folder=Path(o.get('music_dir') or out);folder.mkdir(parents=True,exist_ok=True);return folder
 def new_label():return 'BeatCut_'+time.strftime('%Y%m%d_%H%M%S')+'_'+uuid.uuid4().hex[:4]
 
-def plan(o,log=print,progress=lambda p:None,cancel=lambda:False,label=None):
- """Prepare the music and choose the cuts. Returns an editable timeline and its audio."""
+def plan(o,log=print,progress=lambda p:None,cancel=lambda:False,label=None,ask=None):
+ """Prepare the music and choose the cuts. Returns an editable timeline and its audio.
+ ask(음원 경로) = 가지고 있는 음악에서 박자를 못 찾았을 때 BPM을 물어보는 함수. 없으면 설정의 BPM을 씁니다."""
  files=o['files'];fps=o['fps'];duration=o['duration'];mode=MODES.index(o['mode'])
  if not files:raise ValueError('영상을 추가하세요.')
  if not SHORTEST<=duration<=LONGEST or not 70<=o['bpm']<=200:raise ValueError(f'길이는 {SHORTEST}~{LONGEST}초, BPM은 70~200으로 설정하세요.')
@@ -76,7 +79,8 @@ def plan(o,log=print,progress=lambda p:None,cancel=lambda:False,label=None):
   if mode==3:
    log('음원 준비 중');path=soundtrack(music_dir(o,out)/((label or new_label())+'_ElevenLabs.mp3'),o)
   else:path=o['music'] if mode==1 else files[0]
-  log('음악 분석 중');x=fit_audio(decode(path,duration,begin(o)),RATE*duration,o['loop']);beats=analyze(x,o['bpm'])
+  log('음악 분석 중');x=fit_audio(decode(path,duration,begin(o)),RATE*duration,o['loop']);beats=find_beats(x,path,begin(o),duration)
+  if len(beats)<2 and ask and mode in (1,2):check();o=dict(o,bpm=ask(path));log('입력한 BPM으로 컷 나누는 중')   # 새로 만든 노래(mode 3)는 주문한 BPM을 이미 압니다
  check()
  if mode==0 and not o['loop']:x[-12000:]*=np.linspace(1,0,12000)[:,None]
  if len(beats)<2:beats=np.arange(0,duration,60/o['bpm'])
@@ -323,7 +327,7 @@ class Composer:
   Also the same picture before a change of colour, or with part the place of the car part as a mask. last = the last picture of the clip instead."""
   s=self.tl['shots'][ci];i=self.cuts[ci];k=s['start']
   if last:size=self.cuts[ci+1]-i;i+=size-1;k+=int((size-1)*s['frames']/size)
-  file,ai=quality.source(s['file'],self.o.get('quality'));cap=cv.VideoCapture(file)
+  file,ai=quality.source(s['file'],self.o.get('quality'),min(self.w,self.h));cap=cv.VideoCapture(file)
   try:
    cap.set(cv.CAP_PROP_POS_FRAMES,k);ok,f=cap.read()
   finally:cap.release()
@@ -354,7 +358,7 @@ class Composer:
   return list(zip(rows,rows[1:]+[self.n]))
  def all_frames(self):
   """완성 영상의 모든 프레임을 순서대로. 가능하면 여러 코어로 나누어 그립니다."""
-  parts=self.parts();count=min(reading.workers(),len(parts))
+  parts=self.parts();count=min(reading.workers(self.w*self.h*3),len(parts))
   # 부품 자동 점등과 번호판 문구는 앞에서 그린 화면을 이어받으므로 한 줄로 그립니다.
   if count<2 or any(t.auto for t in self.tracks.values()) or any(plate.active(self.tl,s['file']) for s in self.tl['shots']):return self.frames(range(self.n))
   return reading.ordered(lambda p:self.twin().frames(range(*p)),parts,count,self.w*self.h*3)
@@ -371,7 +375,7 @@ class Composer:
      a,b=self.cuts[ci],self.cuts[ci+1];start,span=shot['start'],shot['frames']
      if key!=source:
       if cap is not None:cap.release()
-      file,ai=quality.source(shot['file'],o.get('quality'));cap=cv.VideoCapture(file);source=key;last=-1
+      file,ai=quality.source(shot['file'],o.get('quality'),min(w,h));cap=cv.VideoCapture(file);source=key;last=-1
      if start<last or start>last+max(1,cap.get(cv.CAP_PROP_FPS))*2:
       cap.set(cv.CAP_PROP_POS_FRAMES,start);last=start-1
     held=a+effects.hold(cfg,i-a,fps,b-a);now=self.now(ci,i)
@@ -423,7 +427,7 @@ class Composer:
   finally:
    if cap is not None:cap.release()
 
-def run(o,log=print,progress=lambda p:None,cancel=lambda:False,planned=lambda tl:None):
+def run(o,log=print,progress=lambda p:None,cancel=lambda:False,planned=lambda tl:None,ask=None):
  """Export one MP4. Uses o['timeline'] as edited, or plans a new one and reports it to planned."""
  out=check_output(o);label=new_label();target=out/(label+'.mp4')
  def check():
@@ -435,7 +439,7 @@ def run(o,log=print,progress=lambda p:None,cancel=lambda:False,planned=lambda tl
   if any(not Path(r['dir']).is_dir() for r in tl.get('films',()) if r['on']):log('추가 장면 파일이 없어 그 장면은 빼고 만듭니다.')
   log('타임라인 음원 준비 중');x=load_audio(tl)
  else:
-  tl,x=plan(o,log,progress,cancel,label);planned(tl)
+  tl,x=plan(o,log,progress,cancel,label,ask);planned(tl)
  check()
  fps=tl['fps'];n=fps*tl['duration'];w,h=dims(o['ratio'],o['resolution']);cuts=timeline.cuts(tl)
  with tempfile.TemporaryDirectory(prefix='.beatcut-',dir=out) as td:
@@ -444,7 +448,7 @@ def run(o,log=print,progress=lambda p:None,cancel=lambda:False,planned=lambda tl
   tempo=round(60/np.median(np.diff(tl['beats'])),1)
   log(f'{tempo} BPM · {len(cuts)-1}컷 · {w}×{h} · {fps}fps')
   art=Composer(o,tl,w,h,check=check,log=log)
-  plain=sum(not quality.source(f,quality.AI)[1] for f in {s['file'] for s in tl['shots']}) if o.get('quality')==quality.AI else 0
+  plain=sum(not quality.source(f,quality.AI,min(w,h))[1] for f in {s['file'] for s in tl['shots']}) if o.get('quality')==quality.AI else 0
   log(f"{'타임라인' if o.get('timeline') else o.get('order','순차')} · {len(cuts)-1}컷 · 영상 출력 중{f' · 기본 보정 {plain}개' if plain else ''}")
   shots=[dict(index=s['index'],file=Path(s['file']).name,start=s['start'],frames=s['frames'],effects=c) for s,c in zip(tl['shots'],art.configs)]
   # style: 업로드 문구 추천(posting.py)이 읽는 장르. 내 음악이나 원래 소리이면 비워 둡니다.
