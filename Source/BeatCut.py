@@ -42,7 +42,8 @@ class UI:
   style.map('TCombobox',fieldbackground=[('readonly',B)],foreground=[('readonly',T)],selectbackground=[('readonly',B)],selectforeground=[('readonly',T)])
   style.configure('Horizontal.TProgressbar',troughcolor=B,background=A,borderwidth=0,lightcolor=A,darkcolor=A)
   top=tk.Frame(root,bg=BG);top.pack(fill='x',padx=24,pady=(18,14))
-  self.txt(top,'BEATCUT',21,A,'bold').pack(side='left')
+  logo=self.txt(top,'BEATCUT',21,A,'bold');logo.config(cursor='hand2');logo.pack(side='left');logo.bind('<Double-Button-1>',lambda e:self.help())   # 더블클릭하면 도움말, help_ui.py
+  self.help_win=None
   tk.Label(top,text=f'{version.label()}  ·  {version.DATE}',font=('맑은 고딕',12),bg=BG,fg=M).pack(side='left',padx=(8,0),pady=(8,0))   # 설명서와 맞춰 볼 버전
   self.busy=False;self.auto=tk.BooleanVar(value=True);self.vol=tk.IntVar(value=100);self.end=tk.BooleanVar();self.samples=tk.IntVar(value=12);self.extra=tk.StringVar();self.extra_en=tk.StringVar();self.info=tk.StringVar(value='영상 추가 시 음악 추천');self.tmp=None
   # The English text belongs to one Korean text. Changing the Korean text clears it.
@@ -241,6 +242,11 @@ class UI:
   if self.busy or self.running:self.info.set('현재 작업이 끝나면 열어 주세요.');return
   from stitch_ui import Stitch
   self.hush();return Stitch(self)
+ def help(self):
+  """AI 목록, 단축키, 폴더 등을 보여 주는 도움말. 이미 열려 있으면 그 창을 앞으로 가져옵니다."""
+  if self.help_win and self.help_win.w.winfo_exists():self.help_win.w.lift();self.help_win.w.focus_set();return self.help_win
+  from help_ui import Help
+  self.help_win=Help(self);return self.help_win
  def posting(self,video=None):
   """틱톡과 유튜브에 올릴 제목, 설명, 태그를 추천하는 창을 엽니다."""
   if self.busy or self.running:self.info.set('현재 작업이 끝나면 열어 주세요.');return
@@ -943,4 +949,5 @@ if __name__=='__main__':
    report.write_text(why+' '+str(run(o)),encoding='utf8');root.destroy()
   except Exception:report.write_text(traceback.format_exc(),encoding='utf8')
  else:
-  root=tk.Tk();app=UI(root);root.mainloop()
+  root=tk.Tk();root.withdraw();app=UI(root)   # 화면을 만드는 동안 숨겨서 왼쪽 위에 작은 창이 먼저 보이지 않게 합니다
+  root.update_idletasks();root.deiconify();root.mainloop()   # 크기와 자리가 정해진 뒤에 보여 줍니다

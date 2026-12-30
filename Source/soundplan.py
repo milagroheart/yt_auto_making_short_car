@@ -66,8 +66,6 @@ def spots(tl,power,scene):
     if mid:
         k=max(mid,key=lambda k:power[k]-power[k-1]);out['drop']=(cuts[k],k,.5*max(0,power[k]-power[k-1]))
         k=max(mid,key=lambda k:scene[k]['fast']+scene[k]['side']+.5*scene[k]['car']);out['action']=(cuts[k],k,.3*scene[k]['fast'])
-    end=min(last,n-round(2.2*fps))
-    if end>hero:out['end']=(end,clip(end),.1)
     return out
 
 def scenes(rows):
@@ -84,9 +82,23 @@ def suits(job,s,loud):
     if job=='turbo':return .3*s['dark']+.2*s['push']
     return .4*loud+.15*s['car']   # 부웅 부웅, 배기, 변속
 
-def voices(tl,look,style,power,scene,old,rng):
+QUIET,OFTEN=.35,.5   # 끝이 이보다 조용하면 소리를 넣지 않습니다. 조용하지 않아도 이 확률로만 넣습니다
+def ending(tl,power,old,rng):
+    """영상 끝에 넣을 소리: (종류, 프레임). 종류는 'car'(자동차 소리), 'hit'(짧은 효과음), None(없음). 하나만 넣고 두 영상 연속으로는 넣지 않습니다."""
+    cuts=timeline.cuts(tl);n=cuts[-1];fps=tl['fps'];last=min((r['a'] for r in tl.get('films',()) if r['kind']=='outro'),default=None)
+    loud=np.interp(np.linspace(max(0,n-3*fps),n-1,12),[(a+b)/2 for a,b in zip(cuts,cuts[1:])],power).mean()
+    if old and (any(v[-1:]==['end'] for v in old[-1]['voices']) or 'outro' in old[-1]['hits']) or loud<QUIET or rng.random()>=OFTEN:return None,0
+    # 엔딩이 나타나는 순간만이 아니라 마지막 부분의 여러 박자 중 하나에 놓습니다.
+    first=last if last is not None else n-round(3*fps);spots=[m for m in tl['marks'] if max(first-round(1.5*fps),n//2)<=m<=n-round(1.2*fps)]
+    if not spots:return None,0
+    return ('hit' if last is not None and rng.random()<.5 else 'car'),rng.choice(spots)
+
+def voices(tl,look,style,power,scene,old,rng,close=(None,0)):
     """엔진음과 자동차 소리를 고릅니다. (줄 목록, 기록)을 돌려줍니다."""
     fps=tl['fps'];n=tl['marks'][-1];secs=n/fps;places=spots(tl,power,scene);rows=[];log=[];busy=[]
+    limit=n
+    if close[0]=='car':places['end']=(close[1],max(0,int(np.searchsorted(timeline.cuts(tl),close[1],side='right'))-1),1.)   # 끝에 넣기로 했으면 먼저 고릅니다
+    elif secs>=6:limit=min([r['a'] for r in tl.get('films',()) if r['kind']=='outro'] or [n-round(1.5*fps)])   # 다른 자리의 소리도 끝까지 이어지지 않게 합니다
     last=old[-1]['voices'] if old else [];before=[v[0] for v in last if len(v)==2];where=last[0][1] if last and len(last[0])==2 else '';opened=any(v[-1:]==['open'] for v in last)
     stale={v[0] for d in old[:-1] for v in d['voices'] if len(v)==2}
     def fitted(name,place):
@@ -94,7 +106,7 @@ def voices(tl,look,style,power,scene,old,rng):
         at=places[place][0];whole,peak=shape(name)
         if place in ('drop','action'):at=round(at-peak*fps)
         if at<0:return None   # 가장 큰 순간을 그 자리에 맞출 수 없습니다
-        room=min(n-at,round(min(whole,max(2.,secs*.3))*fps));later=[a for a,b in busy if a>=at]
+        room=min((n if place=='end' else limit)-at,round(min(whole,max(2.,secs*.3))*fps));later=[a for a,b in busy if a>=at]
         if later:room=min(room,min(later)-at)
         if any(a<=at<b for a,b in busy) or room<min(whole,max(1.,peak+.3))*fps:return None
         if room<whole*fps-1:   # 도중에 끝나는 소리는 박자에서 끝냅니다
@@ -117,11 +129,14 @@ def voices(tl,look,style,power,scene,old,rng):
         rows.append(dict(sound='*'+name,at=int(at),size=int(size),gain=gain));log.append([name,place]);busy.append((at-round(.5*fps),at+size+round(.5*fps)))
     return rows,log
 
-def hits(tl,look,old,rng):
+def hits(tl,look,old,rng,close=(None,0)):
     """추가 장면이 나타나고 사라질 때의 짧은 소리. 장면 종류마다 직전 영상과 다른 조합을 씁니다."""
     fps=tl['fps'];n=tl['marks'][-1];rows=[];used={};table=CALM if look['soft'] else HITS;last=old[-1]['hits'] if old else {}
     for r in tl.get('films',()):
         kind=r['kind'];at=r['a']+r['n'] if kind=='intro' else r['a']
+        if kind=='outro':
+            if close[0]!='hit':continue   # 끝 소리는 ending이 정한 영상에만
+            at=close[1]
         def early(q):return at-round(shape(q)[1]*fps)
         # 앞에 자리가 모자란 소리(고조, 심벌)는 뺍니다.
         fits=[c for c in table[kind] if c[0] is None or early(c[0])>=0] or [c for c in table[kind] if c[0] is None or c[0]==WHIP]
@@ -137,7 +152,7 @@ def hits(tl,look,old,rng):
 
 def plan(tl,look,style,power,moments,rng=random):
     """타임라인에 효과음을 넣고 보고서에 쓸 짧은 설명을 돌려줍니다. moments = relation.exact의 결과, power = 클립마다 음악의 세기."""
-    old=history();cars,log=voices(tl,look,style,power,scenes(moments),old,rng);extra,used=hits(tl,look,old,rng)
+    old=history();close=ending(tl,power,old,rng);cars,log=voices(tl,look,style,power,scenes(moments),old,rng,close);extra,used=hits(tl,look,old,rng,close)
     rows=sfx.clean(sorted(cars+extra,key=lambda r:r['at']),tl['marks'][-1])
     if rows:tl['sounds']=rows
     remember(old,dict(voices=log,hits=used));return ', '.join(f'{name.replace(" · "," ")} ({PLACES[place]})' for name,place in log)
