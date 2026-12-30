@@ -172,13 +172,14 @@ def make(o,folder,name,say=lambda s:None,check=lambda:None):
     return dest
 
 def takes(folder):
-    """Songs made so far, newest first: (path, settings, ElevenLabs version or None)."""
+    """Songs made so far, newest first: (path, settings, ElevenLabs version or None). 로컬 노래를 지웠어도 ElevenLabs 노래가 있으면 남깁니다."""
     out=[]
     for f in Path(folder).glob('*'+MARK+'.song.json'):
         song=f.with_name(f.name[:-len('.song.json')]+'.mp3')
         try:
             o=json.loads(f.read_text('utf8'));o['song']=normalize_song(o['song']);int(o['bpm']);int(o['duration'])
-            if song.is_file() and o['style'] in PRESETS:out.append((song.stat().st_mtime,song,o,paid(song)))
+            more=paid(song)
+            if (song.is_file() or more) and o['style'] in PRESETS:out.append(((song if song.is_file() else f).stat().st_mtime,song,o,more))
         except (OSError,ValueError,KeyError,TypeError):continue
     return [r[1:] for r in sorted(out,key=lambda r:-r[0])]
 

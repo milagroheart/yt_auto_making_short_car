@@ -1,6 +1,7 @@
 """Sound effects for the timeline: engines, tyres and hits. Several can play at once, each at its own moment.
 
 The built-in sounds are computed here, so they contain no recording of anybody and need no credit.
+The sounds in TAPES are real recordings (CC0, no credit needed) in BeatCut-Sounds/녹음. Their sources are listed in 출처.txt there.
 Row: sound ('*' + name of a built-in sound, or a file), at (first frame), size (length in frames, None = whole sound), gain (0 to 200 %).
 """
 import math
@@ -13,9 +14,10 @@ from tracks import BASE
 
 MOST=200
 FOLDER=BASE/'BeatCut-Sounds'   # own sound files placed here appear in the list
+TAPE=FOLDER/'녹음'   # 프로그램과 함께 쓰는 실제 자동차 녹음
 KINDS=('.wav','.mp3','.flac','.ogg','.m4a','.aac')
 LONGEST=90
-FREE='BeatCut이 계산으로 만든 소리입니다. 수익 영상에도 출처 표시 없이 쓸 수 있습니다.'
+FREE='BeatCut이 계산으로 만든 소리이거나, 저작권을 포기한(CC0) 실제 녹음입니다. 수익 영상에도 출처 표시 없이 쓸 수 있습니다.'
 
 # ---- building blocks
 def times(s):return np.arange(int(s*RATE))/RATE
@@ -156,6 +158,22 @@ BUILT={
  '타이어 · 짧은 끼익':('타이어',tyres(1.,51)),'타이어 · 긴 드리프트':('타이어',tyres(2.8,61)),
  '휙 · 장면 전환':('영상 효과음',whoosh),'쿵 · 강한 타격':('영상 효과음',boom),'점점 고조':('영상 효과음',riser),'베이스 드롭':('영상 효과음',drop),'거꾸로 심벌':('영상 효과음',reverse),'카메라 셔터':('영상 효과음',shutter)}
 
+# 실제 자동차 녹음. 이름은 '녹음 ' + 파일 이름이고, 파일이 없는 PC에서는 목록에 나오지 않습니다.
+TAPES={'시동 · 공회전':('시동 · 포르쉐','시동과 부웅 · 콜벳 V8','시동과 부웅 · 머스탱 GT500','시동 · 승용차','공회전 · 포르쉐'),
+ '부웅 부웅':('부웅 부웅 · 포르쉐','부웅 부웅 · 페라리 360','부웅 부웅 · 마세라티','부웅 부웅 · 람보르기니 V12','부웅 부웅 · 빅블록 V8','짧은 부웅 · 빅블록 V8','으르렁 · 애스턴 마틴'),
+ '가속 · 지나감':('급출발 · 머스탱 GT500','가속 · 카마로','급가속 · 벤츠 190E','다가와 지나감 · 머스탱 GT500','지나감 · F1 페라리','지나감 · F1 혼다','지나감 · 뉘르부르크링 경주차'),
+ '배기 · 타이어':('배기 펑 · 랠리카','끼익 · 급제동','끼익 · 주차장 드리프트')}
+def tape(name):
+    f=TAPE/(name+'.ogg')
+    def make():
+        if not f.is_file():raise ValueError('효과음 파일을 찾을 수 없습니다. BeatCut-Sounds/녹음/'+f.name)
+        return read(f)
+    return make
+BUILT={**{'녹음 '+q:('실제 녹음 · '+group,tape(q)) for group,rows in TAPES.items() for q in rows},**BUILT}
+def ready(name):
+    """이 PC에서 쓸 수 있는 소리인지."""
+    return not name.startswith('녹음 ') or (TAPE/(name[3:]+'.ogg')).is_file()
+
 @lru_cache(None)
 def built(name):x=BUILT[name][1]().astype(np.float32);x.flags.writeable=False;return x
 
@@ -208,7 +226,7 @@ def mix(tl,x,cache):
         if n<1 or not r['gain']:continue
         s=s[:n]*(r['gain']/100)
         # A shortened sound ends softly.
-        k=min(n//2,int(.06*RATE))
+        k=min(n//2,int((.3 if n>2*RATE else .06)*RATE))   # 긴 엔진 소리는 더 천천히 사라집니다
         if n<len(load(r['sound'],cache)) and k:s[-k:]*=np.linspace(1,0,k)[:,None]
         x[a:a+n]+=s
     return tune.limit(x,.98) if np.abs(x).max()>.98 else x

@@ -1,0 +1,27 @@
+﻿BeatCut 실제 자동차 녹음의 출처
+
+모두 Freesound의 CC0 1.0(저작권 포기) 녹음입니다. 출처 표시 없이 수익 영상에 쓸 수 있습니다.
+FSD50K 데이터 모음(Zenodo 4060432)의 사본에서 받아 필요한 부분을 자르고 음량, 저음, 중음을 맞췄습니다. 자동차 이름은 녹음한 사람이 적은 것입니다.
+
+시동 · 포르쉐.ogg | Freesound 113215 | Porsche fire ignition.aif | victormalloy | https://freesound.org/s/113215/
+시동과 부웅 · 콜벳 V8.ogg | Freesound 432638 | Starting and revving a 74 Corvette.mp3 | DigPro120 | https://freesound.org/s/432638/
+시동과 부웅 · 머스탱 GT500.ogg | Freesound 205510 | mustang 7.wav | music.boy | https://freesound.org/s/205510/
+시동 · 승용차.ogg | Freesound 433584 | Car Starting and Accelerating | jacklmurr27 | https://freesound.org/s/433584/
+공회전 · 포르쉐.ogg | Freesound 113216 | Porsche idle.aif | victormalloy | https://freesound.org/s/113216/
+부웅 부웅 · 포르쉐.ogg | Freesound 90404 | Porsche.MP3 | mmplisskin | https://freesound.org/s/90404/
+부웅 부웅 · 페라리 360.ogg | Freesound 113188 | Ferarri 360 Exhaust.aif | victormalloy | https://freesound.org/s/113188/
+부웅 부웅 · 마세라티.ogg | Freesound 113212 | Maserati short.aif | victormalloy | https://freesound.org/s/113212/
+부웅 부웅 · 람보르기니 V12.ogg | Freesound 112076 | lambo rev.mp3 | cheesepuff | https://freesound.org/s/112076/
+부웅 부웅 · 빅블록 V8.ogg | Freesound 127980 | Big Block V8 Rev.mp3 | Henaway | https://freesound.org/s/127980/
+짧은 부웅 · 빅블록 V8.ogg | Freesound 127981 | Big Block V8 Rev 2.mp3 | Henaway | https://freesound.org/s/127981/
+으르렁 · 애스턴 마틴.ogg | Freesound 113183 | Aston growl all.aif | victormalloy | https://freesound.org/s/113183/
+급출발 · 머스탱 GT500.ogg | Freesound 205505 | mustang 6.wav | music.boy | https://freesound.org/s/205505/
+가속 · 카마로.ogg | Freesound 370277 | Acceleration 2.wav | biholao | https://freesound.org/s/370277/
+급가속 · 벤츠 190E.ogg | Freesound 162500 | 17_ShortSweep_Distant.wav | Chippy569 | https://freesound.org/s/162500/
+다가와 지나감 · 머스탱 GT500.ogg | Freesound 205507 | mustang 4.wav | music.boy | https://freesound.org/s/205507/
+지나감 · F1 페라리.ogg | Freesound 14830 | MSchFerr.aif | Heigh-hoo | https://freesound.org/s/14830/
+지나감 · F1 혼다.ogg | Freesound 14832 | SatoBar.aif | Heigh-hoo | https://freesound.org/s/14832/
+지나감 · 뉘르부르크링 경주차.ogg | Freesound 265992 | single racing car passing by @ Nuerburg Ring.mp3 | csmitty | https://freesound.org/s/265992/
+배기 펑 · 랠리카.ogg | Freesound 385935 | S012_Engine_Backfire_Mono.wav | Pól | https://freesound.org/s/385935/
+끼익 · 급제동.ogg | Freesound 104026 | Tires Squeaking.aif | RutgerMuller | https://freesound.org/s/104026/
+끼익 · 주차장 드리프트.ogg | Freesound 178889 | car park skiding corner.wav | martian | https://freesound.org/s/178889/

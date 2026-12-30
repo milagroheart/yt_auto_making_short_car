@@ -95,7 +95,7 @@ class RangeBox(tk.Frame):
    box=tk.Frame(grid,bg=P,highlightthickness=2,highlightbackground=Board.COLORS[title],padx=8,pady=5);box.grid(row=0,column=n,sticky='ns',padx=4)
    tk.Label(box,text=title,font=(F,12,'bold'),bg=P,fg=Board.COLORS[title]).pack(anchor='w')
    for k in items:
-    if k in effects.RANGED:on[k]=tk.BooleanVar(d);tk.Checkbutton(box,text=k,variable=on[k],font=(F,12),bg=P,fg=T,selectcolor=BG,activebackground=P,activeforeground=A,bd=0,takefocus=0).pack(anchor='w')
+    if k in effects.RANGED:on[k]=tk.BooleanVar(d);tk.Checkbutton(box,text=effects.LABELS.get(k,k),variable=on[k],font=(F,12),bg=P,fg=T,selectcolor=BG,activebackground=P,activeforeground=A,bd=0,takefocus=0).pack(anchor='w')
   row=tk.Frame(d,bg=BG);row.pack(fill='x',pady=(10,0));tk.Label(row,text='지금 프레임부터 클립 끝까지 강도 0에서 100으로 들어갑니다.',font=(F,11),bg=BG,fg=M).pack(side='left',padx=4)
   b=self.button(row,'넣기',done);b.config(font=(F,12,'bold'),bg=A,fg=BG,padx=16);b.pack(side='right')
   self.button(row,'취소',close).pack(side='right',padx=6)

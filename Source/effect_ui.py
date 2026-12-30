@@ -34,7 +34,7 @@ def show(app):
     label(left,'비트 효과  ·  여러 개 선택 가능')
     box=tk.Frame(left,bg=bg);box.pack(anchor='w')
     def check(p,k,v):
-        return tk.Checkbutton(p,text=k,variable=v,font=font,bg=bg,fg=fg,selectcolor='#303944',activebackground=bg,activeforeground=green,command=preview)
+        return tk.Checkbutton(p,text=effects.LABELS.get(k,k),variable=v,font=font,bg=bg,fg=fg,selectcolor='#303944',activebackground=bg,activeforeground=green,command=preview)
     groups=tk.StringVar();pattern=tk.StringVar()
     def selected():return groups.get().split(',') if groups.get() else []
     def config():

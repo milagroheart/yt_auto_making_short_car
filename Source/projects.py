@@ -1,5 +1,5 @@
 """BeatCut projects. Store asset paths relative to each project's folder."""
-import copy,json,os,re,shutil,uuid,hashlib,winsound
+import copy,json,os,re,shutil,uuid,hashlib,soundmeter
 import version
 from pathlib import Path
 import tkinter as tk
@@ -112,7 +112,7 @@ class Projects:
     def apply(self,file,state):
         import lyric_archive
         a=self.app
-        winsound.PlaySound(None,0)
+        soundmeter.stop()
         if a.tmp:a.tmp.cleanup();a.tmp=None
         a.files=[];a.fx_rows=[];a.zones=[];a.weights=[];a.timeline=None;a.search_prefs={};a.pins=[None,None]
         a.after_stock=False;a.info.set('프로젝트 · '+file.parent.name)

@@ -18,6 +18,12 @@ VOICES={'엔진 시동 (V8)':('v8','start'),'공회전 · 묵직한 V8':('v8','i
  '터보 · 푸슉':('six','turbo'),'터보 · 차오르다 푸슉':('six','turbo'),'배기 · 파바박':('v8','pops'),'기어 변속 · 철컥':('','shift'),
  '타이어 · 짧은 끼익':('','tyre'),'타이어 · 긴 드리프트':('','tyre')}
 # 하는 일마다 어울리는 자리. 없는 자리에는 넣지 않습니다.
+# 실제 녹음. 계산으로 만든 소리보다 먼저 고르고(REAL), 파일이 없으면 건너뜁니다.
+VOICES.update({'녹음 '+k:v for k,v in {'시동 · 포르쉐':('six','start'),'시동과 부웅 · 콜벳 V8':('v8','start'),'시동과 부웅 · 머스탱 GT500':('v8','start'),'시동 · 승용차':('','start'),'공회전 · 포르쉐':('six','idle'),
+ '부웅 부웅 · 포르쉐':('six','rev'),'부웅 부웅 · 페라리 360':('v10','rev'),'부웅 부웅 · 마세라티':('six','rev'),'부웅 부웅 · 람보르기니 V12':('v10','rev'),'부웅 부웅 · 빅블록 V8':('v8','rev'),'짧은 부웅 · 빅블록 V8':('v8','rev'),'으르렁 · 애스턴 마틴':('six','rev'),
+ '급출발 · 머스탱 GT500':('v8','run'),'가속 · 카마로':('v8','run'),'급가속 · 벤츠 190E':('six','run'),'다가와 지나감 · 머스탱 GT500':('v8','pass'),'지나감 · F1 페라리':('v10','pass'),'지나감 · F1 혼다':('v10','pass'),'지나감 · 뉘르부르크링 경주차':('v10','pass'),
+ '배기 펑 · 랠리카':('','pops'),'끼익 · 급제동':('','tyre'),'끼익 · 주차장 드리프트':('','tyre')}.items()})
+REAL=.6
 SUITS=dict(start=dict(open=1.,hero=.5),idle=dict(open=.8,hero=.5,end=.7),run=dict(open=.5,hero=.7,drop=1.,action=.8),rev=dict(open=.7,hero=.7,drop=.8,end=.8),
  **{'pass':dict(open=.6,hero=.6,action=1.,end=.7)},turbo=dict(open=.4,hero=.6,drop=.8,action=.6,end=.5),pops=dict(hero=.5,drop=.8,action=.6,end=.8),
  shift=dict(hero=.5,drop=.6,action=.5),tyre=dict(hero=.4,drop=.6,action=.9,end=.5))
@@ -94,20 +100,20 @@ def voices(tl,look,style,power,scene,old,rng):
         if room<whole*fps-1:   # 도중에 끝나는 소리는 박자에서 끝냅니다
             ends=[m for m in tl['marks'] if at+min(whole,peak+.3)*fps<=m<=at+room];room=max(ends)-at if ends else room
         return at,room
-    for turn in range(1 if secs<14 else 2 if secs<40 else 3):
+    for turn in range(2 if secs<14 else 3 if secs<40 else 4):
         best=None
         for strict in (True,False)[:1 if turn else 2]:   # 대표 소리에 남는 것이 없을 때만 직전 영상의 소리를 다시 허락합니다
             for name,(kind,job) in VOICES.items():
-                if look['soft'] and job not in SOFT or not turn and job not in LEAD or any(VOICES[q][1]==job for q,_ in log) or strict and name in before:continue
+                if look['soft'] and job not in SOFT or not turn and job not in LEAD or any(VOICES[q][1]==job for q,_ in log) or strict and name in before or not sfx.ready(name):continue
                 for place,base in SUITS[job].items():
                     if place not in places or any(p==place for _,p in log) or strict and (not turn and place==where or place=='open' and opened):continue   # 시작 소리는 두 영상 연속으로 쓰지 않습니다
                     spot=fitted(name,place)
                     if spot is None:continue
-                    k=places[place][1];v=base+places[place][2]+suits(job,scene[k],power[k])+family(style,kind)-.35*(name in stale)+rng.uniform(0,.4)
+                    k=places[place][1];v=base+places[place][2]+suits(job,scene[k],power[k])+family(style,kind)-.35*(name in stale)+REAL*name.startswith('녹음 ')+rng.uniform(0,.4)
                     if best is None or v>best[0]:best=v,name,place,spot,k
             if best:break
         if not best:break
-        _,name,place,(at,size),k=best;gain=round((20 if look['soft'] else 30)+12*power[k])-(6 if turn else 0)
+        _,name,place,(at,size),k=best;gain=round((30 if look['soft'] else 52)+18*power[k])-(6 if turn else 0)   # 음악이 큰 곳에서는 더 크게
         rows.append(dict(sound='*'+name,at=int(at),size=int(size),gain=gain));log.append([name,place]);busy.append((at-round(.5*fps),at+size+round(.5*fps)))
     return rows,log
 

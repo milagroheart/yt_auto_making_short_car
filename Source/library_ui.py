@@ -1,7 +1,7 @@
 import tkinter as tk
 from tkinter import filedialog as fd,messagebox as mb,ttk
-import winsound,threading,queue,tempfile,os,sys,time
-from music import MODES,decode,writeaudio,Path
+import equalizer,soundmeter,threading,queue,tempfile,os,sys,time
+from music import LONGEST,MODES,RATE,decode,Path
 from tracks import catalog,remember,seconds,clock,users,trash,BASE
 from concurrent.futures import ThreadPoolExecutor
 from main_ui import Sorter
@@ -42,6 +42,17 @@ def center(w,parent):
     place(w,parent)
     if w.state()=='withdrawn':w.deiconify();w.update_idletasks()
 
+def discard(app,path,parent):
+    """확인한 뒤 음원을 휴지통으로 보냅니다. 음원 보관함과 노래 만들기 창이 함께 씁니다. True = 보냄, False = 취소, 실패하면 OSError."""
+    path=Path(path).resolve();tl=app.timeline or {};same=lambda f:bool(f) and Path(f).resolve()==path
+    now=same(app.var['music'].get());where=[f"'{n}' 프로젝트" for n in users(path)]
+    if now or any(map(same,(tl.get('audio'),*(r['file'] for r in tl.get('layers',[]))))):where.insert(0,'지금 작업')
+    warn='\n\n사용 중: '+', '.join(where[:5])+(f' 외 {len(where)-5}곳' if len(where)>5 else '')+'\n삭제하면 그 작업에서 이 음악을 쓸 수 없습니다.' if where else ''
+    if not mb.askyesno('음원 삭제',f'{path.name}\n\n이 음원을 휴지통으로 보낼까요?'+warn,icon='warning' if where else 'question',default='no',parent=parent):return False
+    trash(path)
+    if now:app.var['music'].set('');app.info.set('선택했던 음원을 삭제했습니다. 음악을 다시 골라 주세요.')
+    return True
+
 class Library:
  LENGTHS={}   # 한 번 읽은 음원 길이. (경로, 수정 시각) → 초 또는 None. 창을 다시 열 때 또 읽지 않습니다
  def __init__(self,app,parent):
@@ -60,6 +71,7 @@ class Library:
     self.term=tk.StringVar();tk.Entry(a,textvariable=self.term,font=font,width=19).pack(side='left')
     btn(a,'폴더 추가',self.add);btn(a,'새로고침',self.scan)
     a=row();btn(a,'▶ 미리듣기',self.play);btn(a,'■ 정지',self.stop);btn(a,'이 음원 선택',self.choose,True);btn(a,'삭제',self.delete);btn(a,'폴더 열기',self.open);btn(a,'닫기',self.close)
+    self.time=tk.StringVar();tk.Label(a,textvariable=self.time,bg=bg,fg=accent,font=('맑은 고딕',14,'bold')).pack(side='right')   # 재생 중인 시간
     self.msg=tk.StringVar();self.where=tk.StringVar()
     for v,col in [(self.msg,accent),(self.where,fg)]:
         tk.Label(w,textvariable=v,bg=bg,fg=col,anchor='w',justify='left',wraplength=745,font=('맑은 고딕',10)).pack(fill='x',pady=2)
@@ -115,14 +127,10 @@ class Library:
     """고른 음원을 확인한 뒤 휴지통으로 보냅니다."""
     self.selected();path=self.path
     if not path or not self.tree.selection():self.msg.set('삭제할 음원을 선택하세요.');return
-    self.stop();a=self.app;tl=a.timeline or {};same=lambda f:bool(f) and Path(f).resolve()==path
-    now=same(a.var['music'].get());where=[f"'{n}' 프로젝트" for n in users(path)]
-    if now or any(map(same,(tl.get('audio'),*(r['file'] for r in tl.get('layers',[]))))):where.insert(0,'지금 작업')
-    warn='\n\n사용 중: '+', '.join(where[:5])+(f' 외 {len(where)-5}곳' if len(where)>5 else '')+'\n삭제하면 그 작업에서 이 음악을 쓸 수 없습니다.' if where else ''
-    if not mb.askyesno('음원 삭제',f'{path.name}\n\n이 음원을 휴지통으로 보낼까요?'+warn,icon='warning' if where else 'question',default='no',parent=self.window):return
-    try:trash(path)
+    self.stop()
+    try:
+        if not discard(self.app,path,self.window):return
     except OSError:self.msg.set('삭제하지 못했습니다. 다른 프로그램에서 쓰고 있는지 확인하세요.');return
-    if now:a.var['music'].set('');a.info.set('선택했던 음원을 삭제했습니다. 음악을 다시 골라 주세요.')
     ids=self.tree.get_children();n=ids.index(self.tree.selection()[0]);near=ids[n+1] if n+1<len(ids) else ids[n-1] if n else None
     keep=self.rows[int(near)][2] if near else None;self.scan()
     for i in self.tree.get_children():   # 지운 자리의 다음 곡을 이어서 고릅니다
@@ -132,21 +140,25 @@ class Library:
     if self.path and self.path.parent.exists():os.startfile(str(self.path.parent))
  def stop(self):
     self.token+=1
-    try:winsound.PlaySound(None,0)
+    try:soundmeter.stop()
     except RuntimeError:pass
     if self.tmp:self.tmp.cleanup();self.tmp=None
-    self.msg.set('재생 준비')
+    self.time.set('');self.msg.set('재생 준비')
  def play(self):
     self.selected()
     if not self.path:return
-    self.stop();token=self.token;path=self.path;volume=self.app.vol.get()/100
+    self.stop();token=self.token;path=self.path;volume=self.app.vol.get()/100;eq=equalizer.clean(self.app.eq)
     self.msg.set('음원 준비 중…')
     def load():
-        try:self.queue.put((token,decode(path,90)*volume))
+        try:self.queue.put((token,equalizer.apply(decode(path,LONGEST),eq)*volume))
         except Exception:self.queue.put((token,None))
     threading.Thread(target=load,daemon=True).start()
  def poll(self):
     self.window.after(70,self.poll);self.show_lengths()
+    if self.tmp:   # 재생 중이면 시간을 보여 주고, 끝나면 정지한 모습으로 돌립니다
+        at=soundmeter.spot()
+        if at:self.time.set(f'{clock(at[0])} / {clock(at[1])}')
+        else:self.stop()
     while not self.queue.empty():
         token,x=self.queue.get()
         if token!=self.token:continue
@@ -154,8 +166,9 @@ class Library:
         try:
             folder=BASE/'.cache'/'codex'/'listen';folder.mkdir(parents=True,exist_ok=True)
             self.tmp=tempfile.TemporaryDirectory(dir=folder);p=Path(self.tmp.name)/'preview.wav'
-            writeaudio(p,x);winsound.PlaySound(str(p),winsound.SND_FILENAME|winsound.SND_ASYNC)
-            self.msg.set('미리듣기 · 최대 90초 · '+self.path.name)
+            soundmeter.play(p,x)
+            long=len(x)>LONGEST*RATE   # 10분이 넘는 파일만 앞부분을 들려줍니다
+            self.msg.set('재생 중 · '+('앞 10분만 · ' if long else '')+('이퀄라이저 적용 · ' if equalizer.active(self.app.eq) else '')+self.path.name)
         except Exception:self.msg.set('오디오 장치 또는 임시 폴더를 확인하세요.')
  def choose(self):
     self.selected()

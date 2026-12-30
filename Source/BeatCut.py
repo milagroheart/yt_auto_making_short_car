@@ -19,7 +19,7 @@ from library_ui import Library,center,place
 from sequence import MODES_ORDER,estimate
 from engine import *
 from recommend import recommend
-import winsound
+import soundmeter   # 소리를 틀고 LED로 보여 줌
 import copy
 # from stock_ui import Browser  # 모듈 없음
 import tkinter as tk
@@ -69,14 +69,21 @@ class UI:
   self.edit=self.btn(bot,'타임라인 편집 · 효과',self.open_timeline);self.edit.config(font=('맑은 고딕',17),pady=13);self.edit.pack(side='right',padx=10)
   # From the videos alone to a finished short, see autopilot.py.
   self.ai=self.btn(bot,'AI 자동 완성',self.autopilot);self.ai.config(font=('맑은 고딕',17,'bold'),fg=A,pady=13);self.ai.pack(side='right')
+  # 지금 들리는 소리의 주파수별 크기. 가운데에 뜨는 창에 가려지지 않게 왼쪽 아래 모서리에 둡니다.
+  self.leds=soundmeter.spectrum(bot,bg=BG,cursor='hand2');self.leds.pack(side='left')
+  # 그래프 오른쪽의 이퀄라이저 상태. 그래프나 이 글씨를 더블클릭하면 설정 창이 열립니다.
+  self.eq_state=tk.Label(bot,font=('맑은 고딕',11,'bold'),bg=BG,width=4,cursor='hand2');self.eq_state.pack(side='left',padx=(4,10))
+  for part in (self.leds,self.eq_state):part.bind('<Double-Button-1>',lambda e:self.equalize())
+  self.eq_label.trace_add('write',lambda *_:self.show_eq());self.show_eq()
   side=tk.Frame(bot,bg=BG);side.pack(side='left',fill='both',expand=True,padx=(0,14))
-  line=tk.Frame(side,bg=BG);line.pack(fill='x')
-  small(line,'저장 폴더',self.folder,size=12,pady=3).pack(side='right',padx=(6,0))
-  small(line,'업로드 문구',self.posting,size=12,pady=3).pack(side='right',padx=(6,0))   # 제목 · 설명 · 태그 추천, posting_ui.py
-  self.open=small(line,'결과 재생',self.play,size=12,pady=3);self.open.pack(side='right');self.open.config(state='disabled')
-  self.status=tk.Label(line,text='영상 파일을 추가해 주세요.',font=('맑은 고딕',13),bg=BG,fg=M,anchor='w');self.status.pack(side='left',fill='x',expand=True)
+  # LED 때문에 폭이 좁아져서 단추는 상태 글 옆이 아니라 맨 아래 줄에 둡니다.
+  line=tk.Frame(side,bg=BG);line.pack(side='bottom',fill='x')
+  small(line,'저장 폴더',self.folder,size=12,pady=1).pack(side='right',padx=(6,0))
+  small(line,'업로드 문구',self.posting,size=12,pady=1).pack(side='right',padx=(6,0))   # 제목 · 설명 · 태그 추천, posting_ui.py
+  self.open=small(line,'결과 재생',self.play,size=12,pady=1);self.open.pack(side='right');self.open.config(state='disabled')
+  self.status=tk.Label(side,text='영상 파일을 추가해 주세요.',font=('맑은 고딕',13),bg=BG,fg=M,anchor='w');self.status.pack(fill='x')
   # 진행 막대와 그 오른쪽의 경과 시간. AI 자동 완성과 영상 만들기를 시작하면 흐르고, 끝나면 걸린 시간이 남습니다.
-  row=tk.Frame(side,bg=BG);row.pack(fill='x',pady=(7,4));self.began=0
+  row=tk.Frame(side,bg=BG);row.pack(fill='x',pady=(2,2));self.began=0
   self.clock=tk.Label(row,text='',font=('맑은 고딕',12),bg=BG,fg=A,anchor='e');self.clock.pack(side='right')
   self.bar=ttk.Progressbar(row,maximum=100);self.bar.pack(side='left',fill='x',expand=True)
   tk.Label(side,textvariable=self.info,font=('맑은 고딕',12),bg=BG,fg=A,anchor='w').pack(fill='x')
@@ -127,7 +134,6 @@ class UI:
   self.txt(head,'2    음악 고르기',17,T,'bold').pack(side='left')
   small(head,'영상에 맞는 장르 추천',lambda:self.suggest(True),A).pack(side='right')
   self.vocal_btn=tk.StringVar(value='가사 · 보컬');vocal=small(head,'',self.lyrics);vocal.config(textvariable=self.vocal_btn);vocal.pack(side='right',padx=8)
-  small(head,'',self.equalize).pack(side='right');head.winfo_children()[-1].config(textvariable=self.eq_label)
   Choice(music,self.var['mode'],[(m,*t) for m,t in zip(MODES,[('자동 작곡','무료'),('내 음악','파일 · 보관함'),('영상 소리','첫 영상 사용'),('ElevenLabs','AI 노래 · 배경음악')])],True).pack(fill='x',pady=(10,9))
   line=tk.Frame(music,bg=P);line.pack(fill='x')
   self.txt(line,'장르',14,M).pack(side='left',padx=(0,8))
@@ -390,7 +396,8 @@ class UI:
   if self.playing is None:return
   self.playing.set();self.playing=None;self.hear.config(text='▶ 듣기')
   if self.play_job:self.r.after_cancel(self.play_job);self.play_job=None
-  if self.play_dir:winsound.PlaySound(None,0);self.play_dir.cleanup();self.play_dir=None
+  if self.play_dir:soundmeter.stop();self.play_dir.cleanup();self.play_dir=None
+ def show_eq(self):on=equalizer.active(self.eq);self.eq_state.config(text='EQ\n'+('ON' if on else 'OFF'),fg=A if on else M)
  def set_eq(self,eq):self.eq=eq;self.eq_label.set(equalizer.label(eq))
  def equalize(self):
   """Open the equalizer. Its listening button plays the same music as the one here."""
@@ -437,7 +444,7 @@ class UI:
    if isinstance(x,str):self.hush();self.info.set(x);return
    try:
     self.play_dir=tempfile.TemporaryDirectory(dir=APP,prefix='.preview-',ignore_cleanup_errors=True)
-    f=Path(self.play_dir.name)/'music.wav';writeaudio(f,x);winsound.PlaySound(str(f),winsound.SND_FILENAME|winsound.SND_ASYNC|winsound.SND_NODEFAULT)
+    f=Path(self.play_dir.name)/'music.wav';soundmeter.play(f,x)
    except Exception:self.hush();self.info.set('오디오 출력 장치 확인');return
    self.hear.config(text='■ 정지');self.play_job=self.r.after(d*1000+200,self.hush)
   threading.Thread(target=work,daemon=True).start();poll()
@@ -746,7 +753,7 @@ class UI:
   if not self.timeline:self.start('plan');return
   try:self.job()
   except ValueError:mb.showerror('설정 확인','길이와 BPM은 정수로 입력하세요.',parent=self.r);return
-  self.hush();winsound.PlaySound(None,0)
+  self.hush();soundmeter.stop()
   from timeline_ui import Timeline
   return Timeline(self)
  def autopilot(self):
@@ -765,7 +772,7 @@ class UI:
   return o
  def start(self,kind='auto',wish=None):
   if self.busy:self.status.config(text="분석 또는 음원 준비가 끝나면 다시 눌러 주세요.");return
-  self.hush();winsound.PlaySound(None,0)
+  self.hush();soundmeter.stop()
   if self.running:self.stop.set();self.status.config(text='취소 중…');return
   if kind=='auto' and self.timeline:
    answer=mb.askyesnocancel('영상 만들기','편집한 타임라인 그대로 출력할까요?\n\n예: 타임라인대로 출력합니다.\n아니요: 음악과 장면을 새로 배치합니다. 지금 타임라인은 새 배치로 바뀝니다.',parent=self.r)
@@ -836,8 +843,7 @@ class UI:
     try:
      # The listening button of the main window stops this song too.
      self.hush();self.playing=threading.Event();self.play_dir=tempfile.TemporaryDirectory(dir=APP,prefix='.preview-',ignore_cleanup_errors=True)
-     f=Path(self.play_dir.name)/'preview.wav';writeaudio(f,data*self.vol.get()/100)
-     winsound.PlaySound(str(f),winsound.SND_FILENAME|winsound.SND_ASYNC|winsound.SND_NODEFAULT)
+     f=Path(self.play_dir.name)/'preview.wav';soundmeter.play(f,data*self.vol.get()/100)
      self.hear.config(text='■ 정지');self.play_job=self.r.after(round(len(data)/RATE*1000)+200,self.hush)
      self.info.set('생성곡 선택 완료' if path else '미리듣기')
      if path:self.status.config(text='노래를 완성해 내 음악으로 선택했습니다. 지금 재생 중입니다.')
@@ -886,7 +892,7 @@ class UI:
  def close(self):
   if self.running:self.stop.set();self.status.config(text='작업 취소 후 창을 닫아 주세요.');return
   if self.busy:self.status.config(text='분석 또는 음원 준비 후 닫아 주세요.');return
-  self.hush();winsound.PlaySound(None,0)
+  self.hush();soundmeter.stop()
   if self.tmp:self.tmp.cleanup();self.tmp=None
   if self.session:
    try:self.session.close()

@@ -7,6 +7,8 @@ import numpy as np
 SWIRL,HOLE,STRETCH,JELLY,TUNNEL,JUMP='소용돌이','블랙홀','늘이기','젤리','거울 터널','워프 전환'
 BEAT=(SWIRL,HOLE,STRETCH,JELLY,TUNNEL)
 OUT,INN=.3,.2   # seconds of the jump before and after the cut
+FALL='블랙홀 전환'   # 장면이 점으로 빨려 들어가고, 그 점이 커지며 다음 장면이 나옴 (v1.2.13)
+FALL_OUT,FALL_INN=.6,.5   # 블랙홀 전환이 컷 앞과 뒤에서 쓰는 시간(초)
 
 @lru_cache(4)
 def grid(w,h):
@@ -105,3 +107,46 @@ def jump(img,v,power,arriving):
     out*=1+max(0,v-.6)/.4*.45*power
     light=stars(w,h)*(v**1.4*(.45+.55*power))
     return (out+cv.merge([light*255,light*235,light*205])).clip(0,255).astype(np.uint8)
+
+def shrunk(img):
+    """작게 줄인 사본 네 장. 멀리 빨려 들어가 작아진 부분이 자글거리지 않게 골라 씁니다."""
+    out=[img]
+    for n in range(3):out.append(cv.resize(out[-1],(max(1,out[-1].shape[1]//2),max(1,out[-1].shape[0]//2)),interpolation=cv.INTER_AREA))
+    return out
+
+def pick(img,x,y,ratio):
+    """img의 (x,y) 자리를 읽습니다. ratio는 줄어드는 배율이고, 그림 밖은 검은색입니다."""
+    h,w=img.shape[:2];levels=shrunk(img);lod=np.clip(np.log2(np.maximum(ratio,1))-.5,0,3);out=None;top=float(lod.max())
+    for n,small in enumerate(levels):
+        if n and top<=n-1:break
+        sh,sw=small.shape[:2];kx,ky=sw/w,sh/h
+        got=cv.remap(small,(x+.5)*kx-.5,(y+.5)*ky-.5,cv.INTER_CUBIC if n==0 else cv.INTER_LINEAR,borderMode=cv.BORDER_CONSTANT).astype(np.float32)
+        out=got if out is None else out+(got-out)*np.clip(lod-(n-1),0,1)[...,None]
+    return out
+
+def collapse(img,v,power,arriving):
+    """블랙홀 전환 (v1.2.13). v는 컷에서 1이 됩니다. 떠날 때는 장면 전체가 돌면서 가운데 점으로 빨려 들어가고,
+    도착할 때는 그 점이 둥글게 커지며 다음 장면이 열립니다. 실제 크기로 그려서 선명합니다."""
+    h,w=img.shape[:2];far=math.hypot(w/2,h/2);y,x=np.mgrid[0:h,0:w].astype(np.float32);u,q=x-(w-1)/2,y-(h-1)/2
+    r=np.maximum(cv.magnitude(u,q)/far,.5/far);unit=min(w,h)/2/far
+    if not arriving:
+        # 장면 전체가 작아지면서 가운데부터 점점 빠르게 떨어집니다. 차가 너무 일찍 사라지지 않게 떨어지는 힘은 늦게 커집니다.
+        # fall이 1이면 화면 모서리까지 모두 점 안에 있습니다. 가운데에 가까울수록 더 많이 돌아 나선이 됩니다.
+        fall=v**4;small=1-.8*v**2.4;z=r/small;s=cv.pow(z*np.sqrt(z)+fall,2/3)
+        turn=v*v*(1+3*power)*np.exp(-z*2.2)+(s-z)*(1+1.5*power);k=s/r
+        c,d=np.cos(turn)*k,np.sin(turn)*k;out=pick(img,(w-1)/2+u*c-q*d,(h-1)/2+u*d+q*c,k)
+        left=small*(1-fall)**(2/3)                                # 아직 남은 장면의 반지름
+        core=.17*unit*v**1.6*min(1,left*2.2)            # 검은 구멍
+        ring=min(1,v*1.6)**1.5*min(1,left*3)
+        out*=(1-np.clip((core*1.6-r)/(core*.6+1e-4),0,1)*min(1,v*4))[...,None]
+    else:
+        # 점이 원으로 커집니다. 원 안은 항상 다음 장면으로 가득 차고, 화면 폭만큼 커지면 원래 크기가 됩니다.
+        p=1-v;size=(p*p*(3-2*p)*.5+p*.5)**1.4*1.12;z=min(1,size/unit);k=max(1e-3,z*(2-z))
+        turn=np.maximum(0,1-r/max(size,1e-4))*(1-z)**1.5*(1.5+3*power);c,d=np.cos(turn)/k,np.sin(turn)/k
+        out=pick(img,(w-1)/2+u*c-q*d,(h-1)/2+u*d+q*c,np.full_like(r,1/k))
+        soft=1.5/far+.012*size;out*=np.clip((size-r)/soft,0,1)[...,None]*min(1,p*5);core=size;ring=(1-p)**.7*min(1,p*6)
+    # 구멍 또는 원의 빛나는 테두리와, 컷 앞뒤를 이어 주는 가운데의 빛나는 점.
+    wide=.008*unit*2+.05*core;shine=(np.exp(-((r-core)/wide)**2)+.3*np.exp(-np.abs(r-core)/(wide*4)))*ring*(.35+.65*power)
+    dot=max(0,v-.72)/.28;dot=dot*dot
+    if dot:shine=shine+(1.6*np.exp(-(r/(.035*unit))**2)+.5*np.exp(-r/(.09*unit)))*dot
+    return (out+cv.merge([shine*165,shine*205,shine*255])).clip(0,255).astype(np.uint8)

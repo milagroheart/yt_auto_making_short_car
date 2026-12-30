@@ -1,7 +1,8 @@
 """Plays one source video with its sound inside the main window. FFmpeg decodes, so large phone videos stay smooth."""
-import queue,subprocess as sp,tempfile,threading,time,winsound
+import queue,subprocess as sp,tempfile,threading,time
 from pathlib import Path
 import numpy as np
+import soundmeter   # 소리를 틀고 LED로 보여 줌
 from music import APP,FF,HIDE
 
 FPS=24
@@ -14,7 +15,7 @@ class ClipPlayer:
   if self.event is None:return
   self.event.set();self.event=self.path=None
   if self.job:self.w.after_cancel(self.job);self.job=None
-  winsound.PlaySound(None,0)
+  soundmeter.stop()
   for p in self.procs:
    if p.poll() is None:p.kill()
   # The sound file is removed after FFmpeg has let go of it.
@@ -50,7 +51,7 @@ class ClipPlayer:
    # Picture and sound start together. A video without sound plays silently.
    self.job=None
    if audio.poll() is None or not frames.full() and video.poll() is None:self.job=self.w.after(30,begin);return
-   if audio.returncode==0 and wav.is_file() and wav.stat().st_size>1000:winsound.PlaySound(str(wav),winsound.SND_FILENAME|winsound.SND_ASYNC|winsound.SND_NODEFAULT)
+   if audio.returncode==0 and wav.is_file() and wav.stat().st_size>1000:soundmeter.play(wav)
    zero=time.perf_counter();count=[0]
    def tick():
     self.job=None;due=int((time.perf_counter()-zero)*FPS);img=None

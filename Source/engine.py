@@ -249,11 +249,19 @@ class Composer:
   return g
  def jump(self,g,ci,i):
   """Warp jump. It belongs to the clip before the cut and also moves the next clip in."""
-  a,b=self.cuts[ci],self.cuts[ci+1];half=(b-a)//2;name=warps.JUMP
+  g=self.fall(g,ci,i);a,b=self.cuts[ci],self.cuts[ci+1];half=(b-a)//2;name=warps.JUMP
   edge=min(round(warps.OUT*self.fps),half)
   if edge and ci+1<len(self.configs) and name in self.configs[ci]['names'] and i>=b-edge:return warps.jump(g,(i-(b-edge)+1)/edge,effects.power(self.configs[ci],name)*.01,False)
   edge=min(round(warps.INN*self.fps),half)
   if edge and ci and name in self.configs[ci-1]['names'] and i<a+edge:return warps.jump(g,1-(i-a)/edge,effects.power(self.configs[ci-1],name)*.01,True)
+  return g
+ def fall(self,g,ci,i):
+  """블랙홀 전환 (warps.collapse). 컷 앞의 클립에 저장되고, 다음 클립은 가운데 점이 커지며 시작합니다."""
+  a,b=self.cuts[ci],self.cuts[ci+1];half=(b-a)//2;name=warps.FALL
+  edge=min(round(warps.FALL_OUT*self.fps),half)
+  if edge and ci+1<len(self.configs) and name in self.configs[ci]['names'] and i>=b-edge:return warps.collapse(g,(i-(b-edge)+1)/edge,effects.power(self.configs[ci],name)*.01,False)
+  edge=min(round(warps.FALL_INN*self.fps),half)
+  if edge and ci and name in self.configs[ci-1]['names'] and i<a+edge:return warps.collapse(g,1-(i-a)/edge,effects.power(self.configs[ci-1],name)*.01,True)
   return g
  def turned(self,g,ci,i):
   """Turning match cut and the walk around the car. They belong to the clip before the cut and are finished by the next clip."""

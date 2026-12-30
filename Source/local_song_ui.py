@@ -3,16 +3,16 @@
 The words and the voice are only shown here. They are chosen in the window of song_ui.py."""
 import tkinter as tk
 from tkinter import ttk,messagebox as mb
-import queue,tempfile,threading,time,winsound
+import queue,tempfile,threading,time
 from pathlib import Path
-import equalizer,local_song
+import equalizer,local_song,soundmeter
 from song import FIELDS,background,chop_voice,sound_name,effective,normalize_song
 from song_ui import Lyrics
 from translate import korean
-from music import SHORTEST,LONGEST,APP,DB,MODES,decode,vault,writeaudio
+from music import RATE,SHORTEST,LONGEST,APP,DB,MODES,decode,vault
 from engine import new_label
-from tracks import MUSIC
-from library_ui import center
+from tracks import MUSIC,seconds,clock
+from library_ui import center,discard,Library
 from main_ui import Sorter
 from mix_voice import soundtrack
 BG='#101317';P='#1b2027';T='#f3f5f7';M='#b5c0cd';A='#a6f4a1';B='#303946'
@@ -37,13 +37,14 @@ class LocalSong:
     self.text.pack(fill='both',expand=True)
     bar=row();self.create=button(bar,'',self.make,True);button(bar,'중지',self.halt)
     self.clock=tk.StringVar();tk.Label(bar,textvariable=self.clock,bg=BG,fg=A,font=F).pack(side='right')
-    label(row(),'02   들어 보고 고르기',A)
+    bar=row();label(bar,'02   들어 보고 고르기',A)
+    self.heard=tk.StringVar();tk.Label(bar,textvariable=self.heard,bg=BG,fg=A,font=('맑은 고딕',13,'bold')).pack(side='right')   # 재생 중인 시간
     sty=ttk.Style(w);sty.configure('Compare.Treeview',font=F,rowheight=28);sty.configure('Compare.Treeview.Heading',font=F)
-    self.table=t=ttk.Treeview(w,style='Compare.Treeview',columns=('when','kind','style','words'),show='headings',height=6,selectmode='browse')
-    for k,text,size in (('when','만든 때',120),('kind','종류',110),('style','장르',180),('words','가사',380)):t.heading(k,text=text);t.column(k,width=size,anchor='w')
-    self.sorter=Sorter(t,dict(when=lambda i:self.rows[i][2].stat().st_mtime if self.rows[i][2].is_file() else 0))   # 화면에는 연도가 없어 파일 시각으로 비교
-    t.pack(fill='x');t.bind('<Double-1>',lambda e:self.play())
-    bar=row();self.hear=button(bar,'▶ 듣기',self.play);button(bar,'영상에 쓰기',self.use,True);label(bar,'고른 노래를 추가 비용 없이 그대로 씁니다.')
+    self.table=t=ttk.Treeview(w,style='Compare.Treeview',columns=('when','kind','length','style','words'),show='headings',height=6,selectmode='browse')
+    for k,text,size in (('when','만든 때',120),('kind','종류',110),('length','길이',70),('style','장르',180),('words','가사',310)):t.heading(k,text=text);t.column(k,width=size,anchor='e' if k=='length' else 'w')
+    self.sorter=Sorter(t,dict(when=lambda i:self.rows[i][2].stat().st_mtime if self.rows[i][2].is_file() else 0,length=lambda i:self.length(i) or 0))   # 화면에는 연도가 없어 파일 시각으로 비교
+    t.pack(fill='x');t.bind('<Double-1>',lambda e:self.play());t.bind('<Delete>',lambda e:self.delete())
+    bar=row();self.hear=button(bar,'▶ 듣기',self.play);button(bar,'영상에 쓰기',self.use,True);button(bar,'삭제',self.delete);label(bar,'고른 노래를 추가 비용 없이 그대로 씁니다.')
     label(row(),'03   마음에 드는 노래를 ElevenLabs로 넘기기 (유료)',A)
     bar=row();choice(bar,'hand','넘길 내용',18);button(bar,'ElevenLabs로 넘기기',self.hand,True);button(bar,'닫기',self.close)
     # What the chosen way sends, what comes back and what it costs.
@@ -114,7 +115,9 @@ class LocalSong:
     if not vault().exists() and not DB.is_file():self.status.set('ElevenLabs API 키가 없습니다. 메인 화면의 설정 · API 키에서 먼저 저장하세요.');return
     song,o,_=got;self.keep();now=self.app.vocals
     o=dict(o,loop=self.app.var['loop'].get(),song=effective(dict(o['song'],voice_id=now['voice_id'],voice_name=now['voice_name'],leadvol=now['leadvol'],backvol=now['backvol'],offset=now['offset'])))
-    if self.v['hand'].get()==FIELDS['hand'][0]:o['guide']=str(song)
+    if self.v['hand'].get()==FIELDS['hand'][0]:
+        if not song.is_file():self.status.set('로컬 AI 노래를 삭제해서 넘길 파일이 없습니다. 넘길 내용을 다른 것으로 바꾸거나 새로 만드세요.');return
+        o['guide']=str(song)
     if not self.app.paid_check(o,self.win):return
     self.run('hand',lambda say,check:(say('ElevenLabs가 노래를 만드는 중 (1~3분)'),soundtrack(MUSIC/f'{song.stem}_{time.strftime("%H%M%S")}_ElevenLabs.mp3',o))[1])
  def halt(self):
@@ -128,16 +131,41 @@ class LocalSong:
     self.table.delete(*self.table.get_children());self.rows={}
     for song,o,paid in local_song.takes(MUSIC)[:30]:
         for path,kind in ((paid,'ElevenLabs'),(song,'로컬 AI')):
-            if path:self.rows[self.table.insert('','end',values=(time.strftime('%m-%d %H:%M',time.localtime(path.stat().st_mtime)),kind,o['style'],('배경음악  ·  넣을 소리 '+sound_name(o)+'  ·  분위기 '+o['song']['mood'] if background(o['song']) else ' / '.join(o['song']['lyrics'].split('\n'))[:60])))]=(song,o,path)
-    self.sorter.again()
+            if path and path.is_file():self.rows[self.table.insert('','end',values=(time.strftime('%m-%d %H:%M',time.localtime(path.stat().st_mtime)),kind,'-',o['style'],('배경음악  ·  넣을 소리 '+sound_name(o)+'  ·  분위기 '+o['song']['mood'] if background(o['song']) else ' / '.join(o['song']['lyrics'].split('\n'))[:60])))]=(song,o,path)
+    self.measure();self.sorter.again()
     first=next((i for i,r in self.rows.items() if pick and r[2]==Path(pick)),next(iter(self.rows),None))
     if first:self.table.selection_set(first);self.table.see(first)
+ def stamp(self,i):
+    """길이를 기억하는 이름표 (경로, 수정 시각). 음원 보관함과 같은 것을 써서 한 번 읽은 길이를 나눠 씁니다."""
+    p=self.rows[i][2].resolve()
+    try:return p,p.stat().st_mtime
+    except OSError:return p,0
+ def length(self,i):return Library.LENGTHS.get(self.stamp(i))
+ def measure(self):
+    """목록에 실제 길이를 넣습니다. 처음 보는 노래는 뒤에서 읽어 창이 멈추지 않습니다."""
+    self.lengths();new=[k for k in dict.fromkeys(map(self.stamp,self.rows)) if k not in Library.LENGTHS]
+    def work():
+        for k in new:self.q.put(('length',k,seconds(k[0])))
+    if new:threading.Thread(target=work,daemon=True).start()
+ def lengths(self):
+    for i in self.rows:
+        s=self.length(i);self.table.set(i,'length','-' if s is None else clock(s))
+ def delete(self):
+    """고른 노래를 확인한 뒤 휴지통으로 보냅니다. 가사와 설정 파일은 남겨서, 휴지통에서 되돌리면 목록에 다시 나옵니다."""
+    if self.busy:self.status.set('작업이 끝난 뒤 삭제하세요.');return
+    if not self.table.selection():self.status.set('삭제할 노래를 목록에서 고르세요.');return
+    pick=self.table.selection()[0];path=self.rows[pick][2];self.quiet()
+    try:
+        if not discard(self.app,path,self.win):return
+    except OSError:self.status.set('삭제하지 못했습니다. 다른 프로그램에서 쓰고 있는지 확인하세요.');return
+    ids=self.table.get_children();n=ids.index(pick);near=ids[n+1] if n+1<len(ids) else ids[n-1] if n else None
+    self.fill(self.rows[near][2] if near else None);self.status.set('휴지통으로 보냈습니다 · '+path.name)   # 다음 노래를 이어서 고릅니다
  def chosen(self):
     if self.table.selection():return self.rows[self.table.selection()[0]]
     self.status.set('먼저 노래를 만들고 목록에서 고르세요.')
  def quiet(self):
-    if self.temp:winsound.PlaySound(None,0);self.temp.cleanup();self.temp=None
-    self.end=None;self.hear.config(text='▶ 듣기')
+    if self.temp:soundmeter.stop();self.temp.cleanup();self.temp=None
+    self.end=None;self.heard.set('');self.hear.config(text='▶ 듣기')
  def play(self):
     if self.temp:self.quiet();return
     got=self.chosen()
@@ -145,9 +173,9 @@ class LocalSong:
     try:
         x=equalizer.apply(decode(got[2],got[1]['duration']),self.app.eq)*(self.app.vol.get()/100)
         self.temp=tempfile.TemporaryDirectory(dir=APP,prefix='.preview-',ignore_cleanup_errors=True)
-        f=Path(self.temp.name)/'song.wav';writeaudio(f,x);winsound.PlaySound(str(f),winsound.SND_FILENAME|winsound.SND_ASYNC|winsound.SND_NODEFAULT)
+        f=Path(self.temp.name)/'song.wav';soundmeter.play(f,x)
     except Exception as ex:self.quiet();self.status.set(str(ex)[:150]);return
-    self.hear.config(text='■ 정지');self.end=time.monotonic()+got[1]['duration']+.3
+    self.hear.config(text='■ 정지');self.end=time.monotonic()+len(x)/RATE+.3   # 설정한 길이가 아니라 실제 소리의 길이
  def use(self):
     """The song becomes the music file of the video, so nothing is paid again."""
     got=self.chosen()
@@ -157,10 +185,15 @@ class LocalSong:
  def poll(self):
     self.job=self.win.after(120,self.poll)
     if self.busy:self.clock.set(f'경과 {time.monotonic()-self.started:.0f}초')
+    at=soundmeter.spot() if self.end else None
+    if at:self.heard.set(f'재생 중  {clock(at[0])} / {clock(at[1])}')
     if self.end and time.monotonic()>self.end:self.quiet()
     while not self.q.empty():
         event,a,b=self.q.get()
         if event=='say':self.status.set(a)
+        elif event=='length':
+            Library.LENGTHS[a]=b;self.lengths()
+            if self.sorter.col=='length':self.sorter.again()   # 길이로 정렬해 두었으면 순서도 맞춥니다
         else:
             self.busy='';self.ready()
             if event=='failed':self.status.set(a)

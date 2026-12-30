@@ -1,9 +1,10 @@
 """Preview playback for the timeline. Starts while later frames are still being drawn."""
-import tempfile,threading,time,winsound
+import tempfile,threading,time
 from pathlib import Path
 import cv2 as cv,numpy as np
 import tkinter as tk
-from music import APP,writeaudio
+import soundmeter   # 소리를 틀고 L · R 막대로 보여 줌
+from music import APP
 
 FPS=24
 def pack(img):return cv.imencode('.jpg',img,[cv.IMWRITE_JPEG_QUALITY,88])[1]
@@ -44,7 +45,7 @@ class Player:
  def stop(self):
   if self.event:self.event.set();self.event=None
   if self.job:self.w.after_cancel(self.job);self.job=None
-  if self.temp:winsound.PlaySound(None,0);self.temp.cleanup();self.temp=None
+  if self.temp:soundmeter.stop();self.temp.cleanup();self.temp=None
  def start(self,steps,frame,missing,sound,render):
   """steps: frames at 24 fps. frame(step) returns a stored frame or None.
   render(check) draws the missing ones and yields after each. sound() returns the audio."""
@@ -77,8 +78,7 @@ class Player:
     self.job=self.w.after(60,poll);return
    try:
     self.temp=tempfile.TemporaryDirectory(dir=APP,prefix='.preview-',ignore_cleanup_errors=True)
-    wav=Path(self.temp.name)/'beat.wav';writeaudio(wav,state['audio'])
-    winsound.PlaySound(str(wav),winsound.SND_FILENAME|winsound.SND_ASYNC|winsound.SND_NODEFAULT)
+    wav=Path(self.temp.name)/'beat.wav';soundmeter.play(wav,state['audio'])
    except Exception as e:self.stop();self.msg.set(str(e)[:80]);return
    begin=time.perf_counter();total=len(steps)/FPS
    def tick():

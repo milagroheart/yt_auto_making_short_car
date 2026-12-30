@@ -1,9 +1,9 @@
 import tkinter as tk
-import queue, threading, winsound, time, tempfile
+import queue, threading, time, tempfile
 from pathlib import Path
 import cv2 as cv, numpy as np
-import effects
-from music import SHORTEST,LONGEST,MODES,compose,decode,fit_audio,analyze,RATE,dims,writeaudio,APP
+import effects,soundmeter
+from music import SHORTEST,LONGEST,MODES,compose,decode,fit_audio,analyze,RATE,dims,APP
 from engine import motion,fit,read_info
 from parts import Track
 import equalizer   # same sound as the finished video
@@ -61,7 +61,7 @@ class Player:
         if self.event:self.event.set();self.event=None
         if self.job:self.w.after_cancel(self.job);self.job=None
         if self.temp:
-            winsound.PlaySound(None,0);self.temp.cleanup();self.temp=None
+            soundmeter.stop();self.temp.cleanup();self.temp=None
     def start(self,o,cfg,z):
         self.stop();ev=self.event=threading.Event();q=queue.Queue()
         self.msg.set('음악 분석 및 미리보기 준비 중…')
@@ -79,8 +79,7 @@ class Player:
             frames,audio,lost=result
             try:
                 self.temp=tempfile.TemporaryDirectory(dir=APP,prefix='.preview-',ignore_cleanup_errors=True)
-                wav=Path(self.temp.name)/'beat.wav';writeaudio(wav,audio)
-                winsound.PlaySound(str(wav),winsound.SND_FILENAME|winsound.SND_ASYNC|winsound.SND_NODEFAULT)
+                wav=Path(self.temp.name)/'beat.wav';soundmeter.play(wav,audio)
             except Exception as e:self.stop();self.msg.set(str(e)[:80]);return
             start=time.perf_counter()
             def tick():

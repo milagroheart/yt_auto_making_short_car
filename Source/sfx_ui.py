@@ -1,12 +1,12 @@
 """Sound effects on the timeline: a lane with one bar per sound, and the window to choose and listen to sounds."""
-import tempfile,threading,winsound
+import tempfile,threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog as fd,ttk
-import sfx,timeline
+import sfx,soundmeter,timeline
 from effect_picker import Slider
 from library_ui import center
-from music import APP,RATE,writeaudio
+from music import APP,RATE
 
 BG='#101317';P='#1b2027';T='#f3f5f7';M='#aab5c1';A='#a6f4a1';B='#2c343e';F='맑은 고딕'
 LINE=22;LINES=4   # height of one line, and how many lines are shown before bars overlap
@@ -16,10 +16,10 @@ class Speaker:
  """Plays one sound for listening."""
  def __init__(self):self.dir=None
  def stop(self):
-  if self.dir:winsound.PlaySound(None,0);self.dir.cleanup();self.dir=None
+  if self.dir:soundmeter.stop();self.dir.cleanup();self.dir=None
  def play(self,x):
   self.stop();self.dir=tempfile.TemporaryDirectory(dir=APP,prefix='.preview-',ignore_cleanup_errors=True)
-  f=Path(self.dir.name)/'sound.wav';writeaudio(f,x);winsound.PlaySound(str(f),winsound.SND_FILENAME|winsound.SND_ASYNC|winsound.SND_NODEFAULT)
+  f=Path(self.dir.name)/'sound.wav';soundmeter.play(f,x)
 
 class SoundLane:
  """Bars below the music. Hidden while there are no sounds."""
@@ -125,6 +125,7 @@ class Picker(tk.Toplevel):
  def fill(self,extra=()):
   t=self.table;t.delete(*t.get_children());self.items={};groups={}
   for name,(group,_) in sfx.BUILT.items():
+   if not sfx.ready(name):continue   # 녹음 파일이 없는 PC
    g=groups.get(group) or groups.setdefault(group,t.insert('','end',text=group,open=True,tags=('group',)));self.items[t.insert(g,'end',text=name,values=('','출처 표시 필요 없음'))]='*'+name
   # Own files: those in the sound folder, chosen now, or already on the timeline.
   mine=dict.fromkeys([*sfx.own(),*extra,*(r['sound'] for r in self.win.tl.get('sounds',[]) if not r['sound'].startswith('*'))])

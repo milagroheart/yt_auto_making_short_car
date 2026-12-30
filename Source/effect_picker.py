@@ -39,7 +39,7 @@ class Board(tk.Frame):
    self.boxes[title]=box;box.grid(row=0,column=n,rowspan=1 if title=='레트로 · 그림' else 2,sticky='nsew',padx=(0 if n==0 else 5,0));box.columnconfigure(1,weight=1)
    head=self.heads[title]=tk.Label(box,text=title,font=('맑은 고딕',11,'bold'),bg=bg,fg=color);head.grid(row=0,column=0,columnspan=3,sticky='w')
    for r,k in enumerate(items,1):
-    tk.Checkbutton(box,text=k,variable=names[k],command=command,font=('맑은 고딕',10),bg=bg,fg=fg,selectcolor='#101317',activebackground=bg,activeforeground='#a6f4a1',bd=0,padx=0,pady=0,takefocus=0).grid(row=r,column=0,sticky='w')
+    tk.Checkbutton(box,text=effects.LABELS.get(k,k),variable=names[k],command=command,font=('맑은 고딕',10),bg=bg,fg=fg,selectcolor='#101317',activebackground=bg,activeforeground='#a6f4a1',bd=0,padx=0,pady=0,takefocus=0).grid(row=r,column=0,sticky='w')
     if k in effects.NO_POWER:continue
     Slider(box,powers[k],names[k],drag,drop,bg).grid(row=r,column=1,sticky='ew',padx=2)
     tk.Label(box,textvariable=powers[k],font=('맑은 고딕',9),width=3,bg=bg,fg='#aab5c1',anchor='e').grid(row=r,column=2)
