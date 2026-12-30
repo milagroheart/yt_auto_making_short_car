@@ -5,7 +5,8 @@ import cv2 as cv
 import numpy as np
 
 SWIRL,HOLE,STRETCH,JELLY,TUNNEL,JUMP='소용돌이','블랙홀','늘이기','젤리','거울 터널','워프 전환'
-BEAT=(SWIRL,HOLE,STRETCH,JELLY,TUNNEL)
+RIPPLE='물결 들썩임'   # 박자마다 화면 전체가 물결치며 들썩임
+BEAT=(SWIRL,HOLE,STRETCH,JELLY,TUNNEL,RIPPLE)
 OUT,INN=.3,.2   # seconds of the jump before and after the cut
 FALL='블랙홀 전환'   # 장면이 점으로 빨려 들어가고, 그 점이 커지며 다음 장면이 나옴 (v1.2.13)
 FALL_OUT,FALL_INN=.6,.5   # 블랙홀 전환이 컷 앞과 뒤에서 쓰는 시간(초)
@@ -70,8 +71,24 @@ def tunnel(img,a,beat,dt,steady):
         mask=cv.merge([mask]*3);out=cv.add(cv.multiply(out,cv.bitwise_not(mask),scale=1/255),cv.multiply(pic,mask,scale=1/255))
     return out
 
-FUNCTIONS={SWIRL:swirl,HOLE:hole,STRETCH:stretch,JELLY:jelly,TUNNEL:tunnel}
-DECAY={SWIRL:5.,HOLE:5.5,STRETCH:4.5,JELLY:4.5,TUNNEL:6.5}
+def ripple(img,a,beat,dt,steady):
+    """화면 전체가 가로줄마다 다르게 물결치고 위아래로 들썩입니다. 박자 순간에 가장 크고 살짝 번쩍입니다 (물결 들썩임)."""
+    h,w=img.shape[:2];s=min(w,h);y=np.arange(h,dtype=np.float32);q=y/s;p=dt*(5 if steady else 14)+beat*2.4
+    # 굵기가 다른 물결 셋을 겹쳐 불규칙하게 만들고, 높이에 따라 세기를 바꿉니다.
+    row=(np.sin(q*25+p)+.75*np.sin(q*57-p*1.7+1)+.5*np.sin(q*113+p*2.3+2))*(.65+.35*np.sin(q*7-p*.6+beat))
+    # 위아래 들썩임. 살짝 확대해 가장자리가 덜 보이게 합니다.
+    heave=a*(math.sin(dt*6) if steady else math.cos(dt*24)*(1 if beat%2==0 else -1));k=1/(1+.09*a)
+    mx=(np.arange(w,dtype=np.float32)-w/2)*k+w/2+(s*.055*a*row)[:,None]
+    my=np.repeat(((y-h/2)*k+h/2+s*.035*heave+s*.012*a*np.sin(q*19+p))[:,None],w,1)
+    out=cv.remap(img,mx.astype(np.float32),my.astype(np.float32),cv.INTER_LINEAR,borderMode=cv.BORDER_REFLECT_101)
+    if steady:return out   # 계속 켜 둘 때는 번쩍이지 않습니다
+    glow=a*math.exp(-18*dt)
+    if glow<.03:return out
+    # 처음 몇 프레임만 옆으로 번지며 밝아집니다.
+    return cv.addWeighted(out,1+.35*glow,cv.blur(out,(max(1,round(s*.09*glow)),1)),.45*glow,0)
+
+FUNCTIONS={SWIRL:swirl,HOLE:hole,STRETCH:stretch,JELLY:jelly,TUNNEL:tunnel,RIPPLE:ripple}
+DECAY={SWIRL:5.,HOLE:5.5,STRETCH:4.5,JELLY:4.5,TUNNEL:6.5,RIPPLE:9.}
 
 @lru_cache(4)
 def stars(w,h):

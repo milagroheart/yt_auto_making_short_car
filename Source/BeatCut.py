@@ -31,6 +31,8 @@ class UI:
   self.vocals=normalize_song({});self.playing=self.play_job=self.play_dir=None
   self.search_prefs={};self.session=None
   self.r=root;root.title(f'BeatCut {version.label()}   /   리듬 영상 편집기');root.configure(bg=BG)
+  try:root.iconbitmap(default=str(Path(__file__).with_name('BeatCut.ico')))   # 모든 창의 아이콘. 그림은 make_icon.py로 만듭니다
+  except tk.TclError:pass   # 아이콘 파일이 없어도 프로그램은 켜집니다
   place(root,size=(1500,940))   # 메인 창도 화면 한가운데에서 시작
   root.minsize(1300,930)
   root.option_add('*Font',('맑은 고딕',20));root.option_add('*TCombobox*Listbox.font',('맑은 고딕',20))

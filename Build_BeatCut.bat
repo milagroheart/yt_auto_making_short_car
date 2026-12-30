@@ -16,17 +16,19 @@ set "PYINSTALLER_CONFIG_DIR=%WORK%\pyi"
 if not exist "%TEMP%" mkdir "%TEMP%"
 if not exist "%TEMP%" goto fail
 echo [1/3] Checking dependencies
-for %%F in ("%PY%" "%FF%" "%PYTHONPATH%\PyInstaller\__main__.py" "%SRC%\BeatCut.py" "%SRC%\music.py" "%SRC%\engine.py" "%SRC%\recommend.py") do (
+for %%F in ("%PY%" "%FF%" "%PYTHONPATH%\PyInstaller\__main__.py" "%SRC%\BeatCut.py" "%SRC%\music.py" "%SRC%\engine.py" "%SRC%\recommend.py" "%SRC%\BeatCut.ico") do (
  if not exist "%%~F" (
   echo Missing file "%%~F"
   goto fail
  )
 )
 "%PY%" -c "import cv2,numpy,tkinter,PyInstaller,PIL.ImageFont" || goto fail
+REM Program icon (car and music bars), made by Source\make_icon.py
 echo [2/3] Building BeatCut.exe
 "%PY%" -m PyInstaller --noconfirm --onedir --windowed --noupx --log-level WARN ^
  --add-data "%PYTHONPATH%\cv2\config.py:cv2" --add-data "%PYTHONPATH%\cv2\config-3.py:cv2" ^
  --add-data "%USERPROFILE%\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\Lib\codex-rejected-cas.pem:." ^
+ --icon "%SRC%\BeatCut.ico" --add-data "%SRC%\BeatCut.ico:." ^
  --name BeatCut --paths "%PYTHONPATH%" --distpath "%CD%\dist" ^
  --workpath "%WORK%\work" --specpath "%WORK%" ^
  --exclude-module scipy --exclude-module matplotlib --exclude-module pandas ^

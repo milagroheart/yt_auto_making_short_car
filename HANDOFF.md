@@ -98,6 +98,7 @@
 | 제목, 속도·색 | `titles.py`, `title_ui.py`, `curve_ui.py`, `grade_ui.py` |
 | 영상 변환, 화질 보정 | `convert.py`, `convert_ui.py`, `quality.py`, `quality_ui.py` |
 | 링크 저장 | `link_save.py`, `link_ui.py` |
+| 프로그램 아이콘 | `Source\BeatCut.ico`(그림은 `make_icon.py`로 다시 만듦). 빌드 파일의 `--icon`이 EXE에, `BeatCut.py`의 `iconbitmap`이 창에 넣음 |
 | 완성한 쇼츠 이어 붙이기(v1.2.1) | `stitch.py`(형식 맞추기, 붙이기), `stitch_ui.py`(순서 정하는 창). 결과는 프로젝트의 `Exports\이어 붙인 영상` |
 | 음원 삭제 · 길이, 경과 시간(v1.2.7) | 음원 보관함은 `library_ui.py`의 `delete`, `show_lengths`(길이는 뒤에서 읽어 채움)와 `tracks.py`의 `seconds`, `users`(쓰는 프로젝트 찾기), `trash`(Windows 휴지통, 실제 Windows에서는 아직 확인 못 함). 경과 시간은 `BeatCut.py`의 `show_clock` |
 | 휠 계속 회전, 차 점프 전환(v1.2.6) | 휠은 `wheels.py`의 `ROLL`, `roll`(속도 `SPEED`, 방향은 차를 본 각도로 정한 `Track.way`). 점프는 `carjump.py`(`cut` 오려 내기, `path` 나는 길, `fly` 그리기, `land` 착지 흔들림과 `dust` 먼지)와 `engine.Composer.jump_car`. 사용자가 보내 준 영상처럼 다음 클립의 차가 지금 차 뒤에서 솟았다가 떨어지며 컷이 바뀜. 화면 끝에서 잘린 차는 그 끝에 붙여 띄우고, 좌우가 모두 잘리거나 밑이 잘린 차는 착지 효과만 나옴. 리눅스에서만 확인함 |

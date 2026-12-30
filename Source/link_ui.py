@@ -23,7 +23,8 @@ class LinkSave:
   self.rows.bind('<Configure>',lambda e:self.area.config(scrollregion=(0,0,e.width,max(e.height,self.area.winfo_height()))));w.bind('<MouseWheel>',lambda e:self.area.yview_scroll(-1 if e.delta>0 else 1,'units') if e.widget is not self.log else None)
   row=self.row();tk.Label(row,text='화질',font=(F,12),bg=P,fg=M).pack(side='left');self.quality=tk.StringVar(value=link_save.EASY)
   self.kinds=ttk.Combobox(row,textvariable=self.quality,values=[link_save.EASY,link_save.BEST],state='readonly',width=16,font=(F,12));self.kinds.pack(side='left',padx=8)
-  self.save_btn=self.button(row,'영상 + mp3 저장',self.save,True);self.none=self.button(row,'모두 해제',lambda:self.mark(False));self.every=self.button(row,'모두 선택',lambda:self.mark(True))
+  self.save_btn=self.button(row,'영상 저장',self.save,True);self.save_btn.config(width=15)   # 글자가 바뀌어도 크기는 그대로. 글자는 name_save에서 정함
+  self.none=self.button(row,'모두 해제',lambda:self.mark(False));self.every=self.button(row,'모두 선택',lambda:self.mark(True))
   self.bar=ttk.Progressbar(w,maximum=100);self.bar.pack(fill='x',pady=(6,4))
   # Long messages scroll, and their text can be selected and copied.
   box=tk.Frame(w,bg=BG);box.pack(fill='x');self.log=tk.Text(box,font=(F,12),bg=BG,fg=A,height=5,wrap='char',bd=0,padx=8,pady=5,highlightthickness=0,state='disabled',cursor='arrow')
@@ -64,9 +65,13 @@ class LinkSave:
   for c in self.rows.winfo_children():c.destroy()
   self.checks={}
   for t in rows:
-   v=self.checks[t['id']]=tk.BooleanVar(value=True)
-   tk.Checkbutton(self.rows,text=t['name'],variable=v,font=(F,12),bg=BG,fg=T,selectcolor=P,activebackground=BG,activeforeground=A,bd=0,anchor='w').pack(anchor='w',padx=10,pady=2)
-  self.area.yview_moveto(0)
+   v=self.checks[t['id']]=tk.BooleanVar(value=True);v.trace_add('write',lambda *_:self.name_save())
+   # 음성이 여러 개일 때만 언어 이름을 붙여 구분합니다.
+   tk.Checkbutton(self.rows,text='mp3 음성 저장'+(f"  ·  {t['name']}" if len(rows)>1 else ''),variable=v,font=(F,12),bg=BG,fg=T,selectcolor=P,activebackground=BG,activeforeground=A,bd=0,anchor='w').pack(anchor='w',padx=10,pady=2)
+  self.area.yview_moveto(0);self.name_save()
+ def name_save(self):
+  """mp3를 하나라도 체크했을 때만 저장 단추에 + mp3를 붙입니다."""
+  self.save_btn.config(text='영상 + mp3 저장' if any(v.get() for v in self.checks.values()) else '영상 저장')
  def describe(self):
   if not self.info:return
   s=int(self.info.get('duration') or 0);n=len(link_save.audio_tracks(self.info))
