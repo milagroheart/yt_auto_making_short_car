@@ -34,9 +34,9 @@ class Panel:
     """Button, English result and a line that says which text is sent. field makes an entry in the window."""
     def __init__(self,app,w,row,field):
         self.app=app;self.w=w;self.stop=threading.Event();self.q=queue.Queue();self.busy=False
-        self.go=app.btn(row,'영어로 번역하기',self.run,True);self.go.config(font=(F,14,'bold'),padx=10,pady=4);self.go.pack(side='left')
-        self.note=tk.StringVar();tk.Label(row,textvariable=self.note,font=(F,12),bg=P,fg=A,anchor='w',justify='left',wraplength=560).pack(side='left',padx=10,fill='x',expand=True)
-        tk.Label(w,text='보낼 영어 (번역 결과, 직접 고칠 수 있음)',font=(F,15),bg=P,fg=M).pack(anchor='w');field(app.extra_en)
+        self.go=app.btn(row,'영어로 번역하기',self.run,True);self.go.config(font=(F,11,'bold'),padx=10,pady=4);self.go.pack(side='left')
+        self.note=tk.StringVar();tk.Label(row,textvariable=self.note,font=(F,11),bg=P,fg=A,anchor='w',justify='left',wraplength=480).pack(side='left',padx=10,fill='x',expand=True)
+        tk.Label(w,text='보낼 영어 (번역 결과, 직접 고칠 수 있음)',font=(F,11),bg=P,fg=M).pack(anchor='w',padx=4);field(app.extra_en)
         self.watch=[(v,v.trace_add('write',lambda *_:self.tell())) for v in (app.extra,app.extra_en)]
         w.bind('<Destroy>',lambda e:self.close() if e.widget is w else None,add='+');self.tell()
     def close(self):
@@ -46,7 +46,7 @@ class Panel:
     def tell(self):
         if self.busy:return
         a=self.app;text=a.extra.get().strip()
-        self.note.set('영어를 ElevenLabs에 보냅니다.' if a.extra_en.get().strip() else '' if not text else '아직 한국어입니다. 번역하면 영어로 보냅니다.' if korean(text) else '영어로 적혀 있어 그대로 보냅니다.')
+        self.note.set('아래 영어로 보냅니다.' if a.extra_en.get().strip() else '' if not text else '아직 한국어입니다. 번역하면 영어로 보냅니다.' if korean(text) else '영어로 적혀 있어 그대로 보냅니다.')
     def run(self):
         text=self.app.extra.get().strip()
         if self.busy:return

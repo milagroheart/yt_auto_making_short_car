@@ -5,7 +5,8 @@ Each song is kept as three files in Exports/music: name_LocalAI.mp3, .lyrics.txt
 import hashlib,json,os,random,re,shutil,subprocess as sp,tempfile,threading,time,urllib.request
 from pathlib import Path
 import quality,shared
-from music import PRESETS,HIDE,SHORTEST,LONGEST
+from music import PRESETS,HIDE,SHORTEST,LONGEST,FF,RATE
+from tracks import seconds
 import ai_voices,sounds
 from song import FIELDS,VOICE,STYLE,LANG,HOOKS,stages,background,backdrop,chop_voice,effective,entrance,humming,intro,lyric_plan,normalize_song
 
@@ -181,6 +182,29 @@ def make(o,folder,name,say=lambda s:None,check=lambda:None):
     s=normalize_song(o['song'])
     if not background(s):dest.with_suffix('.lyrics.txt').write_text(s['lyrics'],'utf8')
     dest.with_suffix('.song.json').write_text(json.dumps(dict({k:o[k] for k in ('style','bpm','duration')},extra=o.get('extra',''),song=s,seed=ask['seed']),ensure_ascii=False),'utf8')
+    return dest
+
+# ---- 느리게 (Slowed)
+SLOW=('90%','85%','80%','75%','70%')   # 원래 빠르기에 대한 비율
+def slow_bpm(o,percent):
+    """늦춘 뒤의 BPM. percent = SLOW의 글자."""
+    return round(int(o['bpm'])*int(percent.rstrip('%'))/100)
+
+def slowed(path,o,percent,check=lambda:None):
+    """노래를 테이프처럼 늦춰 음도 함께 낮춘 새 파일을 만듭니다. 원래 노래는 그대로 둡니다. 돌려주는 값은 새 파일의 경로."""
+    path=Path(path);rate=int(percent.rstrip('%'))/100;bpm=slow_bpm(o,percent)
+    if o.get('slowed'):raise ValueError('이미 늦춘 노래입니다. 원래 노래를 골라 주세요.')
+    if bpm<70:raise ValueError(f'{percent}로 늦추면 {bpm} BPM이 됩니다. BeatCut은 70 BPM부터 쓸 수 있으니 덜 늦춰 주세요.')
+    # 이름 끝을 MARK로 맞춰야 목록과 음원 보관함에 나옵니다. 가운데의 MARK는 빼야 원래 노래의 ElevenLabs 파일과 섞이지 않습니다.
+    dest=path.with_name(path.stem.replace(MARK,'')+f"_Slowed{percent.rstrip('%')}"+MARK+'.mp3')
+    with tempfile.TemporaryDirectory(prefix='work-',dir=quality.WORK,ignore_cleanup_errors=True) as td:
+        out=Path(td)/'slowed.mp3'
+        # 재생 속도(asetrate)만 낮추면 빠르기와 음이 같은 비율로 낮아집니다.
+        call([FF,'-hide_banner','-nostdin','-y','-i',path,'-vn','-af',f'aresample={RATE},asetrate={round(RATE*rate)},aresample={RATE}','-c:a','libmp3lame','-b:a','256k',out],td,check)
+        length=seconds(out)
+        if not length:raise ValueError('늦춘 노래를 만들지 못했습니다.')
+        shutil.copyfile(out,dest)
+    dest.with_suffix('.song.json').write_text(json.dumps(dict(o,bpm=bpm,duration=min(LONGEST,round(length)),slowed=percent),ensure_ascii=False),'utf8')
     return dest
 
 def takes(folder):

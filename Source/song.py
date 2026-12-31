@@ -166,7 +166,7 @@ def payload(o,style,prompt):
     if who:return chop_plan(o,style,who)
     if not s['enabled']:return dict(prompt=prompt,music_length_ms=o['duration']*1000,force_instrumental=True)
     lines=[l.strip() for l in s['lyrics'].splitlines() if l.strip()]
-    if not lines:raise ValueError('가사 · 보컬 창에서 먼저 가사를 창작하거나 입력하세요.')
+    if not lines:raise ValueError('노래 만들기 창에서 먼저 가사를 창작하거나 입력하세요.')
     if len(lines)>30 or max(map(len,lines))>200:raise ValueError('가사는 최대 30줄, 한 줄당 200자까지 입력하세요.')
     delay=intro(s);seconds=o['duration']-delay
     if seconds<3:raise ValueError('인트로 뒤 노래 구간이 3초 이상 남도록 시작 시간을 조정하세요.')

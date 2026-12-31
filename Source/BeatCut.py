@@ -2,7 +2,7 @@ import parts
 import version   # 버전 번호와 날짜. 화면 표시에 씁니다
 import tune as tuning
 import equalizer
-import autopilot,hyper,layers,titles,quality,sfx,translate,phrases,sounds
+import autopilot,hyper,layers,titles,quality,sfx,translate,sounds
 from effect_picker import Slider
 import effects
 from main_ui import Choice,Length,Fold,ClipList,Sorter,natural,WEIGHTS,shape,shares,small
@@ -11,7 +11,6 @@ from watermark import DEFAULT,Mark
 from projects import Projects,asset
 from tracks import MUSIC,clock
 from clip_player import ClipPlayer,Controls
-from song_ui import Lyrics
 from voice_bank import confirm_text
 from mix_voice import soundtrack
 from bpm_ui import AskBpm   # 박자를 못 찾았을 때 BPM을 묻는 창
@@ -145,7 +144,7 @@ class UI:
   head=tk.Frame(music,bg=P);head.pack(fill='x')
   self.txt(head,'2    음악 고르기',17,T,'bold').pack(side='left')
   small(head,'영상에 맞는 장르 추천',lambda:self.suggest(True),A).pack(side='right')
-  self.vocal_btn=tk.StringVar(value='가사 · 보컬');vocal=small(head,'',self.lyrics);vocal.config(textvariable=self.vocal_btn);vocal.pack(side='right',padx=8)
+  self.vocal_btn=tk.StringVar(value='노래 만들기');vocal=small(head,'',self.local_song,A);vocal.config(textvariable=self.vocal_btn);vocal.pack(side='right',padx=8)
   Choice(music,self.var['mode'],[(m,*t) for m,t in zip(MODES,[('자동 작곡','무료'),('내 음악','파일 · 보관함'),('영상 소리','첫 영상 사용'),('ElevenLabs','AI 노래 · 배경음악')])],True).pack(fill='x',pady=(8,6))
   line=tk.Frame(music,bg=P);line.pack(fill='x')
   self.txt(line,'장르',14,M).pack(side='left',padx=(0,8))
@@ -196,7 +195,7 @@ class UI:
   self.first=tk.StringVar(value=self.vocals['first']);self.first_row=tk.Frame(self.slot,bg=P)
   tk.Label(self.first_row,text='순서',font=('맑은 고딕',14),bg=P,fg=M,width=8,anchor='w').pack(side='left');order=Choice(self.first_row,self.first,[(v,v) for v in FIELDS['first']],size=13);order.pack(side='left')
   for v,b in order.items.items():b.config(command=lambda v=v:self.pick_first(v))   # a press asks first and then starts the work
-  self.local_btn=small(self.first_row,'노래 만들기 · 듣기',self.local_song,A);self.first.trace_add('write',lambda *_:self.keep_voice('first',self.first))
+  self.first.trace_add('write',lambda *_:self.keep_voice('first',self.first))
   self.note=tk.Label(self.slot,font=('맑은 고딕',13),bg=P,fg=M,anchor='w',justify='left')
   self.tune_part=tk.Frame(self.slot,bg=P);self.build_tune(self.tune_part)
   form=tk.Frame(right,bg=P,padx=20,pady=9);form.pack(fill='both',expand=True,pady=(12,0))
@@ -285,11 +284,8 @@ class UI:
   if self.busy or self.running:self.info.set('현재 작업이 끝나면 열어 주세요.');return
   from posting_ui import Posting
   self.hush();return Posting(self,video)
- def lyrics(self):
-  if not self.busy and not self.running:Lyrics(self)
-  else:self.info.set('현재 작업이 끝나면 열어 주세요.')
  def local_song(self,note=''):
-  """Open the window for songs made on this PC."""
+  """노래 만들기 창을 엽니다. 곡 설정, 가사와 목소리, 추가 요청, 만들기와 듣기가 모두 이 창에 있습니다."""
   if self.busy or self.running:self.info.set('현재 작업이 끝나면 열어 주세요.');return
   from local_song_ui import LocalSong
   self.hush();return LocalSong(self,note)
@@ -298,7 +294,7 @@ class UI:
   if self.busy or self.running:mb.showinfo('노래 만들기','현재 작업이 끝나면 다시 눌러 주세요.',parent=self.r);return
   self.first.set(way);s=effective(self.vocals)
   if way==FIELDS['first'][0]:
-   if mb.askyesno('로컬로 먼저 듣기 · 무료','이 PC에서 '+('배경음악을' if background(s) else '노래를')+' 만들어 먼저 들어 봅니다.\nElevenLabs에는 아무것도 보내지 않고 요금도 없습니다.\n\n노래 만들기 · 듣기 창을 열까요?',parent=self.r):self.local_song()
+   if mb.askyesno('로컬로 먼저 듣기 · 무료','이 PC에서 '+('배경음악을' if background(s) else '노래를')+' 만들어 먼저 들어 봅니다.\nElevenLabs에는 아무것도 보내지 않고 요금도 없습니다.\n\n노래 만들기 창을 열까요?',parent=self.r):self.local_song()
    return
   if not vault().exists() and not DB.is_file():mb.showinfo('바로 ElevenLabs','ElevenLabs API 키가 없습니다. 설정 · API 키에서 먼저 저장하세요.',parent=self.r);return
   words=[l.strip() for l in s['lyrics'].splitlines() if l.strip()] if s['enabled'] else []
@@ -313,7 +309,7 @@ class UI:
  def paid_check(self,o,parent,note=''):
   """Ask before anything is paid. note = what is about to happen; No is then the default answer."""
   s=o['song']
-  if s.get('kind')==FIELDS['kind'][0] and not s['enabled']:mb.showinfo('가사가 필요합니다','보컬 있는 노래를 골랐지만 부를 가사가 없습니다.\n가사 · 보컬에서 가사를 정하고 적용하거나, 종류를 배경음악만으로 바꾸세요.',parent=parent);return False
+  if s.get('kind')==FIELDS['kind'][0] and not s['enabled']:mb.showinfo('가사가 필요합니다','보컬 있는 노래를 골랐지만 부를 가사가 없습니다.\n노래 만들기에서 가사를 정하거나, 종류를 배경음악만으로 바꾸세요.',parent=parent);return False
   try:conversion=confirm_text(s)
   except ValueError as ex:mb.showerror('음색 설정',str(ex),parent=parent);return False
   if s['enabled'] and s['arrangement']!='새 노래':
@@ -330,7 +326,7 @@ class UI:
    use+='\n기존 반주 '+Path(s['backing']).name+'은 PC에 유지합니다.\n노래 생성 후 새로 만든 곡을 업로드해 보컬을 분리합니다. 두 요청에 각각 비용이 들 수 있습니다.\n플랜에 따라 분리만 실패할 수 있으며 박자와 음정은 보장되지 않습니다.'
   if o.get('extra'):
    use+='\n추가 요청: '+o['extra']
-   if translate.korean(o['extra']):use+='\n(한국어 그대로 보냅니다. 설정 · API 키에서 영어로 번역할 수 있습니다.)'
+   if translate.korean(o['extra']):use+='\n(한국어 그대로 보냅니다. 노래 만들기에서 영어로 번역할 수 있습니다.)'
   if conversion:use=conversion
   if o.get('guide'):use+='\n들어 본 노래 파일도 업로드합니다. 업로드에도 노래 생성과 같은 크레딧이 들어 모두 약 2배입니다. 저작권 검사에 걸려도 일부가 차감될 수 있습니다.'
   return mb.askyesno('ElevenLabs 크레딧 사용',note+f"{o['duration']}초 · {use}\n크레딧이 차감될 수 있습니다. 계속할까요?",parent=parent,default=mb.NO if note else mb.YES)
@@ -371,7 +367,7 @@ class UI:
  def mode(self,*_):
   self.lock_bpm()
   enabled=effective(self.vocals)['enabled'];self.kind.set(self.vocals['kind']);self.mood.set(self.vocals['mood']);self.first.set(self.vocals['first']);self.chop.set(self.vocals['chop']);self.melody.set(self.vocals['melody']);self.enter.set(self.vocals['enter']);self.show_sound()
-  self.vocal_btn.set('가사 · 보컬 ON' if enabled else '가사 · 보컬')
+  self.vocal_btn.set('노래 만들기 · 가사 ON' if enabled else '노래 만들기')
   self.note.config(text=['로컬에서 직접 작곡합니다. 별도 비용이 없습니다.','음악에서 박자를 찾습니다. 못 찾을 때만 BPM을 물어봅니다.','첫 번째 영상의 소리로 전체 영상을 편집합니다.','작곡 설명만 전송합니다. 생성 시 계정 크레딧이 사용됩니다.'][MODES.index(self.var['mode'].get())])
   if not enabled and self.var['mode'].get()==MODES[3]:self.note.config(text=self.voice_text(dict(song=self.vocals,style=self.var['style'].get()))+' 생성 시 계정 크레딧이 사용됩니다.')
   if enabled and self.var['mode'].get()==MODES[3]:
@@ -411,14 +407,13 @@ class UI:
   for part in (self.songs,self.file_row,self.begin_row,self.note,self.tune_part,self.kind_row,self.first_row,self.chop_row):part.pack_forget()
   if mode==0:self.songs.pack(side='left');self.tune_part.pack(fill='x')
   elif mode==1:self.file_row.pack(fill='x',pady=(9,0))
-  local=self.local_first();s=effective(self.vocals);alone=background(s)
+  s=effective(self.vocals);alone=background(s)
   if mode==3:
    self.kind_row.pack(fill='x',pady=(9,0));self.mood_box.pack_forget();self.mix_btn.pack_forget()
    if alone:self.mood_box.pack(side='left')
    if s['enabled'] and s['arrangement']!='새 노래':self.mix_btn.pack(side='left',padx=10)
   if mode==3 and not (s['enabled'] and s['arrangement']!='새 노래'):
-   self.first_row.pack(fill='x',pady=(9,0));self.local_btn.pack_forget()
-   if local:self.local_btn.pack(side='left',padx=8)
+   self.first_row.pack(fill='x',pady=(9,0))
   # Background music may hold a wordless voice, made on this PC or by ElevenLabs.
   # Opened detail settings need the space of these rows.
   tight=hasattr(self,'detail') and self.detail.opened
@@ -585,8 +580,6 @@ class UI:
    bar=tk.Frame(w,bg=P);bar.pack(fill='x',pady=4);return bar
   def button(p,t,f):self.btn(p,t,f).pack(side='left',padx=(0,6))
   def check(p,t,v):tk.Checkbutton(p,text=t,variable=v,bg=P,fg=T,selectcolor=BG,activebackground=P,activeforeground=T).pack(side='left')
-  def field(v,mask=''):
-   e=tk.Entry(w,textvariable=v,show=mask,bg=BG,fg=T,insertbackground=T,width=58,bd=0);e.pack(fill='x',ipady=6);return e
   title('01   로컬 영상 분석')
   # Two separate settings, each with a line that tells what it does. Pictures never leave this PC here.
   a=row();check(a,'영상을 넣으면 음악 장르 자동 추천',self.auto);button(a,'다시 분석',self.reanalyze)
@@ -596,14 +589,10 @@ class UI:
   self.txt(a,'영상 전체에서 고르게 뽑는 합계입니다 (영상마다 최소 2장). 보통은 12면 됩니다.',9,M).pack(side='left')
   tk.Label(w,textvariable=self.info,bg=P,fg=T).pack(anchor='w')
   title('02   음악 공통 설정')   # songs are made and heard in the main window
-  # Tells which settings the AI reads and which are applied on this PC afterwards.
-  self.txt(w,'추가 요청: AI가 음악을 만들 때 참고합니다. 예: 피아노를 넣어 줘. 비워 두어도 됩니다.\n음량 · 음악 끊기: 음악을 만든 뒤 이 PC에서 적용합니다. 음악 끊기는 완성 영상의 끝에만 들어갑니다.',9,M).config(justify='left');w.winfo_children()[-1].pack(anchor='w')
+  self.txt(w,'음악을 만든 뒤 이 PC에서 적용합니다. 음악 끊기는 완성 영상의 끝에만 들어갑니다. 추가 요청은 노래 만들기 창에 있습니다.',9,M).pack(anchor='w')
   a=row();self.txt(a,'음량 (%)',10,M).pack(side='left')
   ttk.Combobox(a,textvariable=self.vol,values=[25,50,75,90,100],width=5,state='readonly').pack(side='left',padx=6)
   check(a,'마지막 비트 뒤 음악 끊기',self.end);button(a,'음원 보관함',lambda:self.library(w))   # one row less, so the window keeps its height
-  # Examples fill both the Korean request and its English, so they can be sent without translating.
-  a=row();self.txt(a,'추가 요청 · 로컬 AI와 ElevenLabs 모두 적용 (최대 400자)',9,M).pack(side='left');phrases.Examples(self,a,small,lambda s:panel.note.set(s))
-  field(self.extra);panel=translate.Panel(self,w,row(),field)
   self.txt(w,'생성곡은 MP3, 기존 반주와 보컬을 합친 결과는 WAV로 저장합니다.',9,M).pack(anchor='w',pady=4)
   title('03   API 키')
   self.txt(w,'ElevenLabs는 음악, OpenAI와 Claude는 AI 자동 완성의 구상에 씁니다. 이 PC에 암호화해 저장합니다.',9,M).pack(anchor='w')
@@ -1045,13 +1034,14 @@ if __name__=='__main__':
   try:
    root=tk.Tk();root.withdraw();app=UI(root,remember=False);app.files=[sys.argv[2]];app.refresh(0)
    import lyric_archive;lyric_archive.STORE=target.parent/'test-lyrics'
-   editor=Lyrics(app);editor.v['enabled'].set(True);editor.run(False)
+   from local_song_ui import LocalSong
+   app.kind.set(FIELDS['kind'][0]);window=LocalSong(app);editor=window.words;editor.run(False)   # 가사 칸은 노래 만들기 창 안에 있습니다
    def finish():
     if editor.busy:root.after(120,finish);return
     if not editor.results:target.write_text(editor.status.get(),encoding='utf8')
     else:
-     editor.save()
-     assert app.vocals['lyrics'] and app.var['mode'].get()==MODES[3]
+     window.close()
+     assert app.vocals['lyrics'] and app.vocals['enabled']
      target.write_text(json.dumps(editor.results,ensure_ascii=False),encoding='utf8')
     root.destroy()
    root.after(200,finish);root.mainloop()
@@ -1074,7 +1064,7 @@ if __name__=='__main__':
    editor=Editor(app);editor.vars['enabled'].set(True);editor.vars['text'].set('©2026 머스탱');editor.vars['motion'].set('원형 이동');editor.save()
    o['watermark']=app.mark.copy()
    from voice_ui import Voices
-   lyrics=Lyrics(app);root.update_idletasks();bank=Voices(lyrics);root.update_idletasks();bank.close();lyrics.close()
+   window=app.local_song();root.update_idletasks();bank=Voices(window.words);root.update_idletasks();bank.close();window.close()
    probe='offline-test-1234'
    assert protect(protect(probe,True),False)==probe
    app.options();root.update_idletasks()

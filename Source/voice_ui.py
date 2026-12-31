@@ -91,7 +91,7 @@ class Voices:
     try:bank.update(vid,name)
     except Exception:self.msg.set('PC에 저장하지 못했습니다.');return
     self.editor.v['voice_id'].set(vid);self.editor.v['voice_name'].set(name);self.editor.v['enabled'].set(True)
-    self.editor.status.set('음색 선택 · '+name+'   /   적용 후 유료 생성 시 변환합니다.');self.close()
+    self.editor.status.set('음색 선택 · '+name+'   /   ElevenLabs로 만들 때 변환합니다.');self.close()
  def disable(self):
     if self.busy:return
     self.editor.v['voice_id'].set('');self.editor.v['voice_name'].set('');self.editor.status.set('음색 변환 꺼짐');self.close()

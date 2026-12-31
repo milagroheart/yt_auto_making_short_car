@@ -78,7 +78,7 @@ class Archive:
     editor.origin=a['model'];editor.saved_text=a['text']
     if a['model'] in ('4B','8B','14B'):editor.v['model'].set(a['model'])
     if a['language']:editor.v['language'].set(a['language'])
-    editor.replace(self.value());editor.status.set('가사 불러옴 · 수정 후 적용하면 별도 저장됩니다.');self.close()
+    editor.replace(self.value());editor.status.set('가사를 불러왔습니다. 고친 가사는 창을 닫을 때 따로 저장됩니다.');self.close()
  def import_txt(self):
     path=fd.askopenfilename(parent=self.win,filetypes=[('가사','*.txt')])
     if not path:return

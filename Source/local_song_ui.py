@@ -1,84 +1,128 @@
-"""Window that makes a sung song on this PC, plays it and hands it to ElevenLabs only when it is liked.
+"""노래 만들기 창. 곡 설정, 가사와 목소리, 추가 요청, 만들기와 듣기, 이퀄라이저, ElevenLabs로 넘기기를 한 곳에서 합니다.
 
-The words and the voice are only shown here. They are chosen in the window of song_ui.py.
-장르, BPM, 길이와 배경음악의 소리는 이 창에서 정합니다. 장르, BPM, 길이는 노래에만 쓰고 메인 화면의 영상 설정은 바꾸지 않습니다."""
+왼쪽은 무엇을 만들지 정하는 곳(01~03), 오른쪽은 만들고 듣는 곳(04, 05)입니다. 가사와 목소리 칸은 song_ui.py에 있습니다.
+장르, BPM, 길이는 노래에만 쓰고 메인 화면의 영상 설정은 바꾸지 않습니다."""
 import tkinter as tk
 from tkinter import ttk,simpledialog,messagebox as mb
 import queue,tempfile,threading,time
 from pathlib import Path
-import ai_voices,equalizer,local_song,soundmeter,sounds
+import ai_voices,equalizer,local_song,phrases,soundmeter,sounds,translate
 from song import FIELDS,background,chop_voice,sound_name,effective,normalize_song
+from eq_ui import Equalizer
 from song_ui import Lyrics
-from translate import korean
 from music import RATE,SHORTEST,LONGEST,APP,DB,MODES,PRESETS,STYLES,decode,vault
 from engine import new_label
 from tracks import MUSIC,seconds,clock
 from library_ui import center,discard,Library
-from main_ui import Sorter
+from main_ui import Sorter,Choice,small
 from mix_voice import soundtrack
 BG='#101317';P='#1b2027';T='#f3f5f7';M='#b5c0cd';A='#a6f4a1';B='#303946'
 F=('맑은 고딕',11)
 
 class LocalSong:
  def __init__(self,app,note=''):
-    self.app=app;self.busy='';self.stop=threading.Event();self.q=queue.Queue();self.rows={};self.temp=None;self.end=None;self.started=0
-    self.win=w=tk.Toplevel(app.r);w.title('BeatCut   /   노래 만들기 · 듣기');w.transient(app.r);w.configure(bg=BG,padx=16,pady=12)
+    self.app=app;self.busy='';self.built=False;self.stop=threading.Event();self.q=queue.Queue();self.rows={};self.temp=None;self.end=None;self.started=0
+    self.win=w=tk.Toplevel(app.r);w.title('BeatCut   /   노래 만들기');w.transient(app.r);w.configure(bg=BG,padx=12,pady=10)
+    self.status=tk.StringVar(w,value=note);self.clock=tk.StringVar(w)
     self.v=v={k:tk.StringVar(w,value=app.vocals[k]) for k in ('hand',)}
-    def row():
-        p=tk.Frame(w,bg=BG);p.pack(fill='x',pady=4);return p
-    def label(p,s,col=M):tk.Label(p,text=s,font=F,bg=BG,fg=col).pack(side='left',padx=4)
-    def choice(p,k,name,width):
-        label(p,name);ttk.Combobox(p,font=F,textvariable=v[k],values=FIELDS[k],state='readonly',width=width).pack(side='left',padx=3)
-    def button(p,text,cmd,hi=False):
-        b=tk.Button(p,text=text,command=cmd,font=F,bg=A if hi else B,fg=BG if hi else T,bd=0,padx=10,pady=5);b.pack(side='left',padx=3);return b
-    bar=row();label(bar,'01   이 PC에서 노래 만들기 (무료)',A)
-    # 만들 노래의 장르, BPM, 길이. 처음에는 메인 화면의 값이고, 여기서 바꾸면 프로젝트에 따로 기억합니다 (app.song_set)
-    self.set={k:tk.StringVar(w,value=str(x)) for k,x in (app.song_set or self.main()).items()}
-    bar=row();label(bar,'장르');box=ttk.Combobox(bar,font=F,textvariable=self.set['style'],values=STYLES,state='readonly',width=24);box.pack(side='left',padx=3)
-    box.bind('<<ComboboxSelected>>',lambda e:self.set['bpm'].set(PRESETS[self.set['style'].get()][0]))   # 메인 화면처럼 장르에 맞는 BPM을 넣습니다
-    for k,name,unit in (('bpm','BPM','(70~200)'),('duration','길이',f'초 ({SHORTEST}~{LONGEST})')):
-        label(bar,name);tk.Entry(bar,textvariable=self.set[k],font=F,width=5,justify='center',bg=B,fg=T,insertbackground=T,bd=0).pack(side='left',ipady=5,padx=3);label(bar,unit)
-    button(bar,'메인 화면과 같게',self.same)
-    self.differ=tk.StringVar();tk.Label(row(),textvariable=self.differ,font=F,bg=BG,fg=M).pack(side='left',padx=4)
-    if background(app.vocals):
-        # 배경음악의 소리. 메인 화면의 값과 같은 변수라서 어느 쪽에서 바꿔도 함께 바뀝니다
-        bar=row();self.sounds={}
-        for k,name,width in (('mood','분위기',11),('chop','넣을 소리',13),('melody','노래 방식',17),('enter','소리 시작',9)):
-            label(bar,name);box=self.sounds[k]=ttk.Combobox(bar,font=F,textvariable=getattr(app,k),values=FIELDS[k],state='readonly',width=width);box.pack(side='left',padx=3);box.bind('<<ComboboxSelected>>',lambda e:self.show())
-        self.remix=button(bar,'다시 섞기',lambda:(app.mix_sound(),self.show()))
-    self.singer=tk.StringVar();bar=row();tk.Label(bar,textvariable=self.singer,font=F,bg=BG,fg=T).pack(side='left',padx=4)
-    if not background(app.vocals):tk.Button(bar,text='가사 · 보컬 고치기',command=self.edit,font=F,bg=B,fg=T,bd=0,padx=10,pady=5).pack(side='right',padx=3)
-    # 저장한 목소리 고르기. 가사 없는 배경음악에서만 씁니다.
-    self.voice=tk.StringVar();self.voices={}
-    if background(app.vocals):
-        bar=row();label(bar,'쓸 목소리');self.voice_box=ttk.Combobox(bar,font=F,textvariable=self.voice,state='readonly',width=26);self.voice_box.pack(side='left',padx=3)
-        self.voice_box.bind('<<ComboboxSelected>>',lambda e:self.pick_voice());self.voice_hear=button(bar,'▶ 목소리 듣기',self.play_voice);button(bar,'이름 바꾸기',self.rename_voice);button(bar,'목소리 삭제',self.delete_voice)
-    self.text=tk.Text(w,height=5 if background(app.vocals) else 7,width=70,wrap='word',font=('맑은 고딕',12),bg=BG,fg=M,state='disabled',cursor='arrow',takefocus=0,padx=10,pady=6)   # only shows the words
-    self.text.pack(fill='both',expand=True)
-    bar=row();self.create=button(bar,'',self.make,True);button(bar,'중지',self.halt)
-    self.clock=tk.StringVar();tk.Label(bar,textvariable=self.clock,bg=BG,fg=A,font=F).pack(side='right')
-    bar=row();label(bar,'02   들어 보고 고르기',A)
-    self.heard=tk.StringVar();tk.Label(bar,textvariable=self.heard,bg=BG,fg=A,font=('맑은 고딕',13,'bold')).pack(side='right')   # 재생 중인 시간
-    # 재생 위치 막대. 누르거나 끌어서 듣고 싶은 곳으로 옮깁니다
-    self.seeker=soundmeter.Seeker(w,lambda at,all:self.heard.set(f'재생 중  {clock(at)} / {clock(all)}'),lambda:(self.quiet(),self.status.set('재생 위치를 옮기지 못했습니다. 다시 들어 주세요.')),lambda left:setattr(self,'end',time.monotonic()+left+.3));self.seeker.pack(fill='x')
     sty=ttk.Style(w);sty.configure('Compare.Treeview',font=F,rowheight=28);sty.configure('Compare.Treeview.Heading',font=F)
-    self.table=t=ttk.Treeview(w,style='Compare.Treeview',columns=('when','kind','length','style','words'),show='headings',height=6,selectmode='browse')
-    for k,text,size in (('when','만든 때',120),('kind','종류',110),('length','길이',70),('style','장르',180),('words','가사',310)):t.heading(k,text=text);t.column(k,width=size,anchor='e' if k=='length' else 'w')
+    foot=tk.Frame(w,bg=BG);foot.pack(side='bottom',fill='x',pady=(8,0));small(foot,'닫기',self.close,size=12).pack(side='right')
+    tk.Label(foot,textvariable=self.status,anchor='w',justify='left',bg=BG,fg=A,font=F,wraplength=1200).pack(side='left',fill='x',expand=True)
+    sides=[tk.Frame(w,bg=BG) for _ in range(2)];sides[0].pack(side='left',fill='both',expand=True,padx=(0,10));sides[1].pack(side='left',fill='both',expand=True)
+    def card(side,title,grow=False):
+        """제목이 있는 묶음 한 칸."""
+        p=tk.Frame(sides[side],bg=P,padx=12,pady=8);p.pack(fill='both' if grow else 'x',expand=grow,pady=(0,8));tk.Label(p,text=title,font=('맑은 고딕',12,'bold'),bg=P,fg=A,anchor='w').pack(fill='x',pady=(0,3));return p
+    def row(p):
+        a=tk.Frame(p,bg=P);a.pack(fill='x',pady=3);return a
+    def label(p,s,col=M):tk.Label(p,text=s,font=F,bg=P,fg=col).pack(side='left',padx=4)
+    def button(p,text,cmd,hi=False):
+        b=tk.Button(p,text=text,command=cmd,font=F,bg=A if hi else B,fg=BG if hi else T,bd=0,padx=10,pady=5,cursor='hand2');b.pack(side='left',padx=3);return b
+
+    # ---- 01 곡 설정. 장르, BPM, 길이는 처음에는 메인 화면의 값이고, 여기서 바꾸면 프로젝트에 따로 기억합니다 (app.song_set)
+    p=card(0,'01   곡 설정');bar=row(p);label(bar,'종류')
+    self.kind=Choice(bar,app.kind,[(x,x) for x in FIELDS['kind']],size=11);self.kind.pack(side='left',padx=3)
+    for x,b in self.kind.items.items():b.config(command=lambda x=x:self.pick_kind(x))
+    button(bar,'메인 화면과 같게',self.same).pack_configure(side='right')
+    self.set={k:tk.StringVar(w,value=str(x)) for k,x in (app.song_set or self.main()).items()}
+    bar=row(p);label(bar,'장르');box=ttk.Combobox(bar,font=F,textvariable=self.set['style'],values=STYLES,state='readonly',width=21);box.pack(side='left',padx=3)
+    box.bind('<<ComboboxSelected>>',lambda e:self.set['bpm'].set(PRESETS[self.set['style'].get()][0]))   # 메인 화면처럼 장르에 맞는 BPM을 넣습니다
+    for k,name,unit in (('bpm','BPM','70~200'),('duration','길이',f'초 ({SHORTEST}~{LONGEST})')):
+        label(bar,name);tk.Entry(bar,textvariable=self.set[k],font=F,width=5,justify='center',bg=BG,fg=T,insertbackground=T,bd=0).pack(side='left',ipady=5,padx=3);label(bar,unit)
+    self.differ=tk.StringVar(w);tk.Label(p,textvariable=self.differ,font=F,bg=P,fg=M,anchor='w',justify='left',wraplength=640).pack(fill='x',padx=4)
+
+    # ---- 02 가사와 목소리, 또는 배경음악의 소리. 종류에 따라 하나만 보입니다 (show_kind)
+    self.middle=tk.Frame(sides[0],bg=P,padx=12,pady=8);self.middle.pack(fill='both',expand=True,pady=(0,8));self.middle.columnconfigure(0,weight=1);self.middle.rowconfigure(1,weight=1)
+    self.head=tk.StringVar(w);tk.Label(self.middle,textvariable=self.head,font=('맑은 고딕',12,'bold'),bg=P,fg=A,anchor='w').grid(row=0,column=0,sticky='ew',pady=(0,3))
+    self.sung,self.plain=[tk.Frame(self.middle,bg=P) for _ in range(2)]
+    self.words=Lyrics(self,self.sung)
+    # 배경음악의 소리. 메인 화면의 값과 같은 변수라서 어느 쪽에서 바꿔도 함께 바뀝니다
+    self.sounds={}
+    for part in ((('mood','분위기',11),('chop','넣을 소리',14)),(('melody','노래 방식',17),('enter','소리 시작',9))):
+        bar=row(self.plain)
+        for k,name,width in part:
+            label(bar,name);box=self.sounds[k]=ttk.Combobox(bar,font=F,textvariable=getattr(app,k),values=FIELDS[k],state='readonly',width=width);box.pack(side='left',padx=3);box.bind('<<ComboboxSelected>>',lambda e:self.show())
+        if part[0][0]=='mood':self.remix=button(bar,'다시 섞기',lambda:(app.mix_sound(),self.show()))
+    # 저장한 목소리 고르기. 가사 없는 배경음악에서만 씁니다.
+    self.voice=tk.StringVar(w);self.voices={};bar=row(self.plain);label(bar,'쓸 목소리')
+    self.voice_box=ttk.Combobox(bar,font=F,textvariable=self.voice,state='readonly',width=22);self.voice_box.pack(side='left',padx=3);self.voice_box.bind('<<ComboboxSelected>>',lambda e:self.pick_voice())
+    self.voice_hear=button(bar,'▶ 목소리 듣기',self.play_voice);button(bar,'이름 바꾸기',self.rename_voice);button(bar,'삭제',self.delete_voice)
+    self.singer=tk.StringVar(w);tk.Label(self.plain,textvariable=self.singer,font=F,bg=P,fg=T,anchor='nw',justify='left',wraplength=640).pack(fill='x',padx=4,pady=6)
+
+    # ---- 03 추가 요청. 메인 화면의 설정 창에 있던 것을 옮겼습니다. 값은 전과 같은 app.extra와 app.extra_en입니다
+    p=card(0,'03   추가 요청');bar=row(p);label(bar,'예: 피아노를 넣어 줘. 비워 두어도 됩니다 (최대 400자)')
+    def field(x):tk.Entry(p,textvariable=x,font=F,bg=BG,fg=T,insertbackground=T,bd=0).pack(fill='x',ipady=5,padx=4,pady=2)
+    phrases.Examples(app,bar,w)   # 영어 문구 설명서
+    field(app.extra);self.english=translate.Panel(app,p,row(p),field)
+
+    # ---- 04 만들기, 듣기, 고르기
+    p=card(1,'04   만들고 들어 보기 (무료)',True);bar=row(p);self.create=button(bar,'',self.make,True);button(bar,'중지',self.halt)
+    tk.Label(bar,textvariable=self.clock,bg=P,fg=A,font=F).pack(side='right')
+    self.heard=tk.StringVar(w)
+    # 재생 위치 막대. 누르거나 끌어서 듣고 싶은 곳으로 옮깁니다
+    self.seeker=soundmeter.Seeker(p,lambda at,all:self.heard.set(f'재생 중  {clock(at)} / {clock(all)}'),lambda:(self.quiet(),self.status.set('재생 위치를 옮기지 못했습니다. 다시 들어 주세요.')),lambda left:setattr(self,'end',time.monotonic()+left+.3));self.seeker.pack(fill='x')
+    self.table=t=ttk.Treeview(p,style='Compare.Treeview',columns=('when','kind','length','style','words'),show='headings',height=9,selectmode='browse')
+    for k,text,size in (('when','만든 때',105),('kind','종류',95),('length','길이',55),('style','장르',165),('words','가사',240)):t.heading(k,text=text);t.column(k,width=size,anchor='e' if k=='length' else 'w')
     self.sorter=Sorter(t,dict(when=lambda i:self.rows[i][2].stat().st_mtime if self.rows[i][2].is_file() else 0,length=lambda i:self.length(i) or 0))   # 화면에는 연도가 없어 파일 시각으로 비교
-    t.pack(fill='x');t.bind('<Double-1>',lambda e:self.play());t.bind('<Delete>',lambda e:self.delete())
-    bar=row();self.hear=button(bar,'▶ 듣기',self.play);button(bar,'영상에 쓰기',self.use,True);button(bar,'삭제',self.delete)
-    if background(app.vocals):button(bar,'목소리 저장',self.save_voice)   # 다음 노래에서 다시 쓰기
-    label(bar,'고른 노래를 추가 비용 없이 그대로 씁니다.')
-    label(row(),'03   마음에 드는 노래를 ElevenLabs로 넘기기 (유료)',A)
-    bar=row();choice(bar,'hand','넘길 내용',18);button(bar,'ElevenLabs로 넘기기',self.hand,True);button(bar,'닫기',self.close)
+    t.pack(fill='both',expand=True,pady=3);t.bind('<Double-1>',lambda e:self.play());t.bind('<Delete>',lambda e:self.delete())
+    bar=row(p);self.hear=button(bar,'▶ 듣기',self.play);button(bar,'영상에 쓰기',self.use,True);button(bar,'삭제',self.delete);button(bar,'목소리 저장',self.save_voice)   # 목소리 저장: 다음 노래에서 다시 쓰기
+    tk.Label(bar,textvariable=self.heard,bg=P,fg=A,font=('맑은 고딕',12,'bold')).pack(side='right')   # 재생 중인 시간
+    # 이퀄라이저 창. 고른 노래를 들으면서 조절합니다. 설정은 메인 화면, 편집 창과 같은 app.eq입니다
+    bar=row(p);button(bar,'EQ 설정',self.equalize);tk.Label(bar,textvariable=app.eq_label,font=F,bg=P,fg=A).pack(side='left',padx=4);label(bar,'듣기와 완성 영상에 함께 적용됩니다.')
+    # 느리게 (Slowed): 고른 노래를 음과 함께 늦춘 새 노래를 목록에 더합니다 (local_song.slowed)
+    bar=row(p);self.slow=tk.StringVar(w,value='75%');button(bar,'느리게 (Slowed)',self.slower);label(bar,'원래 빠르기의')
+    ttk.Combobox(bar,font=F,textvariable=self.slow,values=local_song.SLOW,state='readonly',width=5).pack(side='left',padx=3)
+    self.slow_note=tk.StringVar(w);tk.Label(p,textvariable=self.slow_note,font=F,bg=P,fg=M,anchor='w').pack(fill='x',padx=4)
+    self.slow.trace_add('write',self.tell_slow);t.bind('<<TreeviewSelect>>',self.tell_slow)
+
+    # ---- 05 ElevenLabs
+    p=card(1,'05   마음에 드는 노래를 ElevenLabs로 넘기기 (유료)');bar=row(p);label(bar,'넘길 내용')
+    ttk.Combobox(bar,font=F,textvariable=v['hand'],values=FIELDS['hand'],state='readonly',width=18).pack(side='left',padx=3);button(bar,'ElevenLabs로 넘기기',self.hand,True)
     # What the chosen way sends, what comes back and what it costs.
-    about={FIELDS['hand'][0]:'보내는 것: 들은 노래 파일, 가사, 장르 · BPM · 목소리\n결과: 들은 노래의 분위기와 흐름을 참고한 비슷한 느낌의 새 노래  ·  크레딧 약 2배 (업로드 + 생성)',
-        FIELDS['hand'][1]:'보내는 것: 가사(배경음악이면 넣을 소리와 분위기), 장르 · BPM · 목소리 (들은 노래 파일은 보내지 않음)\n결과: 가사만 같고 멜로디와 반주는 다른 새 노래  ·  크레딧 1회분 (생성)'}
-    self.about=tk.StringVar();tk.Label(row(),textvariable=self.about,font=F,bg=BG,fg=M,justify='left').pack(side='left',padx=4)
+    about={FIELDS['hand'][0]:'보내는 것: 들은 노래 파일, 가사, 장르 · BPM · 목소리\n결과: 들은 노래의 분위기와 흐름을 참고한 비슷한 느낌의 새 노래\n비용: 크레딧 약 2배 (업로드 + 생성)',
+        FIELDS['hand'][1]:'보내는 것: 가사(배경음악이면 넣을 소리와 분위기), 장르 · BPM · 목소리\n결과: 가사만 같고 멜로디와 반주는 다른 새 노래\n비용: 크레딧 1회분 (들은 노래 파일은 보내지 않음)'}
+    self.about=tk.StringVar(w);tk.Label(p,textvariable=self.about,font=F,bg=P,fg=M,justify='left',anchor='w').pack(fill='x',padx=4)
     tell=lambda *_:self.about.set(about[v['hand'].get()]);v['hand'].trace_add('write',tell);tell()
-    self.status=tk.StringVar(value=note);tk.Label(w,textvariable=self.status,anchor='w',justify='left',bg=BG,fg=A,font=F,wraplength=820).pack(fill='x',pady=4)
+
     for x in self.set.values():x.trace_add('write',self.changed)
-    self.changed();w.protocol('WM_DELETE_WINDOW',self.close);self.fill_voices();self.show();self.ready();self.fill();center(w,app.r);w.grab_set();self.job=w.after(120,self.poll)
+    self.built=True;self.changed();w.protocol('WM_DELETE_WINDOW',self.close);self.fill_voices();self.show_kind();self.ready();self.fill()
+    w.update_idletasks();self.middle.rowconfigure(1,minsize=max(self.sung.winfo_reqheight(),self.plain.winfo_reqheight()))   # 종류를 바꿔도 창 크기가 그대로입니다
+    self.middle.columnconfigure(0,minsize=max(self.sung.winfo_reqwidth(),self.plain.winfo_reqwidth()))
+    center(w,app.r);w.grab_set();self.job=w.after(120,self.poll)
+ def pick_kind(self,x):
+    """보컬 있는 노래와 배경음악을 바꿉니다. 적어 둔 가사는 그대로 남습니다."""
+    self.quiet();self.app.kind.set(x);self.words.store();self.show_kind()
+ def show_kind(self):
+    alone=background(self.app.vocals);self.head.set('02   배경음악의 소리' if alone else '02   가사 · 목소리')
+    (self.sung if alone else self.plain).grid_remove();(self.plain if alone else self.sung).grid(row=1,column=0,sticky='nsew');self.show()
+ def equalize(self):
+    """이퀄라이저 창을 엽니다. 그 창의 듣기는 목록에서 고른 노래를 틉니다."""
+    self.quiet()
+    def source():
+        pick=self.table.selection()
+        if not pick:return '들으면서 조절하려면 먼저 노래를 만드세요. 설정은 지금도 저장됩니다.'
+        _,o,path=self.rows[pick[0]];length=self.length(pick[0]) or o['duration'];volume=self.app.vol.get()/100
+        return lambda:decode(path,length),lambda x,eq:equalizer.apply(x,eq)*volume,0
+    return Equalizer(self.win,self.app,source,self.app.set_eq)
  def main(self):return {k:self.app.var[k].get() for k in ('style','bpm','duration')}
  def asking(self):return {k:x.get().strip() for k,x in self.set.items()}
  def same(self):
@@ -90,33 +134,20 @@ class LocalSong:
     if now==main:self.app.song_set={}
     elif good:self.app.song_set=good
     self.differ.set('메인 화면의 영상과 같은 설정입니다. 여기서 바꿔도 영상 설정은 바뀌지 않습니다.' if now==main else f"노래에만 쓰는 설정입니다. 메인 화면의 영상은 {main['style']}  ·  {main['bpm']} BPM  ·  {main['duration']}초 그대로입니다.")
-    if hasattr(self,'status'):self.show()   # 넣을 소리가 장르를 따르면 이름도 바뀝니다
+    if self.built:self.show()   # 넣을 소리가 장르를 따르면 이름도 바뀝니다
  def ready(self):
     """The first press installs the AI, later ones make songs."""
     self.create.config(text='노래 만들기' if local_song.installed() else f'로컬 노래 AI 설치 ({local_song.need()/1e9:.1f}GB)')
  def show(self):
-    """Show the words and the voice that were chosen in the lyrics window."""
-    s=self.app.vocals;extra=self.app.request()
-    if korean(extra):extra+='\n(한국어 그대로 씁니다. 설정 · API 키에서 영어로 번역하면 더 잘 반영됩니다.)'
-    if background(s):
-        o=dict(song=s,style=self.set['style'].get());voice=ai_voices.get(s['ai_voice'])
-        self.sounds['chop'].config(state='disabled' if voice else 'readonly');self.remix.config(state='normal' if s['chop']==sounds.NEW and not voice else 'disabled')   # 저장한 목소리를 쓰면 소리 종류는 그 목소리를 따릅니다
-        if voice:o=ai_voices.apply(o,voice)   # 저장한 목소리가 넣을 소리보다 먼저입니다
-        who=chop_voice(o);self.singer.set('배경음악만  ·  가사 없음  ·  넣을 소리 '+sound_name(o)+('  ·  '+s['melody']+'  ·  소리 시작 '+s['enter'] if who else '')+'  ·  분위기 '+s['mood'])
-        words='장르, BPM, 길이, 분위기에 어울리는 배경음악을 만듭니다.\n추가 요청: '+(extra or '없음 (메인 화면의 설정 · API 키에서 적을 수 있습니다)')+(f"\n\n저장한 목소리 '{voice['name']}'의 음색을 참고합니다. 음색은 비슷해지지만 똑같지는 않습니다." if voice else '\n\n가사 있는 노래로 바꾸려면 메인 화면의 종류에서 고르세요.')
-    else:words=s['lyrics'] or '아직 가사가 없습니다. 오른쪽 위의 가사 · 보컬 고치기에서 적거나 Qwen으로 만드세요.'
-    if not background(s) and extra:words='추가 요청: '+extra+'\n\n'+words   # the request goes to the local AI as well
-    if not background(s):self.singer.set('  ·  '.join((s['voice'],s['sing'],s['language'],s['start']))+(f"  ·  음색 변환 {s['voice_name']} (ElevenLabs로 넘길 때만)" if s['voice_id'] else ''))
-    self.text.config(state='normal');self.text.delete('1.0','end');self.text.insert('1.0',words);self.text.config(state='disabled')
- def edit(self):
-    """Open the lyrics window above this one and show the new choices when it closes."""
-    if self.busy:self.status.set('노래를 만드는 동안에는 고칠 수 없습니다.');return
-    self.quiet();self.keep();d=Lyrics(self.app,self.asking());d.v['enabled'].set(True)
-    d.win.bind('<Destroy>',lambda e:self.win.after(20,self.back) if e.widget is d.win and self.win.winfo_exists() else None);return d
- def back(self):
-    if self.win.winfo_exists():self.show();self.win.grab_set();self.win.lift()
+    """배경음악 칸의 안내와 단추를 지금 설정에 맞춥니다."""
+    s=self.app.vocals;o=dict(song=s,style=self.set['style'].get());voice=ai_voices.get(s['ai_voice'])
+    self.sounds['chop'].config(state='disabled' if voice else 'readonly');self.remix.config(state='normal' if s['chop']==sounds.NEW and not voice else 'disabled')   # 저장한 목소리를 쓰면 소리 종류는 그 목소리를 따릅니다
+    if voice:o=ai_voices.apply(o,voice)   # 저장한 목소리가 넣을 소리보다 먼저입니다
+    who=chop_voice(o);text='가사 없는 배경음악  ·  넣을 소리 '+sound_name(o)+('  ·  '+s['melody']+'  ·  소리 시작 '+s['enter'] if who else '')+'  ·  분위기 '+s['mood']
+    if voice:text+=f"\n저장한 목소리 '{voice['name']}'의 음색을 참고합니다. 비슷해지지만 똑같지는 않습니다."
+    self.singer.set(text)
  def keep(self):
-    self.app.vocals=normalize_song(dict(self.app.vocals,**{k:v.get() for k,v in self.v.items()}))
+    self.words.store();self.app.vocals=normalize_song(dict(self.app.vocals,**{k:v.get() for k,v in self.v.items()}))
  def order(self):
     """Settings of the new song, or None after showing what is wrong."""
     a=self.app
@@ -136,21 +167,22 @@ class LocalSong:
     threading.Thread(target=work,daemon=True).start()
  def make(self):
     if self.busy:return
+    if self.words.busy:self.status.set('가사 창작이 끝난 뒤 다시 누르세요.');return
     self.keep()
     if not local_song.installed():
         if mb.askyesno('로컬 노래 AI 설치',f'ACE-Step 1.5(MIT 라이선스)를 한 번만 내려받습니다.\n모델은 huggingface.co, 실행 파일은 제작자 사이트 serveurperso.com에서 받습니다.\n{local_song.need()/1e9:.1f}GB이며 아래 폴더에 저장합니다. 계속할까요?\n{local_song.HOME}',parent=self.win):self.run('install',local_song.install)
         return
     now=effective(self.app.vocals)
     if background(now):pass   # music alone needs no lyrics
-    elif not now['lyrics'].strip():self.status.set('가사 · 보컬 고치기에서 먼저 가사를 정하세요.');return
-    elif now['enabled'] and now['arrangement']!='새 노래':self.status.set('가사 · 보컬에서 기존 반주에 합치는 방식을 골랐습니다. 여기서 만들려면 제작 방식을 새 노래로 바꾸세요.');return
+    elif not now['lyrics'].strip():self.status.set('먼저 왼쪽 02에 가사를 적거나 가사 창작을 누르세요.');return
+    elif now['enabled'] and now['arrangement']!='새 노래':self.status.set('기존 반주에 합치는 방식을 골랐습니다. 여기서 만들려면 반주 / 보컬 설정에서 제작 방식을 새 노래로 바꾸세요.');return
     o=self.order()
     if not o:return
     self.run('make',lambda say,check:local_song.make(o,MUSIC,new_label(),say,check))
  def hand(self):
     """Send the chosen song. Its own lyrics and settings go with it, not what was typed later."""
     got=self.chosen()
-    if self.busy or not got:return
+    if self.busy or self.words.busy or not got:return
     if not vault().exists() and not DB.is_file():self.status.set('ElevenLabs API 키가 없습니다. 메인 화면의 설정 · API 키에서 먼저 저장하세요.');return
     song,o,_=got;self.keep();now=self.app.vocals
     o=dict(o,loop=self.app.var['loop'].get(),song=effective(dict(o['song'],voice_id=now['voice_id'],voice_name=now['voice_name'],leadvol=now['leadvol'],backvol=now['backvol'],offset=now['offset'])))
@@ -159,16 +191,26 @@ class LocalSong:
         o['guide']=str(song)
     if not self.app.paid_check(o,self.win):return
     self.run('hand',lambda say,check:(say('ElevenLabs가 노래를 만드는 중 (1~3분)'),soundtrack(MUSIC/f'{song.stem}_{time.strftime("%H%M%S")}_ElevenLabs.mp3',o))[1])
+ def tell_slow(self,*_):
+    """고른 노래를 늦추면 몇 BPM이 되는지 단추 옆에 보여 줍니다."""
+    pick=self.table.selection();o=self.rows[pick[0]][1] if pick and pick[0] in self.rows else None
+    self.slow_note.set('' if not o else f"이미 늦춘 노래입니다  ·  {o['bpm']} BPM" if o.get('slowed') else f"{o['bpm']} → {local_song.slow_bpm(o,self.slow.get())} BPM  ·  음도 함께 낮아집니다. 원래 노래는 그대로 둡니다.")
+ def slower(self):
+    """고른 노래의 느린 판을 만듭니다. 무료이고 몇 초면 끝납니다."""
+    got=self.chosen()
+    if self.busy or not got:return
+    percent=self.slow.get();self.status.set('노래를 늦추는 중…')
+    self.run('slow',lambda say,check:local_song.slowed(got[2],got[1],percent,check))
  def halt(self):
     # A paid request that was sent is charged anyway, so its result is always awaited.
-    if self.busy=='hand':self.status.set('이미 보낸 유료 요청은 취소할 수 없습니다. 끝날 때까지 기다려 주세요.')
+    if self.words.busy:self.words.stop.set();self.status.set('가사 창작을 중지하는 중…')
+    elif self.busy=='hand':self.status.set('이미 보낸 유료 요청은 취소할 수 없습니다. 끝날 때까지 기다려 주세요.')
     elif self.busy:self.stop.set();self.status.set('중지 중…')
     else:self.quiet()
 
  # ---- 저장한 AI 목소리 (ai_voices.py). ElevenLabs의 음색 보관함과는 다릅니다
  def fill_voices(self):
     """목록을 다시 채우고 고른 목소리를 보여 줍니다. 지워진 목소리면 새 목소리로 돌아갑니다."""
-    if not background(self.app.vocals):return
     rows=ai_voices.saved();self.voices={d['name']:d for d in rows};self.voice_box.config(values=[ai_voices.NEW,*self.voices])
     now=next((d['name'] for d in rows if d['id']==self.app.vocals['ai_voice']),'')
     if not now:self.app.vocals['ai_voice']=''
@@ -180,7 +222,7 @@ class LocalSong:
  def own_voice(self):
     d=self.voices.get(self.voice.get())
     if self.busy:self.status.set('작업이 끝난 뒤 다시 누르세요.');return
-    if not d:self.status.set('먼저 쓸 목소리에서 저장한 목소리를 고르세요. 없으면 아래 목록에서 노래를 고르고 목소리 저장을 누르세요.')
+    if not d:self.status.set('먼저 쓸 목소리에서 저장한 목소리를 고르세요. 없으면 오른쪽 목록에서 노래를 고르고 목소리 저장을 누르세요.')
     return d
  def save_voice(self):
     got=self.chosen()
@@ -216,7 +258,7 @@ class LocalSong:
  def fill(self,pick=None):
     self.table.delete(*self.table.get_children());self.rows={}
     for song,o,paid in local_song.takes(MUSIC)[:30]:
-        for path,kind in ((paid,'ElevenLabs'),(song,'로컬 AI')):
+        for path,kind in ((paid,'ElevenLabs'),(song,'느리게 '+o['slowed'] if o.get('slowed') else '로컬 AI')):
             if path and path.is_file():self.rows[self.table.insert('','end',values=(time.strftime('%m-%d %H:%M',time.localtime(path.stat().st_mtime)),kind,'-',o['style'],('배경음악  ·  넣을 소리 '+sound_name(o)+'  ·  분위기 '+o['song']['mood'] if background(o['song']) else ' / '.join(o['song']['lyrics'].split('\n'))[:60])))]=(song,o,path)
     self.measure();self.sorter.again()
     first=next((i for i,r in self.rows.items() if pick and r[2]==Path(pick)),next(iter(self.rows),None))
@@ -269,12 +311,12 @@ class LocalSong:
  def use(self):
     """The song becomes the music file of the video, so nothing is paid again."""
     got=self.chosen()
-    if self.busy or not got:return
+    if self.busy or self.words.busy or not got:return
     self.app.asked[str(got[2])]=got[1]['bpm']   # 박자를 못 찾아 BPM을 물을 때 이 노래의 BPM을 먼저 보여 줍니다
     self.keep();self.app.var['music'].set(str(got[2]));self.app.var['mode'].set(MODES[1]);self.shut()
     self.app.info.set('고른 노래를 음악으로 선택했습니다.')
  def poll(self):
-    self.job=self.win.after(120,self.poll)
+    self.job=self.win.after(120,self.poll);self.words.poll()
     if self.busy:self.clock.set(f'경과 {time.monotonic()-self.started:.0f}초')
     at=soundmeter.spot() if self.end else None
     if at:self.seeker.show(at)
@@ -289,8 +331,10 @@ class LocalSong:
             self.busy='';self.ready()
             if event=='failed':self.status.set(a)
             elif a=='install':self.status.set('설치했습니다. 이제 노래 만들기를 누르세요.')
-            else:self.fill(b);self.status.set('완성했습니다. ▶ 듣기로 들어 보세요.')
+            else:self.fill(b);self.status.set('늦춘 노래를 목록에 넣었습니다. ▶ 듣기로 들어 보세요.' if a=='slow' else '완성했습니다. ▶ 듣기로 들어 보세요.')
  def close(self):
-    if self.busy:self.halt();return
+    if self.busy or self.words.busy:self.halt();return
     self.keep();self.shut()
- def shut(self):self.quiet();self.win.after_cancel(self.job);self.win.destroy()
+ def shut(self):
+    self.words.keep();self.quiet()   # 고친 가사는 가사 보관함에도 남깁니다
+    self.app.kind.trace_remove('write',self.kind.trace);self.win.after_cancel(self.job);self.win.destroy();self.app.mode()

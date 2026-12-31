@@ -37,8 +37,8 @@ AIS=[
  ('YOLOv9-t 번호판','번호판을 찾고, 차가 움직이면 따라갑니다.','타임라인 편집의 번호판 문구',lambda:one(plate.FILE,'약 8MB'),AUTO),
  ('Real-ESRGAN','작거나 흐린 영상을 크고 선명하게 만듭니다.','화질 보정의 AI 업스케일, 영상 변환',lambda:(quality.installed(),bytes_of(quality.HOME),'약 48MB',quality.HOME),'AI 업스케일이나 영상 변환을 쓸 때 설치합니다.'),
  ('RIFE','프레임 사이에 새 그림을 그려 넣어 움직임을 부드럽게 합니다(60fps, 120fps).','영상 변환',lambda:(convert.installed(),bytes_of(convert.HOME),'약 12MB',convert.HOME),'영상 변환에서 프레임을 늘릴 때 설치합니다.'),
- ('ACE-Step 1.5','가사가 있는 노래와 배경음악을 만듭니다.','노래 만들기 · 듣기',lambda:(local_song.installed(),bytes_of(local_song.HOME),gigas(local_song.need()),local_song.HOME),'노래 만들기 · 듣기 창에서 설치합니다.'),
- ('Qwen3 (4B · 8B · 14B)','노래 가사를 쓰고, 한국어로 적은 음악 요청을 영어로 번역합니다.','가사 · 보컬, 추가 요청 번역, AI 자동 완성의 새 노래 가사',qwen,'자동으로 받지 않습니다. 아래 위치에 파일과 실행기가 있어야 합니다.'),
+ ('ACE-Step 1.5','가사가 있는 노래와 배경음악을 만듭니다.','노래 만들기',lambda:(local_song.installed(),bytes_of(local_song.HOME),gigas(local_song.need()),local_song.HOME),'노래 만들기 창에서 설치합니다.'),
+ ('Qwen3 (4B · 8B · 14B)','노래 가사를 쓰고, 한국어로 적은 음악 요청을 영어로 번역합니다.','노래 만들기의 가사 창작과 추가 요청 번역, AI 자동 완성의 새 노래 가사',qwen,'자동으로 받지 않습니다. 아래 위치에 파일과 실행기가 있어야 합니다.'),
  ('Qwen3.5 9B','완성한 영상의 사진을 보고 차 이름을 알아냅니다.','업로드 문구의 차 이름 찾기',lambda:(carname.installed(),bytes_of(carname.HOME),gigas(carname.need()),carname.HOME),'업로드 문구 창의 단추로 설치합니다.'),
 ]
 # (이름, 하는 일, 쓰이는 곳, API 키가 있는지)
