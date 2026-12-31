@@ -57,11 +57,18 @@ class LocalSong:
     self.words=Lyrics(self,self.sung)
     # 배경음악의 소리. 메인 화면의 값과 같은 변수라서 어느 쪽에서 바꿔도 함께 바뀝니다
     self.sounds={}
-    for part in ((('mood','분위기',11),('chop','넣을 소리',14)),(('melody','노래 방식',17),('enter','소리 시작',9))):
+    # 넣을 소리. 메인 화면처럼 먼저 종류를 누르고, 목소리와 동물은 옆에서 하나를 고릅니다
+    bar=row(self.plain);label(bar,'넣을 소리');self.groups=Choice(bar,app.sound,[(g,'없음' if g==sounds.NONE else g) for g in sounds.GROUPS],size=11);self.groups.pack(side='left',padx=3)
+    for g,b in self.groups.items.items():b.config(command=lambda g=g:(app.sound.set(g),self.show()))
+    # 소리 크기는 새로 만들 노래에 부탁하는 값입니다 (song.SIZES). 만든 노래에서는 소리만 따로 줄일 수 없습니다
+    bar=row(self.plain);label(bar,'소리 크기');v['size']=tk.StringVar(w,value=app.vocals['size']);self.size=ttk.Combobox(bar,font=F,textvariable=v['size'],values=FIELDS['size'],state='readonly',width=6);self.size.pack(side='left',padx=3)
+    self.size.bind('<<ComboboxSelected>>',lambda e:(self.keep(),self.show()))
+    self.which=tk.Label(bar,text='고를 소리',font=F,bg=P,fg=M);self.sounds['chop']=ttk.Combobox(bar,font=F,textvariable=app.chop,state='readonly',width=14);self.sounds['chop'].bind('<<ComboboxSelected>>',lambda e:self.show())
+    self.remix=button(bar,'다시 섞기',lambda:(app.mix_sound(),self.show()))
+    for part in ((('melody','노래 방식',17),('enter','소리 시작',9)),(('mood','분위기',11),)):
         bar=row(self.plain)
         for k,name,width in part:
             label(bar,name);box=self.sounds[k]=ttk.Combobox(bar,font=F,textvariable=getattr(app,k),values=FIELDS[k],state='readonly',width=width);box.pack(side='left',padx=3);box.bind('<<ComboboxSelected>>',lambda e:self.show())
-        if part[0][0]=='mood':self.remix=button(bar,'다시 섞기',lambda:(app.mix_sound(),self.show()))
     # 저장한 목소리 고르기. 가사 없는 배경음악에서만 씁니다.
     self.voice=tk.StringVar(w);self.voices={};bar=row(self.plain);label(bar,'쓸 목소리')
     self.voice_box=ttk.Combobox(bar,font=F,textvariable=self.voice,state='readonly',width=22);self.voice_box.pack(side='left',padx=3);self.voice_box.bind('<<ComboboxSelected>>',lambda e:self.pick_voice())
@@ -80,12 +87,15 @@ class LocalSong:
     self.heard=tk.StringVar(w)
     # 재생 위치 막대. 누르거나 끌어서 듣고 싶은 곳으로 옮깁니다
     self.seeker=soundmeter.Seeker(p,lambda at,all:self.heard.set(f'재생 중  {clock(at)} / {clock(all)}'),lambda:(self.quiet(),self.status.set('재생 위치를 옮기지 못했습니다. 다시 들어 주세요.')),lambda left:setattr(self,'end',time.monotonic()+left+.3));self.seeker.pack(fill='x')
-    self.table=t=ttk.Treeview(p,style='Compare.Treeview',columns=('when','kind','length','style','words'),show='headings',height=9,selectmode='browse')
+    self.table=t=ttk.Treeview(p,style='Compare.Treeview',columns=('when','kind','length','style','words'),show='headings',height=7,selectmode='browse')
     for k,text,size in (('when','만든 때',105),('kind','종류',95),('length','길이',55),('style','장르',165),('words','가사',240)):t.heading(k,text=text);t.column(k,width=size,anchor='e' if k=='length' else 'w')
     self.sorter=Sorter(t,dict(when=lambda i:self.rows[i][2].stat().st_mtime if self.rows[i][2].is_file() else 0,length=lambda i:self.length(i) or 0))   # 화면에는 연도가 없어 파일 시각으로 비교
     t.pack(fill='both',expand=True,pady=3);t.bind('<Double-1>',lambda e:self.play());t.bind('<Delete>',lambda e:self.delete())
     bar=row(p);self.hear=button(bar,'▶ 듣기',self.play);button(bar,'영상에 쓰기',self.use,True);button(bar,'삭제',self.delete);button(bar,'목소리 저장',self.save_voice)   # 목소리 저장: 다음 노래에서 다시 쓰기
     tk.Label(bar,textvariable=self.heard,bg=P,fg=A,font=('맑은 고딕',12,'bold')).pack(side='right')   # 재생 중인 시간
+    # 볼륨. 왼쪽 막대는 메인 화면과 같은 듣는 음량(loud)이고 듣는 중에도 바뀝니다. 오른쪽은 완성 영상에 들어가는 음악의 음량(vol)입니다
+    bar=row(p);label(bar,'듣는 볼륨');bar2=tk.Frame(bar,bg=P);bar2.pack(side='right');label(bar2,'영상에 넣을 음량 (%)');box=ttk.Combobox(bar2,font=F,textvariable=app.vol,values=[25,50,75,90,100],state='readonly',width=5);box.pack(side='left',padx=3);box.bind('<<ComboboxSelected>>',lambda e:self.status.set('영상에 넣을 음량을 바꿨습니다. 듣기는 다시 누를 때부터 이 음량으로 들립니다.'))
+    soundmeter.stereo(bar,app.loud,bg=P,width=200).pack(side='left',fill='x',expand=True,padx=4)
     # 이퀄라이저 창. 고른 노래를 들으면서 조절합니다. 설정은 메인 화면, 편집 창과 같은 app.eq입니다
     bar=row(p);button(bar,'EQ 설정',self.equalize);tk.Label(bar,textvariable=app.eq_label,font=F,bg=P,fg=A).pack(side='left',padx=4);label(bar,'듣기와 완성 영상에 함께 적용됩니다.')
     # 느리게 (Slowed): 고른 노래를 음과 함께 늦춘 새 노래를 목록에 더합니다 (local_song.slowed)
@@ -112,7 +122,7 @@ class LocalSong:
     """보컬 있는 노래와 배경음악을 바꿉니다. 적어 둔 가사는 그대로 남습니다."""
     self.quiet();self.app.kind.set(x);self.words.store();self.show_kind()
  def show_kind(self):
-    alone=background(self.app.vocals);self.head.set('02   배경음악의 소리' if alone else '02   가사 · 목소리')
+    alone=background(self.app.vocals);self.head.set('02   배경음악의 소리' if alone else '02   가사 · 목소리      (동물 등 넣을 소리는 종류를 배경음악만으로 바꾸면 나옵니다)')
     (self.sung if alone else self.plain).grid_remove();(self.plain if alone else self.sung).grid(row=1,column=0,sticky='nsew');self.show()
  def equalize(self):
     """이퀄라이저 창을 엽니다. 그 창의 듣기는 목록에서 고른 노래를 틉니다."""
@@ -141,9 +151,14 @@ class LocalSong:
  def show(self):
     """배경음악 칸의 안내와 단추를 지금 설정에 맞춥니다."""
     s=self.app.vocals;o=dict(song=s,style=self.set['style'].get());voice=ai_voices.get(s['ai_voice'])
-    self.sounds['chop'].config(state='disabled' if voice else 'readonly');self.remix.config(state='normal' if s['chop']==sounds.NEW and not voice else 'disabled')   # 저장한 목소리를 쓰면 소리 종류는 그 목소리를 따릅니다
+    group=sounds.group(s['chop']);many=len(sounds.GROUPS[group])>1
+    for part in (self.which,self.sounds['chop'],self.remix):part.pack_forget()
+    if group==sounds.NEW:self.remix.pack(side='left',padx=10)
+    elif many:self.sounds['chop'].config(values=sounds.GROUPS[group]);self.which.pack(side='left',padx=(14,4));self.sounds['chop'].pack(side='left',padx=3)
+    self.sounds['chop'].config(state='disabled' if voice else 'readonly')
+    for b in (self.remix,*self.groups.items.values()):b.config(state='disabled' if voice else 'normal')   # 저장한 목소리를 쓰면 소리 종류는 그 목소리를 따릅니다
     if voice:o=ai_voices.apply(o,voice)   # 저장한 목소리가 넣을 소리보다 먼저입니다
-    who=chop_voice(o);text='가사 없는 배경음악  ·  넣을 소리 '+sound_name(o)+('  ·  '+s['melody']+'  ·  소리 시작 '+s['enter'] if who else '')+'  ·  분위기 '+s['mood']
+    who=chop_voice(o);self.size.config(state='readonly' if who else 'disabled');text='가사 없는 배경음악  ·  넣을 소리 '+sound_name(o)+('  ·  '+s['melody']+'  ·  소리 시작 '+s['enter']+'  ·  소리 크기 '+s['size'] if who else '')+'  ·  분위기 '+s['mood']
     if voice:text+=f"\n저장한 목소리 '{voice['name']}'의 음색을 참고합니다. 비슷해지지만 똑같지는 않습니다."
     self.singer.set(text)
  def keep(self):
@@ -337,4 +352,4 @@ class LocalSong:
     self.keep();self.shut()
  def shut(self):
     self.words.keep();self.quiet()   # 고친 가사는 가사 보관함에도 남깁니다
-    self.app.kind.trace_remove('write',self.kind.trace);self.win.after_cancel(self.job);self.win.destroy();self.app.mode()
+    self.app.kind.trace_remove('write',self.kind.trace);self.app.sound.trace_remove('write',self.groups.trace);self.win.after_cancel(self.job);self.win.destroy();self.app.mode()

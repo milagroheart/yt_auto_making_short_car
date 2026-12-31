@@ -8,7 +8,7 @@ import quality,shared
 from music import PRESETS,HIDE,SHORTEST,LONGEST,FF,RATE
 from tracks import seconds
 import ai_voices,sounds
-from song import FIELDS,VOICE,STYLE,LANG,HOOKS,stages,background,backdrop,chop_voice,effective,entrance,humming,intro,lyric_plan,normalize_song
+from song import FIELDS,VOICE,STYLE,LANG,HOOKS,stages,background,backdrop,chop_voice,effective,entrance,humming,intro,lyric_plan,normalize_song,mixed
 
 HOME=shared.place('bin/acestep',quality.WORK/'acestep','ace-lm*')   # program and models, usable by other projects too
 MARK='_LocalAI'
@@ -110,6 +110,7 @@ def request(o):
         words=(humming if who in HOOKS else stages)(dict(o,song=s),who) if who else '[Instrumental]'
         # Animals and sounds that do not exist are described as an instrument, nobody sings them.
         if who and who not in HOOKS:voice=', '.join(sounds.lead(who,s['recipe'],s['melody']==FIELDS['melody'][0]))+', no human singing'
+        voice=', '.join([voice]+mixed(dict(o,song=s)))   # 넣을 소리의 크기
         lead=entrance(dict(o,song=s),base['duration'])
         if lead:voice+=f", starts with an instrumental intro, the {'voice' if who in HOOKS else 'lead sound'} enters after about {lead/1000:.0f} seconds"
         # The user's own request (the English translation if there is one) stands before the general words.

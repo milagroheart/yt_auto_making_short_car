@@ -22,9 +22,12 @@ FIELDS['mood']=list(MOODS)
 # 배경음악에서 목소리나 다른 소리가 나오기 시작하는 때. 그 전에는 반주만 나옵니다. 가사 있는 노래는 START를 씁니다
 ENTER={'처음부터':0,'3초 후':3,'5초 후':5,'8초 후':8,'12초 후':12,'16초 후':16,'20초 후':20}
 FIELDS['enter']=list(ENTER)
+# 넣을 소리의 크기. AI가 반주와 소리를 한 번에 섞어 만들므로, 만들기 전에 말로 부탁합니다. 보통은 아무 말도 더하지 않습니다
+SIZES={'작게':'lead sound very quiet, low in the mix behind the beat','보통':'','크게':'lead sound very loud, upfront in the mix'}
+FIELDS['size']=list(SIZES)
 HOOKS=sounds.VOICES
 DEFAULT={k:v[0] for k,v in FIELDS.items()}
-DEFAULT.update(enabled=False,lyrics='',topic='',backing='',stem='',leadvol='100',backvol='75',offset='0',origin='직접 입력',voice_id='',voice_name='',recipe='',ai_voice='',enter='5초 후')   # enter: 처음부터 목소리가 나오면 부자연스러워서 반주로 시작합니다.
+DEFAULT.update(enabled=False,lyrics='',topic='',backing='',stem='',leadvol='100',backvol='75',offset='0',origin='직접 입력',voice_id='',voice_name='',recipe='',ai_voice='',enter='5초 후',size='보통')   # enter: 처음부터 목소리가 나오면 부자연스러워서 반주로 시작합니다.
 # recipe: what the new sound is mixed of. ai_voice: 저장한 로컬 AI 목소리의 번호(ai_voices.py)
 def normalize_song(d):
     out=DEFAULT.copy()
@@ -41,6 +44,9 @@ def background(s):return s.get('kind')==FIELDS['kind'][1]
 def effective(s):
     """Settings as they are used. Background music takes no lyrics, no changed voice and no other backing music."""
     s=normalize_song(s);return dict(s,enabled=False,arrangement='새 노래',voice_id='',voice_name='') if background(s) else s
+def mixed(o):
+    """넣을 소리의 크기를 부탁하는 말의 목록. 소리가 없거나 보통이면 비어 있습니다."""
+    text=SIZES[normalize_song(o.get('song'))['size']] if chop_voice(o) else '';return [text] if text else []
 def bare(style):
     """Description of a genre without its voices."""
     return ', '.join(p.strip() for p in style.split(',') if p.strip() and not re.search(r'\b(vocals?|voice)\b',p))
@@ -78,12 +84,13 @@ def chop_plan(o,style,who):
     extra=o.get('extra','').strip()[:400]
     if extra:base.append(extra)
     voice=[f'{name} vocal chops','one short vocal sample sliced and repeated rhythmically','chopped vocal stabs locked to the beat','vocal hook starts immediately']
+    loud=mixed(o)   # 소리 크기
     # 한 구간은 120초까지라서 긴 노래는 같은 구간을 여러 개로 나눕니다.
     lead=entrance(o,o['duration']);size=o['duration']*1000-lead;count=1 if size<=90000 else -(-size//60000);edges=[size*k//count for k in range(count+1)];pieces=list(zip(edges,edges[1:]))
     if lead:voice[-1]='vocal hook enters right after the instrumental intro'
     first=[dict(section_name='Intro',positive_local_styles=['instrumental intro','groove and bass set the mood'],negative_local_styles=['vocals','singing','voice'],duration_ms=lead,lines=[])] if lead else []   # 반주만 나오는 앞부분
     return dict(model_id='music_v1',composition_plan=dict(positive_global_styles=base,negative_global_styles=['full lyrics','verses','storytelling singing','rap'],
-        sections=first+[dict(section_name='Hook',positive_local_styles=voice,negative_local_styles=['long sung sentences'],duration_ms=b-a,lines=list(lines)) for a,b in pieces]),respect_sections_durations=True)
+        sections=first+[dict(section_name='Hook',positive_local_styles=voice+loud,negative_local_styles=['long sung sentences'],duration_ms=b-a,lines=list(lines)) for a,b in pieces]),respect_sections_durations=True)
 # Long wordless phrases. Each line answers the one before, so the tune keeps moving.
 PHRASES=[['(ooooh, ah-ah-aaah)','(na na na, oh-oh-ooooh)','(ooh-ah, na na naaa)','(ah-ah-ah, heeey, oooooh)'],
  ['(oh-oh-oh, eh-eh, ooooh)','(la la la, ah-ah-aaah)','(oh-eh-oh, la la laaa)','(eh-oh, ooooh, ah-aaah)'],
@@ -146,6 +153,7 @@ def melody_plan(o,style,who):
     tune=[lead,'long flowing 8-bar melody','phrases that rise and fall and answer each other','memorable topline, never the same bar twice']
     if short and name:tune=[f'{name} vocals','short vocal hook repeated on the beat','catchy rhythmic pattern with small changes']
     if other:tune=sounds.lead(who,s['recipe'],short)
+    tune=tune+mixed(o)   # 소리 크기
     moves={'Intro':['melody introduced softly over a light beat','atmospheric, building anticipation'],'Build':['rising energy, snare build, melody climbing higher'],
         'Drop':['full beat and deep bass','melody opens up with wide leaps'],'Break':['beat drops away, intimate emotional melody','spacious reverb'],
         'Final Drop':['biggest energy of the song','melody varied and higher than before, with harmony','ending that loops back to the start']}
