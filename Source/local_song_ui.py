@@ -23,7 +23,7 @@ F=('맑은 고딕',11)
 
 class LocalSong:
  def __init__(self,app,note=''):
-    self.app=app;self.busy='';self.built=False;self.stop=threading.Event();self.q=queue.Queue();self.rows={};self.temp=None;self.end=None;self.started=0
+    self.app=app;self.busy='';self.built=False;self.stop=threading.Event();self.q=queue.Queue();self.rows={};self.temp=None;self.end=None;self.on=None;self.started=0
     self.win=w=tk.Toplevel(app.r);w.withdraw();w.title('BeatCut   /   노래 만들기')   # 다 만든 뒤 center가 가운데에 보여 줍니다. 숨기지 않으면 왼쪽 위에 먼저 나타납니다
     w.transient(app.r);w.configure(bg=BG,padx=12,pady=10)
     self.status=tk.StringVar(w,value=note);self.clock=tk.StringVar(w)
@@ -94,7 +94,7 @@ class LocalSong:
     self.table=t=ttk.Treeview(p,style='Compare.Treeview',columns=('when','kind','length','style','words'),show='headings',height=7,selectmode='browse')
     for k,text,size in (('when','만든 때',105),('kind','종류',95),('length','길이',55),('style','장르',150),('words','가사',200)):t.heading(k,text=text);t.column(k,width=size,anchor='e' if k=='length' else 'w')
     self.sorter=Sorter(t,dict(when=lambda i:self.rows[i][2].stat().st_mtime if self.rows[i][2].is_file() else 0,length=lambda i:self.length(i) or 0))   # 화면에는 연도가 없어 파일 시각으로 비교
-    t.pack(fill='both',expand=True,pady=3);t.bind('<Double-1>',lambda e:self.play());t.bind('<Delete>',lambda e:self.delete())
+    t.pack(fill='both',expand=True,pady=3);t.bind('<Double-1>',self.play_row);t.bind('<Triple-1>',lambda e:'break');t.bind('<Delete>',lambda e:self.delete())
     bar=row(p);self.hear=button(bar,'▶ 듣기',self.play);button(bar,'영상에 쓰기',self.use,True);button(bar,'삭제',self.delete);button(bar,'목소리 저장',self.save_voice)   # 목소리 저장: 다음 노래에서 다시 쓰기
     tk.Label(bar,textvariable=self.heard,bg=P,fg=A,font=('맑은 고딕',12,'bold')).pack(side='right')   # 재생 중인 시간
     # 볼륨. 왼쪽 막대는 메인 화면과 같은 듣는 음량(loud)이고 듣는 중에도 바뀝니다. 오른쪽은 완성 영상에 들어가는 음악의 음량(vol)입니다
@@ -138,14 +138,23 @@ class LocalSong:
     alone=background(self.app.vocals);self.head.set('02   배경음악의 소리' if alone else '02   가사 · 목소리      (동물 등 넣을 소리는 종류를 배경음악만으로 바꾸면 나옵니다)')
     (self.sung if alone else self.plain).grid_remove();(self.plain if alone else self.sung).grid(row=1,column=0,sticky='nsew');self.parts.draw();self.show()   # 가사 있는 노래에서는 구간의 소리를 고르지 않습니다
  def equalize(self):
-    """이퀄라이저 창을 엽니다. 그 창의 듣기는 목록에서 고른 노래를 틉니다."""
-    self.quiet()
+    """이퀄라이저 창을 엽니다. 듣던 소리는 끊지 않고 그 창으로 이어 주고, 닫아도 계속 들립니다. 듣던 것이 없으면 그 창의 듣기는 목록에서 고른 노래를 틉니다."""
+    temp=self.temp if self.end and soundmeter.spot() else None
+    if not temp:self.quiet()
+    on=self.on if temp else None
+    def live(left):
+        """이퀄라이저 창이 이어받은 소리의 폴더. 그사이 여기서 멈췄으면 None. left: 남은 초, 0은 확인만, None은 멈추기."""
+        if self.temp is not temp:return None
+        if left is None:self.quiet();return None
+        if left:self.end=time.monotonic()+left+.3
+        return Path(temp.name)
     def source():
+        if on:volume=self.app.vol.get()/100;return lambda:decode(*on),lambda x,eq:equalizer.apply(x,eq)*volume,0   # 듣던 소리
         pick=self.table.selection()
         if not pick:return '들으면서 조절하려면 먼저 노래를 만드세요. 설정은 지금도 저장됩니다.'
         _,o,path=self.rows[pick[0]];length=self.length(pick[0]) or o['duration'];volume=self.app.vol.get()/100
         return lambda:decode(path,length),lambda x,eq:equalizer.apply(x,eq)*volume,0
-    return Equalizer(self.win,self.app,source,self.app.set_eq)
+    return Equalizer(self.win,self.app,source,self.app.set_eq,live=live if temp else None)
  def main(self):return {k:self.app.var[k].get() for k in ('style','bpm','duration')}
  def asking(self):return {k:x.get().strip() for k,x in self.set.items()}
  def same(self):
@@ -339,10 +348,16 @@ class LocalSong:
     if self.temp:soundmeter.stop();self.temp.cleanup();self.temp=None
     self.end=None;self.seeker.show(None);self.heard.set('');self.hear.config(text='▶ 듣기')
     if self.voices:self.voice_hear.config(text='▶ 목소리 듣기')
+ def play_row(self,e):
+    """목록에서 더블클릭한 노래를 처음부터 틉니다. 다른 노래를 듣던 중이면 그 노래를 멈추고 바꿔 틉니다."""
+    i=self.table.identify_row(e.y)
+    if not i or self.table.identify_region(e.x,e.y)!='cell':return   # 제목 줄과 빈 곳은 재생하지 않습니다
+    self.table.selection_set(i);self.quiet();self.play()
  def play(self):
+    """고른 노래를 틀거나 멈춥니다. 새 노래를 만드는 중에도 이미 만든 노래를 들을 수 있습니다."""
     if self.temp:self.quiet();return
     got=self.chosen()
-    if self.busy or not got:return
+    if not got:return
     self.sound(got[2],got[1]['duration'],self.hear,'■ 정지')
  def sound(self,path,length,press,text):
     """파일을 이퀄라이저와 음량을 적용해 틀고, 누른 단추(press)를 정지로 바꿉니다."""
@@ -351,7 +366,7 @@ class LocalSong:
         self.temp=tempfile.TemporaryDirectory(dir=APP,prefix='.preview-',ignore_cleanup_errors=True)
         f=Path(self.temp.name)/'song.wav';soundmeter.play(f,x)
     except Exception as ex:self.quiet();self.status.set(str(ex)[:150]);return
-    press.config(text=text);self.end=time.monotonic()+len(x)/RATE+.3   # 설정한 길이가 아니라 실제 소리의 길이
+    self.on=(path,length);press.config(text=text);self.end=time.monotonic()+len(x)/RATE+.3   # 설정한 길이가 아니라 실제 소리의 길이
  def use(self):
     """The song becomes the music file of the video, so nothing is paid again."""
     got=self.chosen()

@@ -2,7 +2,7 @@
 
 Each song is kept as three files in Exports/music: name_LocalAI.mp3, .lyrics.txt and .song.json (the settings it was made with).
 """
-import hashlib,json,os,random,re,shutil,subprocess as sp,tempfile,threading,time,urllib.request
+import glob,hashlib,json,os,random,re,shutil,subprocess as sp,tempfile,threading,time,urllib.request
 from pathlib import Path
 import quality,shared
 from music import PRESETS,HIDE,SHORTEST,LONGEST,FF,RATE,decode,writeaudio
@@ -251,12 +251,12 @@ def takes(folder):
         song=f.with_name(f.name[:-len('.song.json')]+'.mp3')
         try:
             o=json.loads(f.read_text('utf8'));o['song']=normalize_song({'enter':'처음부터',**o['song']});int(o['bpm']);int(o['duration'])   # 이 설정이 없던 때의 노래는 처음부터 소리가 나옵니다
-            more=paid(song)
+            more=paid(song,o.pop('paid',()))   # 이름을 바꾼 ElevenLabs 노래 (tracks.keep_paid)
             if (song.is_file() or more) and o['style'] in PRESETS:out.append(((song if song.is_file() else f).stat().st_mtime,song,o,more))
         except (OSError,ValueError,KeyError,TypeError):continue
     return [r[1:] for r in sorted(out,key=lambda r:-r[0])]
 
-def paid(song):
+def paid(song,names=()):
     """The newest ElevenLabs version of a local song. A changed voice is saved as _mix.wav."""
-    found=[p for end in ('_ElevenLabs.mp3','_ElevenLabs_mix.wav') for p in song.parent.glob(song.stem+'_*'+end)]
+    found=[p for end in ('_ElevenLabs.mp3','_ElevenLabs_mix.wav') for p in song.parent.glob(glob.escape(song.stem)+'_*'+end)]+[p for p in (song.parent/n for n in names) if p.is_file()]
     return max(found,key=lambda p:p.stat().st_mtime,default=None)

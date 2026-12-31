@@ -1,11 +1,11 @@
 """Window of the ten-band equalizer. The main window and the timeline editor both open it."""
 import queue,threading,time
 import tkinter as tk
-import equalizer
+import equalizer,soundmeter
 from equalizer import BANDS,MOST
 from library_ui import center
 from main_ui import BG,P,T,M,A,B,F,ON,small
-from music import RATE
+from music import RATE,writeaudio
 from sfx_ui import Speaker
 
 class Bands(tk.Canvas):
@@ -52,10 +52,12 @@ class Bands(tk.Canvas):
 class Equalizer:
  """source() is called in the window's thread and returns (load, finish, start) or a message:
  load() gives the sound before the equalizer, finish(sound, eq) the final one, start the second to play from.
- change(eq) stores new settings. back() undoes one step, where there is an undo list."""
- def __init__(self,parent,app,source,change,back=None):
+ change(eq) stores new settings. back() undoes one step, where there is an undo list.
+ live: 부른 창에서 이미 듣던 소리를 끊지 않고 이어받을 때만 줍니다. live(남은 초)는 그 소리의 폴더를,
+ 부른 창이 그사이 멈췄으면 None을 돌려줍니다. live(None)은 멈추라는 뜻입니다."""
+ def __init__(self,parent,app,source,change,back=None,live=None):
   self.parent=parent;self.app=app;self.source=source;self.change=change;self.eq=equalizer.clean(app.eq)
-  self.speaker=Speaker();self.playing=None;self.raw=None;self.job=None
+  self.speaker=Speaker();self.playing=None;self.raw=None;self.job=None;self.live=self.wait=None;self.waiting=self.closing=False   # waiting: 새 소리를 준비하는 중. closing: 창은 닫았고 그 소리만 기다리는 중
   w=self.w=tk.Toplevel(parent);w.title('BeatCut   /   이퀄라이저');w.configure(bg=P,padx=22,pady=16);w.transient(parent);w.resizable(False,False)
   head=tk.Frame(w,bg=P);head.pack(fill='x')
   tk.Label(head,text='주파수별 소리 조절',font=(F,15,'bold'),bg=P,fg=T).pack(side='left')
@@ -71,7 +73,8 @@ class Equalizer:
   small(w,'닫기',self.close,size=13).pack(anchor='e',pady=(6,0))
   if back:w.bind('<Control-z>',lambda e:self.undo(back))
   w.bind('<space>',lambda e:self.toggle());w.bind('<Escape>',lambda e:self.close());w.protocol('WM_DELETE_WINDOW',self.close)
-  self.show();center(w,parent);w.grab_set();w.focus_set()
+  self.show();w.bind('<Destroy>',lambda e:self.forget() if e.widget is w else None);center(w,parent);w.grab_set();w.focus_set()
+  if live:self.join(live)
  def show(self):
   on=self.eq['on'];self.power.config(text='켜짐' if on else '꺼짐',bg=ON if on else B,fg=A if on else M)
   now=equalizer.named(self.eq['gains'])
@@ -90,6 +93,35 @@ class Equalizer:
   if self.playing:self.render()
 
  # ---- listening
+ def forget(self):
+  """창이 없어질 때 남은 예약을 지웁니다. 없어진 창을 부르는 오류를 막습니다."""
+  for n in (self.job,self.wait):
+   if n:self.w.after_cancel(n)
+ def join(self,live):
+  """부른 창에서 듣던 소리를 그대로 이어받습니다. 설정을 바꿀 때만 같은 자리에서 새 소리로 바꿉니다."""
+  at=soundmeter.spot();got=self.source()
+  if not at or isinstance(got,str):return
+  self.live=live;self.load,self.finish,_=got;self.playing=dict(at=0,began=None);self.hear.config(text='■ 정지');self.last(at[1]-at[0])
+ def last(self,left):
+  """소리가 끝나는 때에 단추를 되돌립니다."""
+  if self.job:self.w.after_cancel(self.job)
+  self.job=self.w.after(int(left*1000)+200,self.stop)
+ def swap(self,x):
+  """이어받은 소리를 새 설정의 소리로 바꿉니다. 파일을 먼저 써 두고 바꿔서 거의 끊기지 않습니다."""
+  folder=self.live(0)
+  if folder and soundmeter.spot():
+   try:
+    f=folder/f'eq-{time.perf_counter_ns()}.wav';writeaudio(f,x);at=soundmeter.spot()
+    if at:
+     soundmeter.play(f,None,at[0]);left=at[1]-at[0];self.live(left);self.last(left)
+     for old in folder.glob('*.wav'):   # 지난 소리는 지웁니다. 아직 쓰는 중이면 듣기를 멈출 때 지워집니다
+      if old not in (soundmeter.FILE,soundmeter.PART):
+       try:old.unlink()
+       except OSError:pass
+     if self.closing:self.w.destroy()
+     return
+   except Exception:self.say.set('오디오 출력 장치를 확인하세요.')
+  self.stop()
  def toggle(self):
   if self.playing:self.stop();return
   got=self.source()
@@ -98,31 +130,36 @@ class Equalizer:
   self.playing=dict(at=start,began=None);self.hear.config(text='준비 중');self.render()
  def render(self):
   """Prepare the sound in the background. Only the newest request is played."""
-  now=self.playing;turn=now['turn']=now.get('turn',0)+1;q=queue.Queue();eq=equalizer.clean(self.eq);load,finish,raw=self.load,self.finish,self.raw
+  self.waiting=True;now=self.playing;turn=now['turn']=now.get('turn',0)+1;q=queue.Queue();eq=equalizer.clean(self.eq);load,finish,raw=self.load,self.finish,self.raw
   def work():
    try:x=load() if raw is None else raw;q.put((x,finish(x,eq)))
    except Exception as ex:q.put(str(ex)[:120] or type(ex).__name__)
   def poll():
    if self.playing is not now or now['turn']!=turn:return
-   if q.empty():self.w.after(40,poll);return
+   if q.empty():self.wait=self.w.after(40,poll);return
    got=q.get()
    if isinstance(got,str):self.stop();self.say.set(got);return
    self.raw,x=got;self.start(x)
   threading.Thread(target=work,daemon=True).start();poll()
  def start(self,x):
   """Go on at the same place in the music."""
+  self.waiting=False
+  if self.live:self.swap(x);return
   now=self.playing;at=now['at']+(time.perf_counter()-now['began'] if now['began'] else 0);left=len(x)/RATE-at
   if left<=0:self.stop();return
   try:self.speaker.play(x[int(at*RATE):])
   except Exception:self.stop();self.say.set('오디오 출력 장치를 확인하세요.');return
-  now.update(at=at,began=time.perf_counter());self.hear.config(text='■ 정지')
-  if self.job:self.w.after_cancel(self.job)
-  self.job=self.w.after(int(left*1000)+200,self.stop)
+  now.update(at=at,began=time.perf_counter());self.hear.config(text='■ 정지');self.last(left)
  def stop(self):
   if self.job:self.w.after_cancel(self.job);self.job=None
-  self.playing=None;self.speaker.stop();self.hear.config(text='▶ 듣기')
+  self.playing=None;self.waiting=False;self.speaker.stop();self.hear.config(text='▶ 듣기')
+  if self.live:live,self.live=self.live,None;live(None)
+  if self.closing:self.w.destroy()
  def close(self):
-  self.bands.flush();self.stop();self.w.destroy()
+  self.bands.flush()
+  if not self.live:self.stop();self.w.destroy()
+  elif self.waiting:self.closing=True;self.w.grab_release();self.w.withdraw()   # 방금 바꾼 설정의 소리까지 준비해 넘긴 뒤 없앱니다
+  else:self.w.destroy()   # 이어받은 소리는 창을 닫아도 계속 들립니다
   # The timeline editor keeps its own hold on the mouse and keyboard.
   if self.parent is not self.app.r:self.parent.grab_set()
   self.parent.focus_set()
