@@ -98,6 +98,19 @@ def power(cfg,name):
     """Strength of one effect, 5 to 100. Without its own value it follows the shared one."""
     return cfg.get('powers',{}).get(name,cfg['power'])
 
+KNEE,EXTRA=80,60   # 세기가 80을 넘으면 더 강해지고, 100에서는 예전의 160만큼 강합니다
+def boost(v):
+    """화면의 세기 v를 실제로 그릴 세기로 바꿉니다. 80까지는 그대로이고 100에 가까울수록 빠르게 커집니다."""
+    return v+EXTRA*min(1,max(0,v-KNEE)/(100-KNEE))**2
+
+def strong(cfg,name):
+    """효과를 그릴 때 쓰는 세기, 5~160. 설정 화면에 보이는 값은 power입니다."""
+    return boost(power(cfg,name))
+
+def punch(img,p):
+    """이미 끝까지 바뀐 그림(p가 1을 넘을 때)은 대비와 색을 더 진하게 합니다."""
+    return grade(img,dict(contrast=round(70*(p-1)),rich=round(60*(p-1)))) if p>1.01 else img
+
 def on_beat(names):
     """Effects that show only when a beat falls inside the clip."""
     return [k for k in names if k not in ALWAYS]
@@ -124,7 +137,7 @@ def warp(img,amount):
     """Bulge the centre. The map is built small and enlarged, because it is smooth."""
     h,w=img.shape[:2];x,y=small_grid(w,h);cx,cy=w/2,h/2
     r=((x-cx)**2+(y-cy)**2)/(cx*cx+cy*cy)
-    k=1-amount*.62*np.exp(-r*3.2)
+    k=1-min(1.3,amount)*.62*np.exp(-r*3.2)   # 1.3을 넘으면 가운데가 한 점으로 뭉개집니다
     return remap(img,cx+(x-cx)*k,cy+(y-cy)*k)
 
 @lru_cache(4)
@@ -142,7 +155,7 @@ def remap(img,x,y):
 def hit(img,cfg,beat,dt,t=None):
     """Newer beat effects. Each has its own length. With t they keep going instead of fading."""
     names=cfg['names'];h,w=img.shape[:2];s=min(h,w)
-    def level(name):return power(cfg,name)*.01
+    def level(name):return strong(cfg,name)*.01
     if '카메라 흔들림' in names:
         a=level('카메라 흔들림')*math.exp(-6.5*dt)
         if a>.02:
@@ -181,7 +194,7 @@ def whip(img,cfg,ctx):
     """Slide and smear sideways around a cut. Leaving speeds up, arriving slows down."""
     out,inn=ctx.get('out',0),ctx.get('inn',0);v=max(out,inn)
     if v<=0:return img
-    h,w=img.shape[:2];p=.5+.005*ctx.get('whip_power',power(cfg,'휩 팬'))
+    h,w=img.shape[:2];p=.5+.005*ctx.get('whip_power',strong(cfg,'휩 팬'))
     shift=round(w*.62*v*v)*(-1 if out>=inn else 1);k=max(1,round(w*.42*p*v))
     # Work at half size: the smear hides the detail anyway.
     small=cv.resize(img,(w//2,h//2),interpolation=cv.INTER_AREA)
@@ -195,7 +208,7 @@ def whip(img,cfg,ctx):
 def shade(w,h,amount):
     x,y=small_grid(w,h);r=((x/w*2-1)**2+(y/h*2-1)**2)/2
     m=1-amount*.95*np.clip((r-.16)/.84,0,1)**1.15
-    return cv.merge([cv.resize((m*255).astype(np.uint8),(w,h),interpolation=cv.INTER_CUBIC)]*3)
+    return cv.merge([cv.resize((m.clip(0,1)*255).astype(np.uint8),(w,h),interpolation=cv.INTER_CUBIC)]*3)
 
 @lru_cache(4)
 def noise(w,h):
@@ -264,10 +277,10 @@ def sunset():
 def look(img,cfg,i):
     """Constant colour and texture looks."""
     names=cfg['names'];h,w=img.shape[:2];s=min(h,w)
-    if '그림 느낌' in names:img=paint(img,power(cfg,'그림 느낌')*.01)
-    if '실루엣' in names:img=silhouette(img,power(cfg,'실루엣')*.01)
+    if '그림 느낌' in names:p=strong(cfg,'그림 느낌')*.01;img=punch(paint(img,min(1,p)),p)
+    if '실루엣' in names:p=strong(cfg,'실루엣')*.01;img=punch(silhouette(img,min(1,p)),p)
     if '할레이션' in names:
-        p=power(cfg,'할레이션')*.01
+        p=strong(cfg,'할레이션')*.01
         small=cv.resize(img,(max(1,w//6),max(1,h//6)),interpolation=cv.INTER_AREA)
         light=cv.subtract(cv.cvtColor(small,cv.COLOR_BGR2GRAY),188)
         glow=cv.GaussianBlur(light,(0,0),max(1,s/170))
@@ -275,23 +288,23 @@ def look(img,cfg,i):
         img=cv.addWeighted(img,1,cv.resize(tint,(w,h)),p*1.25,0)
     for name in ('듀오톤 블루·레드','듀오톤 퍼플·옐로'):
         if name in names:
-            p=power(cfg,name)*.01
+            v=strong(cfg,name)*.01;p=min(1,v)
             tone=cv.applyColorMap(cv.cvtColor(img,cv.COLOR_BGR2GRAY),palette(name))
-            img=cv.addWeighted(img,1-p,tone,p,0)
+            img=punch(cv.addWeighted(img,1-p,tone,p,0),v)
     if 'VHS' in names:
-        p=power(cfg,'VHS')*.01
+        p=strong(cfg,'VHS')*.01;q=min(1,p)   # q는 섞는 비율이라 1을 넘지 않습니다
         ycc=cv.cvtColor(cv.resize(img,(max(2,w//3),max(2,h//2)),interpolation=cv.INTER_AREA),cv.COLOR_BGR2YCrCb)
         ycc=cv.resize(ycc,(w,h),interpolation=cv.INTER_LINEAR);k=max(1,round(w*.012*p))
         chroma=cv.blur(ycc,(4*k+1,1));y=cv.cvtColor(img,cv.COLOR_BGR2YCrCb)[:,:,0]
-        soft=cv.addWeighted(y,1-.7*p,ycc[:,:,0],.7*p,4)
+        soft=cv.addWeighted(y,1-.7*q,ycc[:,:,0],.7*q,4)
         img=cv.cvtColor(cv.merge([soft,np.roll(chroma[:,:,1],k,axis=1),np.roll(chroma[:,:,2],-k,axis=1)]),cv.COLOR_YCrCb2BGR)
-        img=cv.addWeighted(img,1-p,cv.multiply(img,scanlines(w,h),scale=1/255),p,0)
+        img=cv.addWeighted(img,1-q,cv.multiply(img,scanlines(w,h),scale=1/255),q,0)
         # A noisy tracking band drifts down the picture.
         t=max(4,h//26);top=(i*max(1,h//170))%(h+t*4)-t;a,b=max(0,top),min(h,top+t)
         if b>a:img[a:b]=add_noise(np.roll(img[a:b],round(w*.02*p),axis=1),i,.8*p)
         img=stamp(add_noise(img,i+5,.16*p),s)
-    if '비네팅' in names:img=cv.multiply(img,shade(w,h,power(cfg,'비네팅')*.01),scale=1/255)
-    if '필름 그레인' in names:img=add_noise(img,i,.0042*power(cfg,'필름 그레인'))
+    if '비네팅' in names:img=cv.multiply(img,shade(w,h,min(1.3,strong(cfg,'비네팅')*.01)),scale=1/255)
+    if '필름 그레인' in names:img=add_noise(img,i,.0042*strong(cfg,'필름 그레인'))
     return img
 
 def stamp(img,s):
@@ -317,13 +330,13 @@ def hold(cfg,k,fps,size=0):
 
 def hold_rate(v):
     """Pictures per second of stop motion at this strength."""
-    return float(np.interp(v,[20,40,60,80,100],[15,12,10,8,6]))
+    return float(np.interp(v,[20,40,60,80,100],[15,12,10,8,4]))   # 100은 6장에서 4장으로 줄여 더 끊깁니다
 
 def ramp(cfg,u):
     """Position in the source part at position u of the clip, both 0 to 1.
     Speed ramp: fast at the start, slow at the end, same source part in the same time."""
     if '속도 램프' in cfg['names']:
-        p=.35+.006*power(cfg,'속도 램프');u=(1-p)*u+p*(1-(1-u)**3)
+        v=strong(cfg,'속도 램프');p=.35+.006*min(100,v);u=(1-p)*u+p*(1-(1-u)**(3+max(0,v-100)*.025))   # 최대에서는 시작이 더 빠릅니다
     if cfg.get('curve','일정')!='일정':u=float(np.interp(u,np.linspace(0,1,1001),travel(tuple(map(tuple,cfg['points'])) if cfg['curve']==CUSTOM else cfg['curve'])))
     return u
 
@@ -362,7 +375,7 @@ def grade(img,color):
 
 def trail(cfg):
     """Motion blur length in seconds."""
-    return .025+.0007*power(cfg,'모션 블러') if '모션 블러' in cfg['names'] else 0
+    return .025+.0007*strong(cfg,'모션 블러') if '모션 블러' in cfg['names'] else 0
 
 def peek(cfg):
     """Seconds after a beat where a still picture shows the effect best."""
@@ -383,7 +396,7 @@ def classic(img,cfg,beat,dt,t=None):
     names=cfg['names'];step=1 if t is not None else beat//cfg['interval']
     if '좌우 반전' in names and step%2:img=cv.flip(img,1)
     # Strength now, or 0 once the effect has faded out.
-    now={k:power(cfg,k)*.01*math.exp(-10*dt) for k in names}
+    now={k:strong(cfg,k)*.01*math.exp(-10*dt) for k in names}
     now={k:v for k,v in now.items() if v>=.025}
     if not now:return img
     h,w=img.shape[:2];s=min(h,w)
@@ -417,7 +430,7 @@ def classic(img,cfg,beat,dt,t=None):
         a=now['네온 컬러']
         img=cv.transform(img,np.array([[1+.3*a,0,.12*a],[0,1-.27*a,0],[.12*a,0,1+.16*a]],np.float32))
     if '흑백 펄스' in now:
-        a=now['흑백 펄스']
+        a=min(1,now['흑백 펄스'])   # 섞는 비율이라 1까지. 최대에서는 더 오래 남습니다
         img=cv.addWeighted(img,1-a,cv.cvtColor(cv.cvtColor(img,cv.COLOR_BGR2GRAY),cv.COLOR_GRAY2BGR),a,0)
     if 'RGB 분리' in now:
         a=now['RGB 분리']
@@ -425,6 +438,6 @@ def classic(img,cfg,beat,dt,t=None):
         pad=cv.copyMakeBorder(img,0,0,k,k,border)
         img=cv.merge([pad[:,:w,0],img[:,:,1],pad[:,2*k:,2]])
     if '반전 플래시' in now:
-        a=now['반전 플래시']
+        a=min(1,now['반전 플래시'])
         img=cv.addWeighted(img,1-a,cv.bitwise_not(img),a,50*a)
     return img

@@ -1,4 +1,5 @@
 import cv2 as cv, numpy as np, math
+import effects   # 조명 세기도 effects.boost로 최대를 키웁니다
 
 def clean(z):
     if not isinstance(z,list):return []
@@ -75,7 +76,7 @@ class Track:
         if seq and dt>=period*.5:dt-=period*.5
         if always:dt=0
         if dt>.34:return img
-        power=(cfg.get('light') or cfg['power'])*.01*math.exp(-max(0,dt-.028)*15)
+        power=effects.boost(cfg.get('light') or cfg['power'])*.01*math.exp(-max(0,dt-.028)*15)
         alternate=any(z['alt'] for z in self.z) and any(not z['alt'] for z in self.z)
         for n,(z,a,b) in enumerate(zip(self.z,self.paths[j],self.paths[min(j+1,len(self.paths)-1)])):
             if a is None:continue
@@ -92,7 +93,7 @@ class Track:
             halo=cv.resize(cv.GaussianBlur(small,(0,0),max(1,min(w,h)/280)),(w,h))
             if z['kind']!='백색 발광':
                 inv=cv.addWeighted(cv.bitwise_not(img),1.18,img,0,38)
-                blended=cv.addWeighted(img,1-power,inv,power,0)
+                mix=min(1,power);blended=cv.addWeighted(img,1-mix,inv,mix,0)
                 img=cv.copyTo(blended,mask,img.copy())
                 glow=cv.addWeighted(mask,.08,halo,.22,0)
             else:glow=cv.addWeighted(mask,.92,halo,.32,0)

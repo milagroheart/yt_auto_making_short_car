@@ -39,7 +39,8 @@ def kaleido(img,a,turn):
     q=np.arctan2(v,u)+turn;q=np.abs((q+part/2)%part-part/2)*1.6+math.pi/2
     # The piece points down in upright pictures and sideways in wide ones, where the car usually is.
     if w>h:q=q-math.pi/2
-    r=r*1.15;out=warps.remap(img,w/2+r*np.cos(q),h/2+r*np.sin(q));mix=min(1,a*2.2)
+    r=r*(1.15+.8*max(0,a-1))   # 최대에서는 무늬가 더 촘촘합니다
+    out=warps.remap(img,w/2+r*np.cos(q),h/2+r*np.sin(q));mix=min(1,a*2.2)
     return out if mix>=1 else cv.addWeighted(img,1-mix,out,mix,0)
 
 def sweep(img,p,a):
@@ -47,7 +48,7 @@ def sweep(img,p,a):
     h,w=img.shape[:2];W,H=max(2,w//4),max(2,h//4);x=np.arange(W,dtype=np.float32)/W;y=np.arange(H,dtype=np.float32)[:,None]/W
     lean=.45;wide=1+lean*H/W;at=-.25+(wide+.5)*(p*p*(3-2*p));d=x+lean*y-at
     band=np.exp(-(d/.11)**2)*.75+np.exp(-(d/.022)**2)*.5
-    band=cv.resize((np.minimum(band,1)*255*a).astype(np.uint8),(w,h),interpolation=cv.INTER_LINEAR);band=cv.merge([band]*3)
+    band=cv.resize((np.minimum(band*a,1)*255).astype(np.uint8),(w,h),interpolation=cv.INTER_LINEAR);band=cv.merge([band]*3)
     lit=cv.multiply(img,band,scale=1.5/255)
     return cv.add(cv.add(img,lit),cv.multiply(band,(.30,.27,.23,0)))
 
@@ -62,7 +63,7 @@ class Echo:
                 at=i-n*.08*fps;near=min(self.rows,key=lambda r:abs(r[0]-at),default=None)
                 if near is None or abs(near[0]-at)>.045*fps:continue
                 old=cv.resize(near[1],(w,h),interpolation=cv.INTER_LINEAR)
-                out=cv.max(out,cv.convertScaleAbs(old,alpha=(.35+.6*power)*.78**(n-1)))
+                out=cv.max(out,cv.convertScaleAbs(old,alpha=min(1,(.35+.6*power)*.78**(n-1))))   # 원래보다 밝아지지 않게
         self.rows.append((i,cv.resize(g,(max(1,w//2),max(1,h//2)),interpolation=cv.INTER_AREA)));return out
 
 def page(img,new,p,power):

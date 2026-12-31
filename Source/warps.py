@@ -114,9 +114,9 @@ def edge(w,h):
 def jump(img,v,power,arriving):
     """v는 컷에서 1이 됩니다. 떠날 때는 장면이 빛줄기로 빨려 들어가고, 도착할 때는 빛줄기에서 나옵니다.
     화질을 지키려고 줄이지 않고 실제 크기로 그리며, 번짐은 가장자리에만 넣습니다."""
-    h,w=img.shape[:2];x,y=grid(w,h);u,q=x-w/2,y-h/2;r=np.sqrt(u*u+q*q)/math.hypot(w/2,h/2);e=v*v*power
+    h,w=img.shape[:2];x,y=grid(w,h);u,q=x-w/2,y-h/2;r=np.sqrt(u*u+q*q)/math.hypot(w/2,h/2);e=v*v*power;near=min(e,1)
     # 가운데를 너무 크게 늘리면 흐려지므로 확대는 최대 1.7배 정도로 둡니다.
-    k=1+e*(-.42 if not arriving else .45)*np.exp(-r*1.1);img=remap(img,w/2+u*k,h/2+q*k,cv.INTER_CUBIC)
+    k=1+near*(-.42 if not arriving else .45)*np.exp(-r*1.1);img=remap(img,w/2+u*k,h/2+q*k,cv.INTER_CUBIC)
     blur=img
     for n in range(6):blur=cv.addWeighted(blur,.5,cv.warpAffine(blur,cv.getRotationMatrix2D((w/2,h/2),0,1+.5*e/2**(n+1)),(w,h),flags=cv.INTER_LINEAR,borderMode=cv.BORDER_REFLECT_101),.5,0)
     out=img+(blur.astype(np.float32)-img)*(edge(w,h)*min(1,v*3))

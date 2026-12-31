@@ -24,7 +24,7 @@ def color(img,p,a):
     e=smooth((p-.15)/.85);x=np.linspace(0,255,256)
     pale=x+a*((40+x*.56)-x);rich=((x/255-.5)*(1+.2*a)+.5)*255
     img=cv.LUT(img,np.rint(pale+(rich-pale)*e).clip(0,255).astype(np.uint8))
-    k=(1-.85*a)+(1+.5*a-(1-.85*a))*e;gray=np.float32([.114,.587,.299])*(1-k)
+    low=max(0,1-.85*a);k=low+(1+.5*a-low)*e;gray=np.float32([.114,.587,.299])*(1-k)
     return cv.transform(img,np.tile(gray,(3,1))+np.eye(3,dtype=np.float32)*k)
 
 @lru_cache(4)
@@ -51,7 +51,7 @@ def scan(img,p,a):
     """A bright bar moves from top to bottom. Below it is the drawing, above it the real picture."""
     if p>=1:return img
     h,w=img.shape[:2];y=(-.06+1.12*smooth(p))*h;edge=max(1.5,h*.004)
-    v=np.arange(h,dtype=np.float32)-y;below=np.clip(v/edge+.5,0,1)[:,None]*a
+    v=np.arange(h,dtype=np.float32)-y;below=np.clip(v/edge+.5,0,1)[:,None]*min(1,a)
     m=np.repeat(below,w,1);m=cv.merge([m]*3);out=img*(1-m)+drawing(img)*m if p>0 or a else img.astype(np.float32)
     # The bar lights up the car just above it.
     wide=h*.05;light=np.where(v<0,np.exp(v/wide),np.exp(-v/(wide*.3)))*.55+np.exp(-(v/(h*.0035))**2)

@@ -36,12 +36,13 @@ def corrected(f,w,h,o,ai):
  return quality.crisp(fit(f,w,h,o['fit'],cv.INTER_CUBIC),ratio,level)
 def motion(g,cfg,beat,dt,o,ctx=None):
      if cfg.get('color'):g=effects.grade(g,cfg['color'])
-     g=reveal.apply(g,cfg,effects.power,ctx or {})
+     g=reveal.apply(g,cfg,effects.strong,ctx or {})
      h,w=g.shape[:2];amount=o['amount']/100;zoom,shake=cfg.get('zoom'),cfg.get('shake')
      zoom=amount if zoom is None else zoom/100
      shake=(amount if o['shake'] else 0) if shake is None else shake/100
+     same=shake==zoom;zoom,shake=(effects.boost(v*100)/100 for v in (zoom,shake))   # 80%를 넘으면 더 강하게 (effects.boost)
      env=math.exp(-max(0,dt)*12) if dt>=0 else 0
-     scale=1 if cfg['mute'] else 1+(zoom*(.10*env+.045) if shake==zoom else zoom*(.10*env)+shake*.045)
+     scale=1 if cfg['mute'] else 1+(zoom*(.10*env+.045) if same else zoom*(.10*env)+shake*.045)
      tilt=shake*env*1.6*(-1)**beat if shake else 0
      if scale>1.0001:
       m=cv.getRotationMatrix2D((w/2,h/2),tilt,scale)
@@ -182,9 +183,9 @@ class Composer:
     if not (t.steered if name==wheels.STEER else t.wheels):self.log(f'클립 {ci+1} · '+('앞바퀴' if name==wheels.STEER else '바퀴')+"를 찾지 못했습니다. 비트 상자의 '바퀴 위치'에서 직접 정할 수 있습니다.")
    # 구간으로 넣은 효과는 구간의 시작부터 움직이고, 구간이 끝나기 전에 원래 모습으로 돌아옵니다.
    r=next((r for r in reversed(cfg.get('ranges',())) if r['name']==name and r['a']<=i-a<effects.end(r,size)),None)
-   u,v=(a+r['a'],a+effects.end(r,size)) if r else (a,b);p=effects.power(now,name)
+   u,v=(a+r['a'],a+effects.end(r,size)) if r else (a,b);p=(effects.power if name==wheels.STEER else effects.strong)(now,name)   # 앞바퀴는 실제 차가 꺾이는 각도까지만
    def angle(j):
-    if name==wheels.ROLL:return t.way*wheels.roll(r['p'] if r else p,p,max(0,j-u),self.fps)
+    if name==wheels.ROLL:return t.way*wheels.roll(effects.boost(r['p']) if r else p,p,max(0,j-u),self.fps)
     return wheels.swing(name,cfg,p,self.grid,j,u,v,self.fps)*(min(1,(v-j)/(.2*self.fps)) if v<b else 1)
    f=wheels.draw(f,t,name,k,angle(i),angle(i-1),ratio)
   return f
@@ -195,13 +196,13 @@ class Composer:
   a,b=self.cuts[ci],self.cuts[ci+1];edge=min(round(aefx.OUT[name]*self.fps),(b-a)//2)
   if edge<1 or i<b-edge:return g
   if self.next is None or self.next[0]!=(ci+1,name):self.next=(ci+1,name),self.opening(ci+1)[0]
-  return (aefx.slices if name==aefx.SLICE else aefx.page)(g,self.next[1],(i-(b-edge)+1)/(edge+1),effects.power(self.configs[ci],name)*.01)
+  return (aefx.slices if name==aefx.SLICE else aefx.page)(g,self.next[1],(i-(b-edge)+1)/(edge+1),effects.strong(self.configs[ci],name)*.01)
  def whip(self,ci,i):
   """Whip pan progress. It belongs to the clip before the cut and also moves the next clip in."""
   a,b=self.cuts[ci],self.cuts[ci+1];edge=min(round(effects.WHIP*self.fps),(b-a)//2)
   if edge<1:return {}
   if ci+1<len(self.configs) and '휩 팬' in self.configs[ci]['names'] and i>=b-edge:return dict(out=(i-(b-edge)+1)/edge)
-  if ci and '휩 팬' in self.configs[ci-1]['names'] and i<a+edge:return dict(inn=1-(i-a)/edge,whip_power=effects.power(self.configs[ci-1],'휩 팬'))
+  if ci and '휩 팬' in self.configs[ci-1]['names'] and i<a+edge:return dict(inn=1-(i-a)/edge,whip_power=effects.strong(self.configs[ci-1],'휩 팬'))
   return {}
  def zoom_car(self,g,ci,i):
   """Car zoom around a cut. Like a whip pan it belongs to the clip before the cut, and also moves the next clip in."""
@@ -212,10 +213,10 @@ class Composer:
     if self.next is None or self.next[0]!=(ci+1,name):
      new,clear=self.opening(ci+1);mask,found=carzoom.cutout(clear,self.check);self.next=(ci+1,name),new,mask
      if not found:self.log(f'클립 {ci+2} · 차를 오려 내지 못해 화면 가운데를 확대합니다.')
-    return carzoom.grow(g,*self.next[1:],(i-(b-edge)+1)/(edge+1),effects.power(self.configs[ci],name))
+    return carzoom.grow(g,*self.next[1:],(i-(b-edge)+1)/(edge+1),effects.strong(self.configs[ci],name))
   if ci and name in self.configs[ci-1]['names']:
    edge=min(round(carzoom.INN*self.fps),half)
-   if edge and i<a+edge:return carzoom.settle(g,1-(i-a)/edge,effects.power(self.configs[ci-1],name))
+   if edge and i<a+edge:return carzoom.settle(g,1-(i-a)/edge,effects.strong(self.configs[ci-1],name))
   return g
  def jump_car(self,g,ci,i):
   """차 점프 전환 (carjump.py). 컷 앞의 클립에 저장되고, 다음 클립은 착지한 흔들림과 먼지로 시작합니다."""
@@ -223,7 +224,7 @@ class Composer:
   def shot(n):s=self.tl['shots'][n];return s['file'],s['start'],self.w,self.h,self.o['fit'],repr(self.configs[n].get('color'))
   if ci and name in self.configs[ci-1]['names'] and i<a+min(round(carjump.INN*self.fps),round((b-a)*.6)):
    if self.landed is None or self.landed[0]!=ci:self.landed=ci,carjump.cut(self.opening(ci)[0],shot(ci),self.check)
-   g=carjump.land(g,self.landed[1],(i-a)/self.fps,effects.power(self.configs[ci-1],name)*.01,ci)
+   g=carjump.land(g,self.landed[1],(i-a)/self.fps,effects.strong(self.configs[ci-1],name)*.01,ci)
   if ci+1<len(self.configs) and name in self.configs[ci]['names']:
    edge=min(round(carjump.OUT*self.fps),round((b-a)*.8))
    if edge and i>=b-edge:
@@ -236,7 +237,7 @@ class Composer:
      # 솟아오르는 동안에는 지금 차 뒤에 가려지도록 지금 차도 찾습니다.
      start=(ci,b-edge);front=carjump.cut(g,(*shot(ci),i),self.check) if p<carjump.PEAK else None
      if front is not None and (self.below is None or self.below[0]!=start):self.below=start,carjump.box(front),True
-     g=carjump.fly(g,new,mask,p,1/(edge+1),effects.power(self.configs[ci],name)*.01,front,self.below[1] if self.below and self.below[0]==start else None)
+     g=carjump.fly(g,new,mask,p,1/(edge+1),effects.strong(self.configs[ci],name)*.01,front,self.below[1] if self.below and self.below[0]==start else None)
   return g
  def through_part(self,g,ci,i):
   """Tail light or wheel transition. It also belongs to the clip before the cut."""
@@ -247,26 +248,26 @@ class Composer:
    if edge and i>=b-edge:
     if self.next is None or self.next[0]!=(ci+1,name):
      new,_,mask=self.opening(ci+1,name);self.next=(ci+1,name),new,mask
-    return partcut.draw(g,*self.next[1:],name,(i-(b-edge)+1)/(edge+1),effects.power(self.configs[ci],name))
+    return partcut.draw(g,*self.next[1:],name,(i-(b-edge)+1)/(edge+1),effects.strong(self.configs[ci],name))
   if ci and (name:=chosen(ci-1)):
    edge=min(round(partcut.INN*self.fps),half)
-   if edge and i<a+edge:return partcut.settle(g,.5*(1-(i-a)/edge),effects.power(self.configs[ci-1],name))
+   if edge and i<a+edge:return partcut.settle(g,.5*(1-(i-a)/edge),effects.strong(self.configs[ci-1],name))
   return g
  def jump(self,g,ci,i):
   """Warp jump. It belongs to the clip before the cut and also moves the next clip in."""
   g=self.fall(g,ci,i);a,b=self.cuts[ci],self.cuts[ci+1];half=(b-a)//2;name=warps.JUMP
   edge=min(round(warps.OUT*self.fps),half)
-  if edge and ci+1<len(self.configs) and name in self.configs[ci]['names'] and i>=b-edge:return warps.jump(g,(i-(b-edge)+1)/edge,effects.power(self.configs[ci],name)*.01,False)
+  if edge and ci+1<len(self.configs) and name in self.configs[ci]['names'] and i>=b-edge:return warps.jump(g,(i-(b-edge)+1)/edge,effects.strong(self.configs[ci],name)*.01,False)
   edge=min(round(warps.INN*self.fps),half)
-  if edge and ci and name in self.configs[ci-1]['names'] and i<a+edge:return warps.jump(g,1-(i-a)/edge,effects.power(self.configs[ci-1],name)*.01,True)
+  if edge and ci and name in self.configs[ci-1]['names'] and i<a+edge:return warps.jump(g,1-(i-a)/edge,effects.strong(self.configs[ci-1],name)*.01,True)
   return g
  def fall(self,g,ci,i):
   """블랙홀 전환 (warps.collapse). 컷 앞의 클립에 저장되고, 다음 클립은 가운데 점이 커지며 시작합니다."""
   a,b=self.cuts[ci],self.cuts[ci+1];half=(b-a)//2;name=warps.FALL
   edge=min(round(warps.FALL_OUT*self.fps),half)
-  if edge and ci+1<len(self.configs) and name in self.configs[ci]['names'] and i>=b-edge:return warps.collapse(g,(i-(b-edge)+1)/edge,effects.power(self.configs[ci],name)*.01,False)
+  if edge and ci+1<len(self.configs) and name in self.configs[ci]['names'] and i>=b-edge:return warps.collapse(g,(i-(b-edge)+1)/edge,effects.strong(self.configs[ci],name)*.01,False)
   edge=min(round(warps.FALL_INN*self.fps),half)
-  if edge and ci and name in self.configs[ci-1]['names'] and i<a+edge:return warps.collapse(g,1-(i-a)/edge,effects.power(self.configs[ci-1],name)*.01,True)
+  if edge and ci and name in self.configs[ci-1]['names'] and i<a+edge:return warps.collapse(g,1-(i-a)/edge,effects.strong(self.configs[ci-1],name)*.01,True)
   return g
  def turned(self,g,ci,i):
   """Turning match cut and the walk around the car. They belong to the clip before the cut and are finished by the next clip."""
@@ -277,10 +278,10 @@ class Composer:
   name=way.NAME;edge=min(round(way.OUT*self.fps),half)
   if edge and ci+1<len(self.configs) and name in self.configs[ci]['names'] and i>=self.cuts[ci+1]-edge:
    if self.next is None or self.next[0]!=(ci+1,name):self.next=(ci+1,name),self.opening(ci+1)[0]
-   a,b,turn=self.partners(ci,name);return way.draw(g,a,b,(i-(self.cuts[ci+1]-edge)+1)/(edge+1),effects.power(self.configs[ci],name)*.01,turn,self.next[1])
+   a,b,turn=self.partners(ci,name);return way.draw(g,a,b,(i-(self.cuts[ci+1]-edge)+1)/(edge+1),effects.strong(self.configs[ci],name)*.01,turn,self.next[1])
   edge=min(round(way.INN*self.fps),half)
   if edge and ci and name in self.configs[ci-1]['names'] and i<self.cuts[ci]+edge:
-   a,b,turn=self.partners(ci-1,name);return way.draw(g,b,a,1-(i-self.cuts[ci]+1)/(edge+1),effects.power(self.configs[ci-1],name)*.01,turn)
+   a,b,turn=self.partners(ci-1,name);return way.draw(g,b,a,1-(i-self.cuts[ci]+1)/(edge+1),effects.strong(self.configs[ci-1],name)*.01,turn)
   return g
  def rolled(self,g,ci,i):
   """Block turning sideways or up and down. It belongs to the clip before the cut and is finished by the next clip."""
@@ -290,12 +291,12 @@ class Composer:
    out,_=edges(ci)
    if out and i>=b-out:
     if self.next is None or self.next[0]!=(ci+1,name):self.next=(ci+1,name),self.opening(ci+1)[0]
-    return cube.draw(g,self.next[1],.5*(i-(b-out)+.5)/out,.5/out,name,cube.way(self.configs,ci),effects.power(self.configs[ci],name)*.01)
+    return cube.draw(g,self.next[1],.5*(i-(b-out)+.5)/out,.5/out,name,cube.way(self.configs,ci),effects.strong(self.configs[ci],name)*.01)
   if ci and (name:=cube.chosen(self.configs[ci-1])):
    _,inn=edges(ci-1)
    if inn and i<a+inn:
     if self.past is None or self.past[0]!=ci-1:self.past=ci-1,self.opening(ci-1,last=True)[0]
-    return cube.draw(self.past[1],g,.5+.5*(i-a+.5)/inn,.5/inn,name,cube.way(self.configs,ci-1),effects.power(self.configs[ci-1],name)*.01)
+    return cube.draw(self.past[1],g,.5+.5*(i-a+.5)/inn,.5/inn,name,cube.way(self.configs,ci-1),effects.strong(self.configs[ci-1],name)*.01)
   return g
  def partners(self,ci,name):
   """Places of the cars before and after the cut behind clip ci, and the way to turn. The turn follows the movement of the picture, or for the walk around the car the angles from which it is seen."""
@@ -311,7 +312,7 @@ class Composer:
   return self.pairs[key]
  def rushing(self,g,now,ci,i,beat,dt):
   """Streaks behind the car. The car is looked for a few times per second, because that is the slow part."""
-  v=drive.level(now,beat,dt)*effects.power(now,drive.RUSH)*.01
+  v=drive.level(now,beat,dt)*effects.strong(now,drive.RUSH)*.01
   if v<.02:return g
   step=max(1,round(self.fps/12));key=ci,i//step
   if self.car is None or self.car[0]!=key:
@@ -401,7 +402,7 @@ class Composer:
      else:cv.accumulateWeighted(g,trail,1-math.exp(-(i-before)/fps/effects.trail(now)))
      before=i;g=cv.convertScaleAbs(trail) if emit else g
     else:trail=None
-    if echo:g=echo.add(g,i,fps,effects.power(now,aefx.ECHO)*.01 if aefx.ECHO in now['names'] else 0,emit)
+    if echo:g=echo.add(g,i,fps,effects.strong(now,aefx.ECHO)*.01 if aefx.ECHO in now['names'] else 0,emit)
     if not emit:continue
     if drive.GAUGE in now['names']:
      period=(grid[beat]-grid[beat-1])/fps if beat else 60/o['bpm']

@@ -95,6 +95,6 @@ def dust(img,b,t,power,seed):
     xs=(b[0]+b[2])/2+side*wide*.5+np.sign(side)*speed*wide*.22*go*np.abs(side);ys=b[3]-tall*.04-lift*tall*(.05+.3*go)
     for x,y,s,f in zip(xs,ys,size*(.7+1.5*go),fade):cv.ellipse(m,(int(x/r),int(y/r)),(max(1,int(s*1.5/r)),max(1,int(s*.8/r))),0,0,360,float(f),-1)
     m=cv.GaussianBlur(m,(0,0),max(1,tall*.045/r));rough=cv.resize(rng.random((max(2,round(H/(tall*.05/r))),max(2,round(W/(tall*.07/r))))).astype(np.float32),(W,H),interpolation=cv.INTER_CUBIC)
-    m=np.clip(m*(.6+.65*rough),0,1)*(1-u)**1.4*min(1,u/.05+.35)*(.35+.6*power)
+    m=np.clip(m*(.6+.65*rough),0,1)*(1-u)**1.4*min(1,u/.05+.35)*(.35+.6*power);m=np.minimum(m,1)
     y0,y1=min(h-2,int(b[3]-tall*.03)),min(h,int(b[3]+tall*.25)+2);ground=np.median(img[y0:y1,max(0,b[0]):b[2]].reshape(-1,3)[::17],0);tone=np.clip(ground*1.25+48,0,235)
     a=cv.resize(m,(W*r,H*r),interpolation=cv.INTER_LINEAR)[:h,:w,None];return np.rint(img*(1-a)+tone.astype(np.float32)*a).clip(0,255).astype(np.uint8)
