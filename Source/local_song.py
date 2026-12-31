@@ -7,6 +7,7 @@ from pathlib import Path
 import quality,shared
 from music import PRESETS,HIDE,SHORTEST,LONGEST,FF,RATE,decode,writeaudio
 from tracks import seconds
+import numpy as np
 import ai_voices,sounds,segments,overlay
 from song import FIELDS,VOICE,STYLE,LANG,HOOKS,stages,background,backdrop,chop_voice,effective,entrance,humming,intro,lyric_plan,normalize_song,mixed,syllables,bare,MOODS,SIZES
 
@@ -138,6 +139,24 @@ def request(o):
     # use_cot_caption=False: otherwise the model rewrites the description and may leave the voice out.
     return dict(base,caption=', '.join(c for c in caption if c),lyrics='\n\n'.join(text),vocal_language=CODES[s['language']])
 
+# ---- 비슷하게 다시 만들기
+# 구상 프로그램(ace-lm)은 요청에 적은 시드를 쓰지 않고 늘 새로 뽑습니다. 그래서 시드가 같아도 멜로디가 달라지고, 고른 노래의 소리를 직접 넘겨야 비슷해집니다.
+# 뒤로 갈수록 더 닮지만 바꾼 가사는 덜 또렷합니다(15초로 비교). 멜로디까지를 1.0으로 하면 가사가 아예 바뀌지 않아 절반만 따르게 합니다.
+ALIKE=('분위기만','흐름까지','멜로디까지')
+TASKS={ALIKE[1]:('cover',1.0),ALIKE[2]:('cover-nofsq',.5)}   # AI에 부탁하는 방식과 원곡을 따르는 정도. 분위기만은 새 노래처럼 구상부터 합니다
+KEYS=('A','B♭','B','C','C♯','D','E♭','E','F','F♯','G','A♭')   # AI가 쓰는 조 이름, 라(A)부터 반음씩
+SCALES={' major':(6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88),' minor':(6.33,2.68,3.52,5.38,2.6,3.53,2.54,4.75,3.98,2.69,3.34,3.17)}   # 장조와 단조에서 12개 음이 나오는 정도 (Krumhansl)
+def key_of(x):
+    """소리 x의 조. 조를 알려 주지 않으면 AI가 다른 높이로 불러서 멜로디가 달라집니다."""
+    n=32768;x=x.mean(1);f=np.fft.rfftfreq(n,1/RATE);use=(f>55)&(f<2000);tone=np.round(12*np.log2(f[use]/440)).astype(int)%12
+    power=sum((abs(np.fft.rfft(x[i:i+n]*np.hanning(n)))[use] for i in range(0,len(x)-n,n)),np.zeros(use.sum()))
+    have=np.bincount(tone,power,12)
+    return '' if have.std()==0 else max((np.corrcoef(have,np.roll(p,k))[0,1],KEYS[k]+name) for name,p in SCALES.items() for k in range(12))[1]
+def alike(o,path,src):
+    """고른 노래 path(설정 src)의 멜로디나 흐름을 따라갈 설정. 길이, BPM, 구간은 그 노래의 것이고 가사, 목소리, 장르는 o의 것입니다."""
+    length=min(LONGEST,max(SHORTEST,round(seconds(path) or src['duration'])))
+    return dict(o,bpm=src['bpm'],duration=length,song=dict(o['song'],parts=src['song']['parts'])),{k:src[k] for k in ('beats','length') if k in src}
+
 # ---- making it
 def call(args,folder,check,limit=30,note='song-last-error.txt'):
     """Run one program of acestep.cpp and return its messages. Raises ValueError with the last ones when it fails. limit = 기다리는 최대 시간(분). note = 실패 기록의 파일 이름(차 이름 찾기 carname.py도 이 함수를 씁니다)."""
@@ -160,13 +179,16 @@ def call(args,folder,check,limit=30,note='song-last-error.txt'):
         raise ValueError(f'{Path(args[0]).stem} 실행 실패 ({p.returncode})\n'+' '.join(''.join(log[-4:]).split())[-250:])
     return ''.join(log)
 
-def make(o,folder,name,say=lambda s:None,check=lambda:None):
-    """Make one song in folder. Returns its path."""
+def make(o,folder,name,say=lambda s:None,check=lambda:None,near=None):
+    """Make one song in folder. Returns its path. near = 비슷하게 만들 노래 (경로, 그 노래의 설정, ALIKE 중 하나)."""
     if not installed():raise ValueError('로컬 노래 AI를 먼저 설치하세요.')
     # 저장한 목소리를 골랐으면 그 소리 종류와 시드를 쓰고, 음색 참고 소리를 함께 넘깁니다 (ai_voices.py).
-    voice=ai_voices.get(normalize_song(o['song'])['ai_voice']) if background(normalize_song(o['song'])) else None
+    voice=ai_voices.get(normalize_song(o['song'])['ai_voice']) if background(normalize_song(o['song'])) and not near else None   # 비슷하게 만들 때는 고른 노래의 음색이 먼저입니다
+    same=bool(near) and near[2] in TASKS;kept={}   # same: 원곡의 길이와 흐름을 따라감
+    if near and not Path(near[0]).is_file():raise ValueError('고른 노래의 파일을 찾을 수 없습니다.')
+    if same:o,kept=alike(o,near[0],near[1])
     if voice:o=ai_voices.apply(o,voice)
-    s=normalize_song(o['song']);rows=segments.active(s,o['duration']);lays=overlay.active(s);work=o
+    s=normalize_song(o['song']);rows=[] if same else segments.active(s,o['duration']);lays=overlay.active(s);work=o
     lost=overlay.missing(lays)
     if lost:raise ValueError('얹을 소리 파일을 찾을 수 없습니다 · '+lost)   # 오래 만든 뒤에 실패하지 않게 먼저 확인합니다
     if rows:
@@ -175,13 +197,25 @@ def make(o,folder,name,say=lambda s:None,check=lambda:None):
         if why:raise ValueError(why)
         work=dict(o,bpm=segments.source_bpm(rows),duration=segments.source_seconds(rows,o['duration']),stages=segments.stages(rows,o['duration'],chop_voice(o)) if background(s) else [])
     ask=request(work);ask['seed']=voice['seed'] if voice and voice['seed'] is not None else random.randrange(1,2**31)   # 시드를 남겨야 목소리를 저장할 때 함께 기억합니다
+    if near and not same and isinstance(near[1].get('seed'),int):ask['seed']=near[1]['seed']
+    if same:ask.update(zip(('task_type','audio_cover_strength'),TASKS[near[2]]))   # 고른 노래 위에 새 가사를 부르게 합니다
     folder=Path(folder);folder.mkdir(parents=True,exist_ok=True);quality.WORK.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='work-',dir=quality.WORK,ignore_cleanup_errors=True) as td:
+        if near:
+            say('고른 노래를 읽는 중');whole=decode(near[0],o['duration'] if same else near[1]['duration']);ask['keyscale']=near[1].get('key') or key_of(whole)   # 노래를 만들 때 남긴 조가 있으면 그것을 씁니다
         f=Path(td)/'request.json';f.write_text(json.dumps(ask,ensure_ascii=False),'utf8');models=HOME/'models'
         # 90초가 넘는 노래는 오래 걸리고, 구상에 쓰는 기억 공간도 더 필요합니다 (1초에 5칸).
         limit=30 if ask['duration']<=90 else 120;room='4096' if ask['duration']<=300 else '8192'
-        say('1/2  멜로디와 노래 구상 중');log=call([tool('ace-lm'),'--models',models,'--request',f,'--max-seq',room],td,check,limit)
-        say('2/2  반주와 보컬 만드는 중');synth=[tool('ace-synth'),'--models',models,'--request',Path(td)/'request0.json']
+        log=''
+        if not same:say('1/2  멜로디와 노래 구상 중');log=call([tool('ace-lm'),'--models',models,'--request',f,'--max-seq',room],td,check,limit)
+        say('고른 노래와 비슷하게 다시 만드는 중' if same else '2/2  반주와 보컬 만드는 중');synth=[tool('ace-synth'),'--models',models,'--request',f if same else Path(td)/'request0.json']
+        if near:
+            # 음색은 목소리가 두드러진 30초에서 배웁니다. 원곡의 흐름을 따라갈 때는 노래 전체도 넘깁니다. 한글 경로를 피하려고 임시 폴더에 둡니다
+            writeaudio(Path(td)/'near.wav',ai_voices.loudest(whole));synth+=['--ref-audio',Path(td)/'near.wav']
+            if same:writeaudio(Path(td)/'whole.wav',whole);synth+=['--src-audio',Path(td)/'whole.wav']
+        # 구상이 정한 조를 남겨 둡니다. 나중에 비슷하게 다시 만들 때 씁니다
+        try:key=ask.get('keyscale') or json.loads((Path(td)/'request0.json').read_text('utf8')).get('keyscale','')
+        except (OSError,ValueError):key=''
         if voice:shutil.copyfile(ai_voices.wav(voice['id']),Path(td)/'voice.wav');synth+=['--ref-audio',Path(td)/'voice.wav']   # 한글 경로를 피하려고 복사합니다
         try:log+=call(synth,td,check,limit)
         except InterruptedError:raise
@@ -192,14 +226,14 @@ def make(o,folder,name,say=lambda s:None,check=lambda:None):
         # What the programs received and answered, for finding out why a song sounds wrong.
         try:(quality.WORK/'song-last-run.txt').write_text(json.dumps(ask,ensure_ascii=False,indent=1)+'\n\n'+log,'utf8')
         except OSError:pass
-        dest=folder/(name+MARK+'.mp3');more={}
+        dest=folder/(name+MARK+'.mp3');more=dict(kept,near=near[2]) if near else {}   # near: 목록에 비슷하게 만든 노래로 표시
         if rows and segments.tempo_changes(rows):
             say('구간의 박자에 맞추는 중');x,beats=segments.shape(decode(made,ask['duration']+5),rows,o['duration'],check)
-            encode(x,dest,check);more=dict(beats=beats,length=len(x)/RATE)   # beats, length: 영상 컷이 따라갈 박자 (music.known_beats)
+            encode(x,dest,check);more.update(beats=beats,length=len(x)/RATE)   # beats, length: 영상 컷이 따라갈 박자 (music.known_beats)
         else:shutil.copyfile(made,dest)
     if rows:o=dict(o,bpm=round(60*segments.beat_line(rows,o['duration'])[1][-1]/o['duration']))   # 목록과 느리게 단추에는 평균 BPM을 씁니다
     if not background(s):dest.with_suffix('.lyrics.txt').write_text(s['lyrics'],'utf8')
-    dest.with_suffix('.song.json').write_text(json.dumps(dict({k:o[k] for k in ('style','bpm','duration')},extra=o.get('extra',''),song=s,seed=ask['seed'],**more),ensure_ascii=False),'utf8')
+    dest.with_suffix('.song.json').write_text(json.dumps(dict({k:o[k] for k in ('style','bpm','duration')},extra=o.get('extra',''),song=s,seed=ask['seed'],key=key,**more),ensure_ascii=False),'utf8')
     if not lays:return dest
     say('소리를 얹는 중');return laid(dest,json.loads(dest.with_suffix('.song.json').read_text('utf8')),lays,check)   # 얹기 전의 노래도 목록에 남습니다
 
@@ -241,7 +275,7 @@ def slowed(path,o,percent,check=lambda:None):
         if not length:raise ValueError('늦춘 노래를 만들지 못했습니다.')
         shutil.copyfile(out,dest)
     more=dict(beats=[round(b/rate,4) for b in o['beats']],length=o['length']/rate) if o.get('beats') else {}   # 바뀌는 박자도 같이 늦춥니다
-    dest.with_suffix('.song.json').write_text(json.dumps(dict(o,bpm=max(70,bpm),duration=min(LONGEST,round(length)),slowed=percent,**more),ensure_ascii=False),'utf8')
+    dest.with_suffix('.song.json').write_text(json.dumps(dict(o,bpm=max(70,bpm),duration=min(LONGEST,round(length)),slowed=percent,key='',**more),ensure_ascii=False),'utf8')
     return dest
 
 def takes(folder):

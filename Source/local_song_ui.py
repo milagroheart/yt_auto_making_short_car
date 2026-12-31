@@ -109,6 +109,15 @@ class LocalSong:
     self.slow_note=tk.StringVar(w);tk.Label(p,textvariable=self.slow_note,font=F,bg=P,fg=M,anchor='w').pack(fill='x',padx=4)
     self.slow.trace_add('write',self.tell_slow);t.bind('<<TreeviewSelect>>',self.tell_slow)
 
+    # 비슷하게 다시: 고른 노래의 소리를 AI에 넘겨 비슷한 새 노래를 만듭니다 (local_song.make의 near)
+    bar=row(p);self.near=tk.StringVar(w,value=local_song.ALIKE[0]);button(bar,'비슷하게 다시',self.again)
+    ttk.Combobox(bar,font=F,textvariable=self.near,values=local_song.ALIKE,state='readonly',width=10).pack(side='left',padx=3);label(bar,'고른 노래와 닮은 새 노래를 만듭니다. 똑같지는 않습니다.')
+    near_note=tk.StringVar(w);tk.Label(p,textvariable=near_note,font=F,bg=P,fg=M,anchor='w').pack(fill='x',padx=4)
+    # 방식마다 무엇이 닮고 무엇이 바뀌는지. 길이 · BPM은 뒤의 두 방식에서만 고른 노래를 따릅니다
+    ways=dict(zip(local_song.ALIKE,('음색과 음 높이를 참고합니다. 멜로디는 새로 나오고, 길이 · BPM · 가사는 왼쪽 값입니다.','길이 · BPM은 고른 노래 그대로입니다. 더 닮지만 바꾼 가사가 일부 뭉개질 수 있습니다.','길이 · BPM은 고른 노래 그대로입니다. 가장 닮지만 가사는 알아듣기 어려울 수 있습니다.')))
+    explain=lambda *_:near_note.set(ways[self.near.get()])
+    self.near.trace_add('write',explain);explain()
+
     # ---- 05 ElevenLabs
     p=card(1,'05   마음에 드는 노래를 ElevenLabs로 넘기기 (유료)');bar=row(p);label(bar,'넘길 내용')
     ttk.Combobox(bar,font=F,textvariable=v['hand'],values=FIELDS['hand'],state='readonly',width=18).pack(side='left',padx=3);button(bar,'ElevenLabs로 넘기기',self.hand,True)
@@ -206,7 +215,12 @@ class LocalSong:
         except InterruptedError:self.q.put(('failed','중지했습니다.',None))
         except Exception as ex:self.q.put(('failed',str(ex)[:500] or type(ex).__name__,None))
     threading.Thread(target=work,daemon=True).start()
- def make(self):
+ def again(self):
+    """고른 노래와 비슷한 새 노래를 만듭니다. 원래 노래는 그대로 둡니다."""
+    got=self.chosen()
+    if got:self.make((got[2],got[1] if got[2]==got[0] else dict(got[1],key=''),self.near.get()))   # ElevenLabs 노래는 조가 다를 수 있어 소리에서 새로 찾습니다
+ def make(self,near=None):
+    """새 노래를 만듭니다. near: 비슷하게 만들 노래 (경로, 설정, 방식)."""
     if self.busy:return
     if self.words.busy:self.status.set('가사 창작이 끝난 뒤 다시 누르세요.');return
     self.keep()
@@ -219,7 +233,7 @@ class LocalSong:
     elif now['enabled'] and now['arrangement']!='새 노래':self.status.set('기존 반주에 합치는 방식을 골랐습니다. 여기서 만들려면 반주 / 보컬 설정에서 제작 방식을 새 노래로 바꾸세요.');return
     o=self.order()
     if not o:return
-    self.run('make',lambda say,check:local_song.make(o,MUSIC,new_label(),say,check))
+    self.run('make',lambda say,check:local_song.make(o,MUSIC,new_label(),say,check,near))
  def hand(self):
     """Send the chosen song. Its own lyrics and settings go with it, not what was typed later."""
     got=self.chosen()
@@ -316,7 +330,7 @@ class LocalSong:
  def fill(self,pick=None):
     self.table.delete(*self.table.get_children());self.rows={}
     for song,o,paid in local_song.takes(MUSIC)[:30]:
-        for path,kind in ((paid,'ElevenLabs'),(song,'소리 얹음' if o.get('laid') else '느리게 '+o['slowed'] if o.get('slowed') else '로컬 AI')):
+        for path,kind in ((paid,'ElevenLabs'),(song,'소리 얹음' if o.get('laid') else '느리게 '+o['slowed'] if o.get('slowed') else '비슷하게' if o.get('near') else '로컬 AI')):
             if path and path.is_file():self.rows[self.table.insert('','end',values=(time.strftime('%m-%d %H:%M',time.localtime(path.stat().st_mtime)),kind,'-',o['style'],self.about_song(o)))]=(song,o,path)
     self.measure();self.sorter.again()
     first=next((i for i,r in self.rows.items() if pick and r[2]==Path(pick)),next(iter(self.rows),None))

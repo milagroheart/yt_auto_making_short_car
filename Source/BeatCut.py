@@ -7,7 +7,8 @@ from effect_picker import Slider
 import effects
 from main_ui import Choice,Length,Fold,ClipList,Sorter,natural,WEIGHTS,shape,shares,small
 from mark_ui import Editor
-from watermark import DEFAULT,Mark
+from watermark import Mark
+import mark_store
 from projects import Projects,asset
 from links_ui import Links
 from tracks import MUSIC,clock
@@ -65,7 +66,7 @@ class UI:
   for key,kind in [('n','new'),('o','open'),('s','save')]:
    root.bind('<Control-'+key+'>',lambda event,k=kind:self.project_action(k))
   small(top,'설정 · API 키',self.options,size=14,pady=7).pack(side='right')
-  self.mark=DEFAULT.copy();self.mark_label=tk.StringVar(value='워터마크  OFF')
+  self.mark=mark_store.load();self.mark_label=tk.StringVar(value='워터마크  OFF')
   small(top,'',lambda:Editor(self),size=14,pady=7).pack(side='right',padx=8);top.winfo_children()[-1].config(textvariable=self.mark_label)
   small(top,'영상 변환',self.convert,size=14,pady=7).pack(side='right')
   small(top,'쇼츠 이어 붙이기',self.stitch,size=14,pady=7).pack(side='right',padx=8)   # 완성한 쇼츠 여러 개를 하나로, stitch_ui.py

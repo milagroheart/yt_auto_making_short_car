@@ -5,6 +5,7 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import simpledialog,messagebox as mb,filedialog as fd
 from preferences import snapshot,restore,FILE
+import mark_store
 from tracks import BASE,EXPORTS,MUSIC
 ROOT=BASE/'Projects'
 POINTER=FILE.with_name('last-project.json')
@@ -175,7 +176,8 @@ class Projects:
                 name=simpledialog.askstring('새 프로젝트','프로젝트 이름을 입력하세요.',parent=a.r)
                 if name is None:return
                 file=create(self.root,name)
-                write(file,paths(self.empty,file.parent))
+                # 새 프로젝트는 지금 저장된 워터마크 기본값으로 시작 (mark_store.py)
+                write(file,paths(dict(self.empty,watermark=mark_store.load()),file.parent))
             else:
                 name=fd.askopenfilename(parent=a.r,initialdir=str(self.root),title='프로젝트 폴더 안의 project.json 선택',filetypes=[('BeatCut','project.json')])
                 if not name:return
