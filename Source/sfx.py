@@ -175,7 +175,10 @@ def tape(name):
         if not f.is_file():raise ValueError('효과음 파일을 찾을 수 없습니다. BeatCut-Sounds/녹음/'+f.name)
         return read(f)
     return make
-BUILT={**{'녹음 '+q:('실제 녹음 · '+group,tape(q)) for group,rows in TAPES.items() for q in rows},**BUILT}
+# 목록 순서: 자동차 녹음, 계산으로 만든 소리, 그다음 오토바이 · 전투기 · 자연 녹음. 효과음 창과 노래 만들기 창이 이 순서를 같이 씁니다.
+_tapes={'녹음 '+q:('실제 녹음 · '+group,tape(q)) for group,rows in TAPES.items() for q in rows}
+_later={k for k,(group,_) in _tapes.items() if group.startswith(('실제 녹음 · 오토바이','실제 녹음 · 전투기','실제 녹음 · 자연'))}
+BUILT={**{k:v for k,v in _tapes.items() if k not in _later},**BUILT,**{k:v for k,v in _tapes.items() if k in _later}}
 def ready(name):
     """이 PC에서 쓸 수 있는 소리인지."""
     return not name.startswith('녹음 ') or (TAPE/(name[3:]+'.ogg')).is_file()
