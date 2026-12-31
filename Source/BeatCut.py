@@ -171,17 +171,18 @@ class UI:
   self.chop=tk.StringVar(value=self.vocals['chop']);self.chop_row=tk.Frame(self.slot,bg=P)
   self.melody=tk.StringVar(value=self.vocals['melody'])
   # First the kind of sound, then which voice or animal. A new sound is mixed at random. See sounds.py.
-  self.sound=tk.StringVar(value=sounds.group(self.chop.get()));self.sound_box=tk.Frame(self.chop_row,bg=P);self.sound_box.grid(row=0,column=2,sticky='w',padx=(10,0),pady=(0,6))
+  self.sound=tk.StringVar(value=sounds.group(self.chop.get()));self.enter_box=tk.Frame(self.chop_row,bg=P);self.sound_box=tk.Frame(self.enter_box,bg=P)   # 소리 종류가 늘어서, 고를 소리는 아랫줄의 소리 시작 옆에 둡니다
   self.sound_pick=ttk.Combobox(self.sound_box,textvariable=self.chop,state='readonly',width=11,font=('맑은 고딕',13))
   self.remix=small(self.sound_box,'다시 섞기',self.mix_sound,A)
   self.sound.trace_add('write',lambda *_:self.pick_sound());self.chop.trace_add('write',lambda *_:self.keep_voice('chop',self.chop))
   for n,title,var,rows in ((0,'넣을 소리',self.sound,[(g,'없음' if g==sounds.NONE else g) for g in sounds.GROUPS]),(1,'노래 방식',self.melody,[(v,v) for v in FIELDS['melody']])):
    cells=tk.Label(self.chop_row,text=title,font=('맑은 고딕',14),bg=P,fg=M,width=8,anchor='w'),Choice(self.chop_row,var,rows,size=13)
+   for b in cells[1].items.values() if not n else ():b.config(padx=8)
    for c,cell in enumerate(cells):cell.grid(row=n,column=c,sticky='w',pady=(0,6))
   self.melody.trace_add('write',lambda *_:self.keep_voice('melody',self.melody))
   # 배경음악에서 넣을 소리가 나오기 시작하는 때. 그 전에는 반주만 나옵니다 (song.entrance)
-  self.enter=tk.StringVar(value=self.vocals['enter']);self.enter_box=tk.Frame(self.chop_row,bg=P);self.enter_box.grid(row=1,column=1,sticky='e',pady=(0,6))   # 좁은 창에서도 잘리지 않게 노래 방식 단추 옆 빈자리에 둡니다
-  tk.Label(self.enter_box,text='소리',font=('맑은 고딕',13),bg=P,fg=M).pack(side='left',padx=(0,6));ttk.Combobox(self.enter_box,textvariable=self.enter,values=FIELDS['enter'],state='readonly',width=7,font=('맑은 고딕',13)).pack(side='left')
+  self.enter=tk.StringVar(value=self.vocals['enter']);self.enter_box.grid(row=1,column=1,sticky='e',pady=(0,6))   # 좁은 창에서도 잘리지 않게 노래 방식 단추 옆 빈자리에 둡니다
+  self.sound_box.pack(side='left',padx=(0,10));tk.Label(self.enter_box,text='소리',font=('맑은 고딕',13),bg=P,fg=M).pack(side='left',padx=(0,6));ttk.Combobox(self.enter_box,textvariable=self.enter,values=FIELDS['enter'],state='readonly',width=7,font=('맑은 고딕',13)).pack(side='left')
   self.enter.trace_add('write',lambda *_:self.keep_voice('enter',self.enter))
   # Sung lyrics, or background music. The mood and the wordless voice belong to background music.
   self.kind=tk.StringVar(value=self.vocals['kind']);self.mood=tk.StringVar(value=self.vocals['mood']);self.kind_row=tk.Frame(self.slot,bg=P)
@@ -346,11 +347,12 @@ class UI:
  def show_sound(self):
   g=sounds.group(self.chop.get());self.sound.set(g)
   for part in (self.sound_pick,self.remix):part.pack_forget()
-  self.sound_box.grid_remove()
+  self.sound_box.pack_forget()
   if g==sounds.NONE:self.enter_box.grid_remove()
   else:self.enter_box.grid()
-  if g==sounds.NEW:self.remix.pack(side='left');self.sound_box.grid()
-  elif len(sounds.GROUPS[g])>1:self.sound_pick.config(values=sounds.GROUPS[g]);self.sound_pick.pack(side='left');self.sound_box.grid()
+  def show():self.sound_box.pack(side='left',padx=(0,10),before=self.enter_box.winfo_children()[1])
+  if g==sounds.NEW:self.remix.pack(side='left');show()
+  elif len(sounds.GROUPS[g])>1:self.sound_pick.config(values=sounds.GROUPS[g]);self.sound_pick.pack(side='left');show()
  def voice_text(self,o):
   """What an ElevenLabs song without written lyrics will be."""
   return self.voice_kind(o)+(f" 반주로 시작해 소리는 {o['song']['enter']}에 나옵니다." if chop_voice(o) and o['song']['enter']!=FIELDS['enter'][0] else '')

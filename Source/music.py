@@ -259,8 +259,17 @@ def fit_audio(a,n,loop):
   l=240 if loop else 4800
   x[:240]*=np.linspace(0,1,240)[:,None];x[-l:]*=np.linspace(1,0,l)[:,None]
  return x
+def known_beats(path,at,d):
+ """박자가 바뀌는 노래는 만들 때 계산한 박자를 옆의 .song.json에 남겨 둡니다 (local_song.py). 소리로 재면 한 가지 빠르기만 찾으므로 그 값을 씁니다. 없으면 None."""
+ try:
+  s=json.loads(Path(path).with_suffix('.song.json').read_text('utf8'));beats=np.array(s['beats'],float);length=float(s['length'])-at-.04   # .04 = 짧은 노래를 이어 붙일 때 겹치는 길이 (fit_audio)
+  if beats.ndim!=1 or len(beats)<2 or not np.isfinite(beats).all() or (np.diff(beats)<=0).any() or length<1:return None
+ except (OSError,ValueError,KeyError,TypeError):return None
+ beats=beats[beats>=at]-at;out=[beats[beats<(length if length<d else d)]+k*length for k in range(math.ceil(d/length))];out=np.concatenate(out);return out[out<d]
 def find_beats(x,path,at,d):
  """가지고 있는 음악의 박자. 쓸 부분이 조용한 앞부분이라 박자가 없으면 60초까지 들어 보고 찾습니다. 그래도 없으면 빈 배열입니다."""
+ beats=known_beats(path,at,d)
+ if beats is not None and len(beats)>1:return beats
  beats=analyze(x)
  if len(beats)<2 and d<60:beats=analyze(decode(path,60,at));beats=beats[beats<d]
  return beats

@@ -5,10 +5,10 @@ Each song is kept as three files in Exports/music: name_LocalAI.mp3, .lyrics.txt
 import hashlib,json,os,random,re,shutil,subprocess as sp,tempfile,threading,time,urllib.request
 from pathlib import Path
 import quality,shared
-from music import PRESETS,HIDE,SHORTEST,LONGEST,FF,RATE
+from music import PRESETS,HIDE,SHORTEST,LONGEST,FF,RATE,decode,writeaudio
 from tracks import seconds
-import ai_voices,sounds
-from song import FIELDS,VOICE,STYLE,LANG,HOOKS,stages,background,backdrop,chop_voice,effective,entrance,humming,intro,lyric_plan,normalize_song,mixed
+import ai_voices,sounds,segments,overlay
+from song import FIELDS,VOICE,STYLE,LANG,HOOKS,stages,background,backdrop,chop_voice,effective,entrance,humming,intro,lyric_plan,normalize_song,mixed,syllables,bare,MOODS,SIZES
 
 HOME=shared.place('bin/acestep',quality.WORK/'acestep','ace-lm*')   # program and models, usable by other projects too
 MARK='_LocalAI'
@@ -103,6 +103,11 @@ def request(o):
     """Settings for ACE-Step. The parts of the song are the same as in the ElevenLabs plan, so both versions line up."""
     s=effective(o['song'])
     base=dict(bpm=int(o['bpm']),duration=max(10,int(o['duration'])),timesignature='4',use_cot_caption=False,lm_model=LM,synth_model=DIT,output_format='mp3',mp3_bitrate=192)
+    if background(s) and o.get('stages'):
+        # 구간마다 다른 소리, 또는 여러 소리를 동시에 (segments.py). 장르가 정한 목소리는 고른 소리와 부딪히므로 뺍니다
+        steps=o['stages'];short=s['melody']==FIELDS['melody'][0];size=SIZES[s['size']] if any(names for _,names,_,_ in steps) else ''
+        caption=[segments.caption(steps,s['recipe'],short),bare(PRESETS[o['style']][-1]),MOODS[s['mood']],size,o.get('extra','').strip()[:400],'full arrangement with steady drums and deep bass','polished modern mix']
+        return dict(base,caption=', '.join(c for c in caption if c),lyrics=segments.lyrics(steps,s['recipe'],o['bpm'],lambda who:syllables(who,short)),vocal_language='unknown')
     if background(s):
         # A wordless voice is part of the music. Without one, exactly [Instrumental] stands for music without a singer.
         who=chop_voice(dict(o,song=s))
@@ -161,7 +166,15 @@ def make(o,folder,name,say=lambda s:None,check=lambda:None):
     # 저장한 목소리를 골랐으면 그 소리 종류와 시드를 쓰고, 음색 참고 소리를 함께 넘깁니다 (ai_voices.py).
     voice=ai_voices.get(normalize_song(o['song'])['ai_voice']) if background(normalize_song(o['song'])) else None
     if voice:o=ai_voices.apply(o,voice)
-    ask=request(o);ask['seed']=voice['seed'] if voice and voice['seed'] is not None else random.randrange(1,2**31)   # 시드를 남겨야 목소리를 저장할 때 함께 기억합니다
+    s=normalize_song(o['song']);rows=segments.active(s,o['duration']);lays=overlay.active(s);work=o
+    lost=overlay.missing(lays)
+    if lost:raise ValueError('얹을 소리 파일을 찾을 수 없습니다 · '+lost)   # 오래 만든 뒤에 실패하지 않게 먼저 확인합니다
+    if rows:
+        # AI는 한 가지 BPM으로 만들고, 다 만든 뒤 구간의 BPM에 맞춥니다
+        why=segments.problem(rows,o['duration'])
+        if why:raise ValueError(why)
+        work=dict(o,bpm=segments.source_bpm(rows),duration=segments.source_seconds(rows,o['duration']),stages=segments.stages(rows,o['duration'],chop_voice(o)) if background(s) else [])
+    ask=request(work);ask['seed']=voice['seed'] if voice and voice['seed'] is not None else random.randrange(1,2**31)   # 시드를 남겨야 목소리를 저장할 때 함께 기억합니다
     folder=Path(folder);folder.mkdir(parents=True,exist_ok=True);quality.WORK.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='work-',dir=quality.WORK,ignore_cleanup_errors=True) as td:
         f=Path(td)/'request.json';f.write_text(json.dumps(ask,ensure_ascii=False),'utf8');models=HOME/'models'
@@ -179,10 +192,31 @@ def make(o,folder,name,say=lambda s:None,check=lambda:None):
         # What the programs received and answered, for finding out why a song sounds wrong.
         try:(quality.WORK/'song-last-run.txt').write_text(json.dumps(ask,ensure_ascii=False,indent=1)+'\n\n'+log,'utf8')
         except OSError:pass
-        dest=folder/(name+MARK+'.mp3');shutil.copyfile(made,dest)
-    s=normalize_song(o['song'])
+        dest=folder/(name+MARK+'.mp3');more={}
+        if rows and segments.tempo_changes(rows):
+            say('구간의 박자에 맞추는 중');x,beats=segments.shape(decode(made,ask['duration']+5),rows,o['duration'],check)
+            encode(x,dest,check);more=dict(beats=beats,length=len(x)/RATE)   # beats, length: 영상 컷이 따라갈 박자 (music.known_beats)
+        else:shutil.copyfile(made,dest)
+    if rows:o=dict(o,bpm=round(60*segments.beat_line(rows,o['duration'])[1][-1]/o['duration']))   # 목록과 느리게 단추에는 평균 BPM을 씁니다
     if not background(s):dest.with_suffix('.lyrics.txt').write_text(s['lyrics'],'utf8')
-    dest.with_suffix('.song.json').write_text(json.dumps(dict({k:o[k] for k in ('style','bpm','duration')},extra=o.get('extra',''),song=s,seed=ask['seed']),ensure_ascii=False),'utf8')
+    dest.with_suffix('.song.json').write_text(json.dumps(dict({k:o[k] for k in ('style','bpm','duration')},extra=o.get('extra',''),song=s,seed=ask['seed'],**more),ensure_ascii=False),'utf8')
+    if not lays:return dest
+    say('소리를 얹는 중');return laid(dest,json.loads(dest.with_suffix('.song.json').read_text('utf8')),lays,check)   # 얹기 전의 노래도 목록에 남습니다
+
+def encode(x,dest,check=lambda:None):
+    """소리를 mp3로 저장합니다. 다 만든 뒤 옮기므로 도중에 멈춰도 깨진 파일이 남지 않습니다."""
+    with tempfile.TemporaryDirectory(prefix='work-',dir=quality.WORK,ignore_cleanup_errors=True) as td:
+        wav,out=Path(td)/'song.wav',Path(td)/'song.mp3';writeaudio(wav,x)
+        call([FF,'-hide_banner','-nostdin','-y','-i',wav,'-c:a','libmp3lame','-b:a','256k',out],td,check);shutil.copyfile(out,dest)
+
+def laid(path,o,rows,check=lambda:None):
+    """노래 위에 녹음된 소리를 얹은 새 파일을 만듭니다. 원래 노래는 그대로 둡니다. rows = overlay.py의 소리 목록."""
+    path=Path(path);lost=overlay.missing(rows)
+    if lost:raise ValueError('얹을 소리 파일을 찾을 수 없습니다 · '+lost)
+    if not rows:raise ValueError('07에서 얹을 소리를 먼저 고르세요.')
+    quality.WORK.mkdir(parents=True,exist_ok=True);x=overlay.mix(decode(path,LONGEST),rows,check)
+    dest=path.with_name(re.sub(r'_Mix\d{6}$','',path.stem.replace(MARK,''))+time.strftime('_Mix%H%M%S')+MARK+'.mp3');encode(x,dest,check)
+    dest.with_suffix('.song.json').write_text(json.dumps(dict(o,laid=len(rows)),ensure_ascii=False),'utf8')
     return dest
 
 # ---- 느리게 (Slowed)
@@ -193,9 +227,10 @@ def slow_bpm(o,percent):
 
 def slowed(path,o,percent,check=lambda:None):
     """노래를 테이프처럼 늦춰 음도 함께 낮춘 새 파일을 만듭니다. 원래 노래는 그대로 둡니다. 돌려주는 값은 새 파일의 경로."""
-    path=Path(path);rate=int(percent.rstrip('%'))/100;bpm=slow_bpm(o,percent)
+    path=Path(path);rate=int(percent.rstrip('%'))/100
     if o.get('slowed'):raise ValueError('이미 늦춘 노래입니다. 원래 노래를 골라 주세요.')
-    if bpm<70:raise ValueError(f'{percent}로 늦추면 {bpm} BPM이 됩니다. BeatCut은 70 BPM부터 쓸 수 있으니 덜 늦춰 주세요.')
+    low=round(min((r['bpm'] for r in segments.active(o['song'],o['duration'])),default=o['bpm'])*rate);bpm=slow_bpm(o,percent)   # 구간이 있으면 가장 느린 구간도 봅니다
+    if o.get('beats') and low<50 or not o.get('beats') and bpm<70:raise ValueError(f'{percent}로 늦추면 {min(low,bpm)} BPM이 됩니다. 너무 느려서 쓸 수 없으니 덜 늦춰 주세요.')
     # 이름 끝을 MARK로 맞춰야 목록과 음원 보관함에 나옵니다. 가운데의 MARK는 빼야 원래 노래의 ElevenLabs 파일과 섞이지 않습니다.
     dest=path.with_name(path.stem.replace(MARK,'')+f"_Slowed{percent.rstrip('%')}"+MARK+'.mp3')
     with tempfile.TemporaryDirectory(prefix='work-',dir=quality.WORK,ignore_cleanup_errors=True) as td:
@@ -205,7 +240,8 @@ def slowed(path,o,percent,check=lambda:None):
         length=seconds(out)
         if not length:raise ValueError('늦춘 노래를 만들지 못했습니다.')
         shutil.copyfile(out,dest)
-    dest.with_suffix('.song.json').write_text(json.dumps(dict(o,bpm=bpm,duration=min(LONGEST,round(length)),slowed=percent),ensure_ascii=False),'utf8')
+    more=dict(beats=[round(b/rate,4) for b in o['beats']],length=o['length']/rate) if o.get('beats') else {}   # 바뀌는 박자도 같이 늦춥니다
+    dest.with_suffix('.song.json').write_text(json.dumps(dict(o,bpm=max(70,bpm),duration=min(LONGEST,round(length)),slowed=percent,**more),ensure_ascii=False),'utf8')
     return dest
 
 def takes(folder):

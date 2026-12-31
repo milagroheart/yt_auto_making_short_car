@@ -64,6 +64,9 @@ def paths(state,folder,loading=False):
     d['files']=[path(s) for s in d['files']]
     for group,k in [('edit','music'),('vocals','backing'),('vocals','stem'),('watermark','image')]:
         if d.get(group,{}).get(k):d[group][k]=path(d[group][k])
+    # 노래에 얹을 소리 파일 (segment_ui.py)
+    for row in ((d.get('vocals') or {}).get('lays') or {}).get('rows',[]):
+        if row['sound'] and not row['sound'].startswith('*'):row['sound']=path(row['sound'])
     if d.get('timeline'):
         for shot in d['timeline']['shots']:shot['file']=path(shot['file'])
         d['timeline']['audio']=path(d['timeline']['audio'])

@@ -1,4 +1,4 @@
-import vocal,sounds,shared
+import vocal,sounds,shared,segments,overlay
 from pathlib import Path
 import math,os,re,subprocess as sp,time,tempfile,threading,random
 EXE=shared.find('bin/llama-b13604-vulkan/llama-completion.exe')   # 프로그램 폴더를 먼저 찾습니다 (shared.py)
@@ -29,6 +29,7 @@ HOOKS=sounds.VOICES
 DEFAULT={k:v[0] for k,v in FIELDS.items()}
 DEFAULT.update(enabled=False,lyrics='',topic='',backing='',stem='',leadvol='100',backvol='75',offset='0',origin='직접 입력',voice_id='',voice_name='',recipe='',ai_voice='',enter='5초 후',size='보통')   # enter: 처음부터 목소리가 나오면 부자연스러워서 반주로 시작합니다.
 # recipe: what the new sound is mixed of. ai_voice: 저장한 로컬 AI 목소리의 번호(ai_voices.py)
+def out_of(d,k):return d.get(k) if isinstance(d,dict) else None
 def normalize_song(d):
     out=DEFAULT.copy()
     if isinstance(d,dict):
@@ -39,6 +40,7 @@ def normalize_song(d):
         for k in ('lyrics','topic','backing','stem','leadvol','backvol','offset','origin','voice_id','voice_name','recipe','ai_voice'):
             if isinstance(d.get(k),str):out[k]=d[k]
         out['enabled']=d.get('enabled') is True
+    out['parts']=segments.clean(out_of(d,'parts'));out['lays']=overlay.clean(out_of(d,'lays'))   # 구간별 박자와 소리, 얹을 소리
     return out
 def background(s):return s.get('kind')==FIELDS['kind'][1]
 def effective(s):
@@ -127,7 +129,7 @@ QUIET_INTRO='[Intro - instrumental]'   # 로컬 AI에 반주만 나오는 구간
 def syllables(who,short):return HOOKS[who][1] if short or who=='비트박스' else random.choice(PHRASES)   # a beatbox has no long melody
 def stages(o,who):
     """Song parts for the local AI that name an animal or a new sound. Syllables would be sung by a person."""
-    what='strange creature sound' if who==sounds.NEW else sounds.ANIMALS[who]   # the description tells the rest
+    what='strange creature sound' if who==sounds.NEW else sounds.DESCRIBED[who]   # the description tells the rest
     names={'Intro':'Intro','Build':'Build','Drop':'Drop','Break':'Break','Final Drop':'Drop'}
     return '\n\n'.join(QUIET_INTRO if p=='Lead' else f'[{names[p]} - {what}]' for p,_ in sections(o,max(10,o['duration'])))
 def humming(o,who):
