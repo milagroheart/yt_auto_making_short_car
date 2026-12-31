@@ -8,7 +8,7 @@ import colorsys,random
 from pathlib import Path
 import cv2 as cv
 import numpy as np
-import aefx,carzoom,designs,drive,effects,director,frames,hyper,impact,orbit,partcut,relation,scenes,soundplan,spin,timeline,warps
+import aefx,carzoom,designs,drive,effects,director,frames,hyper,impact,night,orbit,partcut,relation,scenes,soundplan,spin,timeline,warps
 import tune as tuning
 from engine import Composer,dims,fit,music_dir,new_label,plan,read_info
 from mix_voice import soundtrack
@@ -120,7 +120,7 @@ def decorate(tl,x,look,info,rows,turning=None,walks=(),force=1,rng=random):
     """Effects of every clip, chosen by relation.py from what the clips show and how they belong together. The music decides how strong they are.
     rows = moments of every clip. walks = cuts inside a walk around the car. force = 효과 세기 0~3 (impact.FORCES). 강부터는 큰 비트에 충격 효과를 겹칩니다.
     Returns the names of the transitions and the number of big beats with impacts."""
-    look=dict(look,rush=impact.RUSH[force])
+    look=dict(look,rush=impact.RUSH[force]);dusk=look.get('night')   # 밤처럼: 모든 클립에 밤 분위기를 넣습니다
     cuts=timeline.cuts(tl);power=energies(x,cuts,tl['fps']);cars=[seen(s,info) for s in tl['shots']];beat=drums(x,cuts,tl['fps']);tl['double']=halved(tl,x,beat);full=[p for p,q in zip(power,beat) if q]
     # 비트가 있는 클립 가운데 센 곳에 튀는 효과를 넣습니다. 조용한 곳이 많을수록 비트 구간에 더 많이 들어갑니다
     strong=float(np.quantile(full,.6*len(full)/len(power))) if full else 2.
@@ -129,7 +129,9 @@ def decorate(tl,x,look,info,rows,turning=None,walks=(),force=1,rng=random):
     if not turning:links=[(None if q in LEAP and not (beat[k] or beat[k+1]) else q,r) for k,(q,r) in enumerate(links)]
     beats=relation.accents(rows,[p if q else -1. for p,q in zip(power,beat)],strong,look,links,cars)
     for n,s in enumerate(tl['shots']):
-        e=power[n];long=(cuts[n+1]-cuts[n])/tl['fps'];names=list(look['tone']);powers={k:35 for k in names};level=int((45+35*e)*(.65 if force<1 else 1))
+        e=power[n];long=(cuts[n+1]-cuts[n])/tl['fps'];names=list(look['tone']);powers={k:35 for k in names}
+        if dusk:names.append(night.NAME);powers[night.NAME]=60
+        level=int((45+35*e)*(.65 if force<1 else 1))
         if beats[n]:names.append(beats[n]);powers[beats[n]]=level
         turn=links[n][0] if n<len(links) else None
         if turn:names.append(turn);powers[turn]=min(100,level+15)
@@ -220,6 +222,9 @@ def films(o,tl,x,look,texts,kinds,info,rng,log,check,progress):
     if not pics:raise ValueError('영상에서 그림을 읽지 못했습니다.')
     note=''   # 추가 장면은 4K로 출력할 때도 1080으로 그린 뒤 키웁니다 (hyper.picture). 4K로 그리면 시간과 용량이 너무 커집니다
     log('추가 장면에 쓸 자동차 찾는 중');car=cut_car(o['files'],info,check);look=dict(look,accent=accent(car[0] if car else pics[0],look['accent']))
+    if look.get('night'):   # 제목과 엔딩에 쓰는 사진도 밤으로
+        pics=[night.apply(p,.6) for p in pics]
+        if car and night.survey(car[1])[2]>.5:car=np.dstack([night.tone(car[0][:,:,:3]),car[0][:,:,3]]),night.apply(car[1],.6)
     names={f'p{k}.jpg':p for k,p in enumerate(pics)};back=cv.GaussianBlur(fit(cv.resize(car[1] if car else pics[0],None,fx=.35,fy=.35,interpolation=cv.INTER_AREA),size[0]//3,size[1]//3,'중앙 크롭'),(0,0),6)
     names['back.jpg']=cv.convertScaleAbs(back,alpha=.62);keys=[k for k in names if k!='back.jpg'];specs=[];busy=[]
     def beats(a,b):return [round((m-a)/fps,3) for m in marks if a<m<b]
@@ -266,7 +271,7 @@ def words(tl,look,texts,kinds):
 
 def run(o,wish,log=print,progress=lambda p:None,cancel=lambda:False,bought=lambda path:None,stage=lambda name:None,ask=None):
     """o = settings of the main window. wish = title, small, end (texts, may be empty), music (AI, OWN or PAID), scenes (kinds of hyper.KINDS), joint (one of relation.WAYS),
-    style (genre or None = chosen here), force (impact.FORCES 중 하나, 효과 세기), for PAID also song (settings of song.py).
+    style (genre or None = chosen here), force (impact.FORCES 중 하나, 효과 세기), night (True면 낮 장면을 밤처럼, night.py), for PAID also song (settings of song.py).
     plan = the answer of director.advise, when an AI outside this PC was asked. bought is told the file of a paid song at once, so that it is never lost.
     stage = 'song', 'look', 'films' 단계가 시작될 때 알립니다. 남은 시간 계산에 씁니다 (eta.py).
     ask = 내 음악에서 박자를 못 찾았을 때 BPM을 물어보는 함수 (engine.plan).
@@ -280,7 +285,7 @@ def run(o,wish,log=print,progress=lambda p:None,cancel=lambda:False,bought=lambd
         if p not in cache:cache[p]=read_info(p)
         return cache[p]
     log('AI가 영상을 살펴보는 중');style=wish.get('style') or choose_music(files,rng,o.get('style',''))[0];check();progress(3)
-    idea=wish.get('plan') or {};look=steady(LOOKS[mood(style)],o);o=dict(o,order='AI 자동',avoid=len(files)>1)
+    idea=wish.get('plan') or {};look=dict(steady(LOOKS[mood(style)],o),night=bool(wish.get('night')));o=dict(o,order='AI 자동',avoid=len(files)>1)
     kinds=[k for k in hyper.KINDS if k in wish['scenes']];note=''
     if idea.get('words'):look=dict(look,words=tuple(idea['words']))
     if wish['music'] in (AI,PAID):bpm,step,_,_,flash,_=PRESETS[style];o.update(style=style,bpm=bpm,step=step,flash=flash)   # 비트 줌과 흔들림은 메인 화면에서 고른 값을 지킵니다
@@ -308,7 +313,7 @@ def run(o,wish,log=print,progress=lambda p:None,cancel=lambda:False,bought=lambd
     relation.link(tl,files,spots,info,good,energies(x,timeline.cuts(tl),tl['fps']),weights,clips or (held[:1]+held[-1:] if turning else held),turning);check();progress(14)
     log('장면 사이의 관계에 맞는 효과 고르는 중');rows=relation.exact(tl,spots,info,shape,o['fit'],check);force,weak=impact.level(wish.get('force'),thumps(x)[0],x);turns,struck=decorate(tl,x,look,info,rows,turning,walks,force,rng);check()   # 음악이 잔잔하면 세기를 한 단계 낮춥니다;progress(16)
     joined=', '.join(f'{k} {turns.count(k)}' for k in dict.fromkeys(turns))
-    dark=float(np.mean([f.mean() for f in frames.each(lambda p:frame(p,info(p)[1]//2,200),files) if f is not None] or [128]))<75
+    dark=float(np.mean([f.mean() for f in frames.each(lambda p:frame(p,info(p)[1]//2,200),files) if f is not None] or [128]))<75 or look['night']
     texts=dict(title=wish['title'].strip()[:40] or idea.get('title') or rng.choice(look['titles'][dark]),small=wish['small'].strip()[:30] or idea.get('small') or look['small'],end=wish['end'].strip()[:40] or idea.get('end') or look['end'])
     if kinds and not note:
         stage('films');look['design']=designs.choose(mood(style),rng)   # one design set for the whole video
@@ -321,6 +326,7 @@ def run(o,wish,log=print,progress=lambda p:None,cancel=lambda:False,bought=lambd
     made=', '.join(hyper.KINDS[r['kind']] for r in tl.get('films',()))
     name={AI:style,PAID:'새 노래 '+style}.get(wish['music'],'내 음악');report=f"{name} · {mood(style)} 분위기 · {len(tl['shots'])}컷"+(f' · 전환 {joined}' if joined else '')+walked+(f" · 추가 장면 {made} ({look['design']} 디자인)" if made else ' · 추가 장면 없음')
     report+=f' · 효과 {impact.FORCES[force]}'+(' (음악이 잔잔해 한 단계 낮춤)' if weak else '')+(f' · 큰 비트 충격 {struck}곳' if struck else '')
+    if look['night']:report+=' · 밤 분위기'
     if heard:report+=' · 효과음 '+heard
     if idea:report+=f" · {idea['name']} 약 {idea['cost']:.3f}달러"
     return o,tl,report,'\n'.join(q for q in (short,note) if q)

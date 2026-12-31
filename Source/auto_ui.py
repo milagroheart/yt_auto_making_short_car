@@ -14,6 +14,7 @@ from tracks import BASE
 import random
 
 ANY='AI가 고르기'
+DAY,NIGHT='원본 그대로','밤처럼'
 WRITE,OWN,NONE='AI가 쓰기','직접 쓰기','가사 없이 목소리만'
 SCENES=dict(intro='제목 인트로',trio='3분할 화면',scan='차 조준 그래픽',outro='엔딩 글자')
 
@@ -39,6 +40,8 @@ class Auto:
   self.force=tk.StringVar(value=old.get('force',impact.USUAL));row=self.row('효과 세기');Choice(row,self.force,[(k,k) for k in impact.FORCES],size=13).pack(side='left');self.force_hint=self.text(row,'',11,M);self.force_hint.pack(side='left',padx=10)
   def tell(*_):self.force_hint.config(text=impact.HINTS[self.force.get()])
   self.force.trace_add('write',tell);tell()
+  # 시간대. '밤처럼'은 낮에 찍은 장면을 밤으로 바꿉니다 (night.py)
+  self.time=tk.StringVar(value=old.get('time',DAY));row=self.row('시간대');Choice(row,self.time,[(k,k) for k in (DAY,NIGHT)],size=13).pack(side='left');self.text(row,'밤처럼: 낮 장면을 밤 분위기로 바꿉니다',11,M).pack(side='left',padx=10)
   row=self.row('추가 장면');self.scenes={}
   for k,name in SCENES.items():
    v=self.scenes[k]=tk.BooleanVar(value=k in old.get('scenes',SCENES));tk.Checkbutton(row,text=name,variable=v,font=(F,13),bg=P,fg=T,selectcolor=BG,activebackground=P,activeforeground=A,bd=0).pack(side='left',padx=(0,12))
@@ -158,9 +161,9 @@ class Auto:
   if self.working:self.stop.set();self.say.set('중지하는 중… 끝나면 닫을 수 있습니다.');return
   self.keep();self.w.after_cancel(self.job);self.w.destroy()
  def keep(self):
-  Auto.last=dict({k:v.get() for k,v in self.fields.items()},music=self.music.get(),brain=self.brain.get(),genre=self.genre.get(),joint=self.joint.get(),force=self.force.get(),secs=self.app.var['duration'].get(),scenes=[k for k,v in self.scenes.items() if v.get()],voice=self.voice.get(),language=self.language.get(),how=self.how.get(),topic=self.topic.get(),lyrics=self.lines())
+  Auto.last=dict({k:v.get() for k,v in self.fields.items()},music=self.music.get(),brain=self.brain.get(),genre=self.genre.get(),joint=self.joint.get(),force=self.force.get(),time=self.time.get(),secs=self.app.var['duration'].get(),scenes=[k for k,v in self.scenes.items() if v.get()],voice=self.voice.get(),language=self.language.get(),how=self.how.get(),topic=self.topic.get(),lyrics=self.lines())
  def start(self):
-  a=self.app;kind=self.music.get();wish={k:v.get() for k,v in self.fields.items()};wish.update(found=self.found,music=kind,style=self.wanted(),joint=self.joint.get(),force=self.force.get(),scenes=[k for k,v in self.scenes.items() if v.get()])
+  a=self.app;kind=self.music.get();wish={k:v.get() for k,v in self.fields.items()};wish.update(found=self.found,music=kind,style=self.wanted(),joint=self.joint.get(),force=self.force.get(),night=self.time.get()==NIGHT,scenes=[k for k,v in self.scenes.items() if v.get()])
   if kind==autopilot.OWN and a.var['mode'].get()==MODES[3]:self.say.set('메인 화면의 음악이 ElevenLabs로 되어 있습니다. 여기서 새 노래를 고르거나, 메인 화면에서 내 음악을 고르세요.');return
   if kind==autopilot.PAID:
    if not vault().exists() and not DB.is_file():self.say.set('ElevenLabs API 키가 없습니다. 메인 화면의 설정 · API 키에서 먼저 저장하세요.');return

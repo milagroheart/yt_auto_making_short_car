@@ -135,6 +135,7 @@
 | 음악 종류 단추(v1.2.23 이후 추가, 버전은 올리지 않음) | `BeatCut.pick_source`가 내 음악은 음원 보관함, ElevenLabs는 노래 만들기 창을 엶(따로 있던 두 단추는 사용자 요청으로 삭제). `video_sound`가 영상 소리에 쓰는 첫 영상의 정보를 보여 줌. 자동 추천이 어두운 자동차 영상마다 사이버펑크만 골라, `autopilot.vary`로 비슷한 장르까지 바꿔 가며 고르고 추천 창은 `autopilot.widen`으로 넓힘. 리눅스 화면 시험만 함 |
 | 안 쓰는 파일 정리(v1.2.22 이후 추가, 버전은 올리지 않음) | 프로젝트 메뉴에서 엶. `cleanup.py`(찾기 `find`, 휴지통 `remove`), 창은 `cleanup_ui.py`. project.json과 지금 화면의 설정에 있는 글자를 모두 경로로 보고 견주므로 새 기능의 파일도 '쓰는 중'으로 남음. 대상은 Media, Timeline의 `track_*.wav` · `film_*`, Exports의 `BeatCut_*.mp4`(같은 이름의 json 포함)뿐이고, 완성 영상은 처음에 골라 두지 않음. 가사, 링크 저장, 공용 음악은 대상이 아님. 리눅스에서만 시험함(휴지통은 가짜로 대신함). 설명서와 README에는 아직 없음 |
 | AI 자동 완성 예상 시간(v1.2.22 이후 추가, 버전은 올리지 않음) | `eta.py`. 단계(song, look, films, export)별 기본 시간에 최근 기록 5개의 가운데 값을 곱함. 기록은 `.cache\ai-times.json`에 완성했을 때만 남김. `autopilot.run`이 `stage`로 단계를 알리고, 영상 출력 중에는 실제 속도로 계산함. 선택 창은 `auto_ui.py`의 `show_guess`, 진행 중 글은 `BeatCut.py`의 `show_clock`. 단계를 새로 만들거나 순서를 바꾸면 `Track.stage`도 확인할 것 |
+| 밤 분위기(12월 31일 추가, 버전은 올리지 않음) | `night.py`. 낮 장면을 밤처럼 바꾸는 색감 효과. 하늘은 색과 매끈함으로 찾고(`survey`), 땅과 차는 `tone`. 세기 60에서 완전한 밤, 그 위는 더 어두움. 어두운 장면은 거의 그대로 둠. `effects.apply`에서 가장 먼저 그림. 전환에 보이는 다음 장면은 `engine.opening`에서 따로 남겨 줌. AI 자동 완성의 '시간대 · 밤처럼'은 모든 클립에 넣음(`autopilot.decorate`). 설명서와 README에는 아직 없음 |
 | 가사·보컬 | `song.py`, `song_ui.py`, `translate.py`, 영어 문구 `phrases.py`, `phrase_ui.py`, `voice_bank.py`, `voice_ui.py`, `mix_voice.py`, `lyric_archive.py` |
 | 프로젝트·설정·음원 보관함 | `projects.py`, `preferences.py`, `tracks.py`, `library_ui.py` |
 

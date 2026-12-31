@@ -335,12 +335,13 @@ class Composer:
   if not ok:raise ValueError('프레임을 읽을 수 없습니다. '+Path(s['file']).name)
   f=self.wheeled(ci,i,self.plated(s,f,k),k,self.now(ci,i))   # 전환에 보이는 첫 장면과 끝 장면의 바퀴도 이어지게
   beat=max(0,int(np.searchsorted(self.grid,i,side='right'))-1)
-  g=corrected(f,self.w,self.h,self.o,ai);cfg=self.configs[ci];plain=dict(cfg,names=[]);dt=(i-self.grid[beat])/self.fps
+  g=corrected(f,self.w,self.h,self.o,ai);cfg=self.configs[ci];keep=[k for k in cfg['names'] if k==effects.night.NAME];plain=dict(cfg,names=keep);dt=(i-self.grid[beat])/self.fps
   first=[k for k in reveal.NAMES if k in cfg['names']];clear=motion(g,plain,beat,dt,self.o)
-  new=motion(g,dict(plain,names=first),beat,dt,self.o,self.age(ci,i)) if first else clear
+  new=motion(g,dict(plain,names=keep+first),beat,dt,self.o,self.age(ci,i)) if first else clear
   if not part:return new,clear
   # Move the mask with the same zoom and tilt as the picture.
-  def shape(m):return motion(m,dict(plain,color={}),beat,dt,self.o)
+  # 전환에 보이는 다음 장면도 밤으로 보이게 밤 분위기(keep)는 남기고, 마스크에는 쓰지 않습니다.
+  def shape(m):return motion(m,dict(plain,names=[],color={}),beat,dt,self.o)
   p,how=partcut.outline(s,part,None if ai else f);m=shape(partcut.place(p,f.shape[1],f.shape[0],self.w,self.h,self.o['fit'])) if how else None
   if m is None or not partcut.usable(m):
    m=partcut.middle(part,self.w,self.h);self.log(f'클립 {ci+1} · {part}의 위치를 찾지 못해 화면 가운데를 사용합니다. 타임라인 편집의 위치 지정으로 정할 수 있습니다.')
