@@ -16,7 +16,7 @@ from voice_bank import confirm_text
 from mix_voice import soundtrack
 from bpm_ui import AskBpm   # 박자를 못 찾았을 때 BPM을 묻는 창
 from song import FIELDS,normalize_song,payload,chop_voice,sound_name,effective,background
-from library_ui import Library,center,place
+from library_ui import Library,center,place,screen_area
 from sequence import MODES_ORDER,estimate
 from engine import *
 from recommend import recommend
@@ -714,19 +714,46 @@ class UI:
   btn(p,'고정 해제',reset)
   label(row(),'중간에 사용할 다른 영상이 없으면 고정 영상도 재사용합니다.')
   label(row(),'끝을 고정하면 화면 반복 전환은 생략합니다. 음원 반복은 유지됩니다.')
-  weights=self.weights.copy();p=row()
-  box=tk.Listbox(p,bg=P,fg=T,font=font,width=60,height=6,selectbackground='#315953',exportselection=False)
-  sb=ttk.Scrollbar(p,command=box.yview);box.configure(yscrollcommand=sb.set);box.pack(side='left',fill='x',expand=True);sb.pack(side='left',fill='y')
-  def fill(i=0):
-   box.delete(0,'end')
+  weights=self.weights.copy();p=row();p.pack_configure(fill='both',expand=True)   # 창을 늘리면 이 목록이 함께 커집니다
+  box=tk.Listbox(p,bg=P,fg=T,font=font,width=60,height=6,selectbackground='#315953',selectforeground=T,exportselection=False,selectmode='extended',activestyle='none')   # Ctrl, Shift, 끌기로 여러 개 선택
+  sb=ttk.Scrollbar(p,command=box.yview);box.configure(yscrollcommand=sb.set);box.pack(side='left',fill='both',expand=True);sb.pack(side='left',fill='y')
+  picked=tk.StringVar();state=dict(rows=set(),job=None)   # rows: 직전에 선택된 줄, job: 예약한 미리보기
+  def fill(rows):
+   # 비중이 바뀌면 목록을 다시 채웁니다. 선택한 줄과 스크롤 위치는 그대로 둡니다
+   top=box.yview()[0];box.delete(0,'end')
    for n,weight in enumerate(weights):box.insert('end',f' {weight:g}×    '+names[n+1])
-   if weights:box.selection_set(i);box.see(i)
-  fill()
+   for i in rows:box.selection_set(i)
+   box.yview_moveto(top);count()
+  def count():
+   state['rows']=set(box.curselection());picked.set(f"{len(state['rows'])}개 선택")
+  def look(i):
+   # 메인 화면의 목록에서 같은 영상을 고르면 메인 미리보기에 장면이 나옵니다 (picked)
+   state['job']=None
+   if i<len(self.files):self.list.selection_set(str(i));self.list.see(str(i))
+  def choose(event=None):
+   # 방금 고른 영상을 보여 줍니다. 여러 개를 끌어서 고를 때는 마지막 영상만 읽도록 잠깐 기다립니다
+   old=state['rows'];count();now=state['rows'];new=now-old or (now if len(now)==1 else set())
+   if not new:return
+   if state['job']:self.r.after_cancel(state['job'])
+   anchor=box.index('anchor');i=max(new,key=lambda n:abs(n-anchor));state['job']=self.r.after(60,lambda:look(i))
+  def play(event):
+   # 두 번 누르면 메인 미리보기에서 재생하고, 다시 두 번 누르면 멈춥니다
+   if event.state&5:return   # Shift나 Ctrl을 누른 채면 선택만 바꿉니다
+   i=box.nearest(event.y)
+   if not 0<=i<len(self.files):return
+   if self.clip.path==self.files[i]:self.clip.stop()
+   else:self.start_clip(i)
+  def every(event=None):box.selection_set(0,'end');count();return 'break'
+  box.bind('<<ListboxSelect>>',choose);box.bind('<Double-Button-1>',play);box.bind('<Triple-Button-1>',lambda e:'break');box.bind('<Control-a>',every)
+  start=(self.list.curselection() or (0,))[0];fill([start] if weights else []);box.see(start);box.selection_anchor(start);box.activate(start)
   def change(value):
-   if box.curselection():
-    i=box.curselection()[0];weights[i]=value;fill(i)
+   # 선택한 영상 모두에 같은 비중을 넣습니다
+   for i in box.curselection():weights[i]=value
+   fill(box.curselection())
+  label(row(),'누르면 메인 화면에 장면 표시 · 두 번 누르면 재생 · Ctrl, Shift, 끌기로 여러 개 선택')
   p=row();label(p,'사용 비중')
   for value in [.5,1,2,3,4]:btn(p,f'{value:g}×',lambda v=value:change(v))
+  btn(p,'전체 선택',every);tk.Label(p,textvariable=picked,font=font,bg=BG,fg=A).pack(side='left',padx=4)
   label(row(),'비중은 중간 컷의 상대 빈도입니다. 중복 방지가 우선합니다.')
   def save():
    indices=[names.index(v.get())-1 for v in pins]
@@ -735,7 +762,11 @@ class UI:
    w.destroy();self.summary()
    if self.files:self.refresh((self.list.curselection() or [0])[0])
   p=row();btn(p,'적용',save);btn(p,'취소',w.destroy)
-  center(w,self.r);w.grab_set()
+  # 목록 6줄일 때가 창의 최소 크기입니다. 처음에는 화면에 들어가는 만큼 최대 14줄까지 보여 줍니다 (90 = 제목 줄과 여백)
+  w.withdraw();w.update_idletasks();H=screen_area(self.r)[3]
+  wide,high=w.winfo_reqwidth(),w.winfo_reqheight();w.minsize(wide,high);line=max(1,box.winfo_reqheight()//6)
+  # box의 높이 설정은 6줄로 두고 창만 키웁니다. 그래야 창을 줄여도 아래 단추가 잘리지 않습니다
+  place(w,self.r,(wide,high+line*max(0,min(8,(H-90-high)//line))));w.deiconify();w.grab_set();box.focus_set()   # 화면 한가운데에 엽니다
  def order_config(self):
   return dict(fx=self.fx,fx_rows=self.fx_rows.copy(),zones=self.zones.copy(),order=self.order,avoid=self.avoid,exclusive=self.exclusive,cars=self.find_cars,opening=self.pins[0],closing=self.pins[1],weights=self.weights.copy())
  def add(self):
