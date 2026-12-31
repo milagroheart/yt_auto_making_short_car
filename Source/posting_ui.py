@@ -18,31 +18,36 @@ class Posting:
   self.app=app;self.q=queue.Queue();self.working=False;self.stop=threading.Event();self.data=None;self.n=0;old=self.last;self.auto=old.get('auto','')
   video=video or app.result;self.video=str(video) if video and Path(video).is_file() else ''
   w=self.w=tk.Toplevel(app.r);w.title('BeatCut   /   업로드 문구 추천');w.configure(bg=P,padx=20,pady=14);w.transient(app.r)
-  row=self.row('영상');self.name=tk.Label(row,font=(F,12),bg=P,fg=T,anchor='w');self.pick=small(row,'다른 영상 고르기',self.choose,size=12,pady=3);self.pick.pack(side='right');self.name.pack(side='left',fill='x',expand=True)
+  row=self.row('영상');self.name=tk.Label(row,font=(F,13),bg=P,fg=T,anchor='w');self.pick=small(row,'다른 영상 고르기',self.choose,size=13,pady=3);self.pick.pack(side='right');self.name.pack(side='left',fill='x',expand=True)
   # AI가 다른 영상에서 찾은 이름은 이어 쓰지 않습니다. 직접 적은 이름은 그대로 둡니다.
   name=old.get('car','')
   if name and name==self.auto and old.get('video')!=self.video:name=self.auto=''
   self.car=self.entry('차 이름',name,'예: BMW M4 (비우면 "이 차"로 씁니다)');row=self.car_row
-  self.eye=small(row,'',self.look,size=12,pady=3);self.eye.pack(side='right')   # 사진을 보고 차 이름 찾기, carname.py
+  self.eye=small(row,'',self.look,size=13,pady=3);self.eye.pack(side='right')   # 사진을 보고 차 이름 찾기, carname.py
   self.topic=self.entry('영상 내용',old.get('topic',''),'예: 야간 드라이브, 배기음 (쉼표로 구분, 비워도 됨)')
-  row=self.row('언어');self.lang=tk.StringVar(value=old.get('lang',posting.LANGS[0]));Choice(row,self.lang,[(k,k) for k in posting.LANGS],size=12).pack(side='left')
-  tk.Label(row,text='추천 방법',font=(F,13),bg=P,fg=M).pack(side='left',padx=(24,10));self.brain=tk.StringVar(value=old.get('brain',director.LOCAL));Choice(row,self.brain,[(k,k) for k in (director.LOCAL,*director.SERVICES)],size=12).pack(side='left')
-  row=self.row('');self.go=small(row,'추천 받기',self.start,BG,13,True);self.go.config(bg=A);self.go.pack(side='left');self.more=small(row,'다른 제목 보기',self.other);self.more.pack(side='left',padx=8)
-  self.say=tk.StringVar();tk.Label(row,textvariable=self.say,font=(F,11),bg=P,fg=A,anchor='w',justify='left',wraplength=560).pack(side='left',fill='x',expand=True)
+  row=self.row('언어');self.lang=tk.StringVar(value=old.get('lang',posting.LANGS[0]));Choice(row,self.lang,[(k,k) for k in posting.LANGS],size=13).pack(side='left')
+  tk.Label(row,text='추천 방법',font=(F,14),bg=P,fg=M).pack(side='left',padx=(24,10));self.brain=tk.StringVar(value=old.get('brain',director.LOCAL));Choice(row,self.brain,[(k,k) for k in (director.LOCAL,*director.SERVICES)],size=13).pack(side='left')
+  row=self.row('');self.go=small(row,'추천 받기',self.start,BG,14,True);self.go.config(bg=A);self.go.pack(side='left');self.more=small(row,'다른 제목 보기',self.other);self.more.pack(side='left',padx=8)
+  self.say=tk.StringVar();tk.Label(row,textvariable=self.say,font=(F,12),bg=P,fg=A,anchor='w',justify='left',wraplength=620).pack(side='left',fill='x',expand=True)
   self.box={}
   for k,title,high in ROWS:
-   row=self.row(title,'n');b=small(row,'복사',None,size=12);b.config(command=lambda k=k,b=b:self.copy(k,b));b.pack(side='right',anchor='n',padx=(8,0))
-   t=self.box[k]=tk.Text(row,height=high,width=72,wrap='word',font=(F,12),bg=B,fg=T,insertbackground=T,bd=0,padx=8,pady=5,undo=True);t.pack(side='left',fill='x',expand=True)
-  tk.Label(w,text='글은 여기서 고칠 수 있습니다. 유튜브 태그는 업로드 화면의 "자세히 보기" 아래쪽 태그 칸에 붙여 넣으세요.',font=(F,11),bg=P,fg=M,anchor='w').pack(fill='x',pady=(6,0))
+   row=self.row(title,'n');b=small(row,'복사',None,size=13);b.config(command=lambda k=k,b=b:self.copy(k,b));b.pack(side='right',anchor='n',padx=(8,0))
+   t=self.box[k]=tk.Text(row,height=high,width=66,wrap='word',font=(F,14),bg=B,fg=T,insertbackground=T,bd=0,padx=8,pady=5,undo=True);t.pack(side='left',fill='both',expand=True)
+   if k=='about':tall=row;row.pack(fill='both',expand=True)   # 창을 키우면 설명 칸이 늘어납니다
+   if k=='tags':tags=row
+  hint=tk.Label(w,text='글은 여기서 고칠 수 있습니다. 유튜브 태그는 업로드 화면의 "자세히 보기" 아래쪽 태그 칸에 붙여 넣으세요.',font=(F,12),bg=P,fg=M,anchor='w');hint.pack(fill='x',pady=(6,0))
   row=self.row('');self.leave=small(row,'닫기',self.close);self.leave.pack(side='right');self.keep=small(row,'텍스트 파일로 저장',self.save);self.keep.pack(side='right',padx=8)
   self.tube=small(row,'유튜브에 올리기 · 예약',self.youtube,A);self.tube.pack(side='left')   # youtube_ui.py
+  # 설명 아래쪽은 창 바닥에 붙여서, 창을 줄이면 설명 칸만 줄고 단추는 가려지지 않습니다.
+  for part in (row,hint,tags):part.pack(side='bottom',before=tall)
+  w.update_idletasks();w.minsize(w.winfo_reqwidth(),w.winfo_reqheight()-self.box['about'].winfo_reqheight()//2)
   w.protocol('WM_DELETE_WINDOW',self.close);self.show();center(w,app.r);w.grab_set();self.poll()
   if self.brain.get()==director.LOCAL:self.start()   # 무료 추천은 바로 보여 줍니다
   if self.video and not self.car.get().strip() and carname.installed():self.look(True)   # 이름이 비어 있으면 AI가 찾아 채웁니다
  def row(self,name,anchor='w'):
-  r=tk.Frame(self.w,bg=P);r.pack(fill='x',pady=4);tk.Label(r,text=name,font=(F,12),bg=P,fg=M,width=14,anchor=anchor+'w' if anchor=='n' else anchor,justify='left').pack(side='left',anchor=anchor);return r
+  r=tk.Frame(self.w,bg=P);r.pack(fill='x',pady=4);tk.Label(r,text=name,font=(F,13),bg=P,fg=M,width=14,anchor=anchor+'w' if anchor=='n' else anchor,justify='left').pack(side='left',anchor=anchor);return r
  def entry(self,name,value,hint):
-  row=self.row(name);v=tk.StringVar(value=value);self.car_row=row if name=='차 이름' else self.car_row;tk.Entry(row,textvariable=v,font=(F,13),bg=B,fg=T,insertbackground=T,bd=0,width=30).pack(side='left',ipady=4);tk.Label(row,text=hint,font=(F,11),bg=P,fg=M).pack(side='left',padx=10);return v
+  row=self.row(name);v=tk.StringVar(value=value);self.car_row=row if name=='차 이름' else self.car_row;tk.Entry(row,textvariable=v,font=(F,14),bg=B,fg=T,insertbackground=T,bd=0,width=30).pack(side='left',ipady=4);tk.Label(row,text=hint,font=(F,12),bg=P,fg=M).pack(side='left',padx=10);return v
  def show(self):
   self.name.config(text=Path(self.video).name if self.video else '선택한 영상 없음')
   self.eye.config(text='중지' if self.working=='look' else 'AI로 차 이름 찾기' if carname.installed() else f'차 이름 AI 설치 ({carname.need()/1e9:.1f}GB)',state='normal' if self.working in (False,'look') else 'disabled')

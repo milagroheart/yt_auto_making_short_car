@@ -9,6 +9,7 @@ from main_ui import Choice,Length,Fold,ClipList,Sorter,natural,WEIGHTS,shape,sha
 from mark_ui import Editor
 from watermark import DEFAULT,Mark
 from projects import Projects,asset
+from links_ui import Links
 from tracks import MUSIC,clock
 from clip_player import ClipPlayer,Controls
 from voice_bank import confirm_text
@@ -47,6 +48,7 @@ class UI:
   style.map('TCombobox',fieldbackground=[('readonly',B)],foreground=[('readonly',T)],selectbackground=[('readonly',B)],selectforeground=[('readonly',T)])
   style.configure('Horizontal.TProgressbar',troughcolor=B,background=A,borderwidth=0,lightcolor=A,darkcolor=A)
   top=tk.Frame(root,bg=BG);top.pack(fill='x',padx=24,pady=(18,14))
+  self.links=Links(root,top)   # 올린 유튜브 링크. 링크가 있는 프로젝트에서만 제목 줄 아래에 나옵니다
   logo=self.txt(top,'BEATCUT',21,A,'bold');logo.config(cursor='hand2');logo.pack(side='left');logo.bind('<Double-Button-1>',lambda e:self.help())   # 더블클릭하면 도움말, help_ui.py
   self.help_win=None
   tk.Label(top,text=f'{version.label()}  ·  {version.DATE}',font=('맑은 고딕',12),bg=BG,fg=M).pack(side='left',padx=(8,0),pady=(8,0))   # 설명서와 맞춰 볼 버전

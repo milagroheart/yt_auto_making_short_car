@@ -1,9 +1,10 @@
-"""완성한 쇼츠를 유튜브에 올리고 공개 시간을 예약합니다. 화면은 youtube_ui.py에 있습니다.
+"""완성한 쇼츠를 유튜브에 올리고 공개 시간을 예약합니다. 이미 올린 영상의 정보와 재생목록도 고칩니다. 화면은 youtube_ui.py에 있습니다.
 
 사용자가 Google Cloud에서 직접 만든 데스크톱 앱 키로 브라우저에서 로그인합니다. 비밀번호는 BeatCut을 거치지 않습니다.
 키와 로그인 정보는 다른 API 키처럼 Windows 암호화로 BeatCut-Private/youtube.dpapi에 저장하고, 화면이나 기록에 남기지 않습니다.
 """
 import base64,hashlib,http.client,json,secrets,time,urllib.error,urllib.parse,urllib.request,webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime,timedelta,timezone
 from http.server import BaseHTTPRequestHandler,HTTPServer
 from pathlib import Path
@@ -11,7 +12,8 @@ from music import getkey,setkey,vault
 
 AUTH='https://accounts.google.com/o/oauth2/v2/auth';TOKEN='https://oauth2.googleapis.com/token';REVOKE='https://oauth2.googleapis.com/revoke'
 API='https://www.googleapis.com/youtube/v3/';UPLOAD='https://www.googleapis.com/upload/youtube/v3/videos'
-SCOPE_UP='https://www.googleapis.com/auth/youtube.upload';SCOPES=SCOPE_UP+' https://www.googleapis.com/auth/youtube.readonly'   # 올리기 + 채널 이름 읽기
+SCOPE_UP='https://www.googleapis.com/auth/youtube.upload';SCOPE_LIST='https://www.googleapis.com/auth/youtube.force-ssl'
+SCOPES=' '.join((SCOPE_UP,'https://www.googleapis.com/auth/youtube.readonly',SCOPE_LIST))   # 올리기 + 채널 이름 읽기 + 재생목록 바꾸기
 SETUP='https://console.cloud.google.com/auth/overview/personal';ENABLE='https://console.cloud.google.com/apis/library/youtube.googleapis.com'
 PART=8*1024*1024   # 한 번에 보내는 크기. 256KB의 배수여야 합니다
 SOON=10            # 예약은 지금부터 이만큼(분) 뒤부터. 올리는 동안 예약 시간이 지나지 않게 합니다
@@ -20,7 +22,9 @@ MODES=('예약 공개','바로 공개','비공개')
 WHY=dict(accessNotConfigured='Google Cloud에서 YouTube Data API v3를 "사용"으로 켠 뒤 몇 분 후 다시 하세요.',quotaExceeded='오늘 쓸 수 있는 유튜브 API 한도를 넘었습니다. 내일 다시 하세요.',
  uploadLimitExceeded='이 채널이 하루에 올릴 수 있는 영상 수를 넘었습니다. 내일 다시 하세요.',youtubeSignupRequired='이 계정에는 유튜브 채널이 없습니다. 유튜브에서 채널을 먼저 만드세요.',
  invalidTitle='유튜브가 제목을 받지 않았습니다. 제목을 줄이거나 바꾸세요.',invalidDescription='유튜브가 설명을 받지 않았습니다. 설명을 줄이거나 바꾸세요.',invalidTags='유튜브가 태그를 받지 않았습니다. 태그를 줄이세요.',
- invalidPublishAt='예약 시간을 확인하세요.',insufficientPermissions='업로드 권한이 없습니다. 로그아웃한 뒤 다시 로그인하며 모든 항목을 허용하세요.')
+ invalidPublishAt='예약 시간을 확인하세요. 한 번 공개했던 영상은 예약할 수 없습니다.',forbiddenPrivacySetting='이 영상의 공개 방식은 바꿀 수 없습니다. YouTube 스튜디오에서 확인하세요.',insufficientPermissions='업로드 권한이 없습니다. 로그아웃한 뒤 다시 로그인하며 모든 항목을 허용하세요.')
+WHY.update(playlistNotFound='재생목록을 찾지 못했습니다. 유튜브에서 지웠는지 확인하세요.',videoNotFound='유튜브에서 영상을 찾지 못했습니다. 조금 뒤 다시 하세요.',playlistItemNotFound='이미 재생목록에서 빠진 영상입니다.',
+ playlistContainsMaximumNumberOfVideos='재생목록이 가득 찼습니다.',ACCESS_TOKEN_SCOPE_INSUFFICIENT='재생목록 권한이 없습니다. 다시 로그인하며 모든 항목을 허용하세요.')
 WHY['SERVICE_DISABLED']=WHY['accessNotConfigured'];WHY['rateLimitExceeded']='요청이 잠시 몰렸습니다. 조금 뒤 다시 하세요.'
 
 class LoginNeeded(ValueError):
@@ -101,7 +105,7 @@ def login(client,check=lambda:None,browser=webbrowser.open,wait=300):
     except OFFLINE:raise ValueError('Google에 연결하지 못했습니다. 인터넷을 확인하세요.') from None
     if SCOPE_UP not in str(d.get('scope','')).split():raise ValueError('유튜브 업로드 권한이 빠졌습니다. 다시 로그인하며 모든 항목을 허용하세요.')
     if not d.get('refresh_token') or not d.get('access_token'):raise ValueError('Google의 답을 읽지 못했습니다. 다시 시도하세요.')
-    return dict(id=client['id'],secret=client.get('secret',''),refresh=d['refresh_token'],channel=channel(d['access_token']))
+    return dict(id=client['id'],secret=client.get('secret',''),refresh=d['refresh_token'],channel=channel(d['access_token']),lists=SCOPE_LIST in str(d['scope']).split())   # lists: 재생목록을 바꿀 수 있는 로그인인지
 
 def channel(access):
     """로그인한 채널의 이름. 다른 채널에 잘못 올리지 않도록 화면에 보여 줍니다."""
@@ -126,6 +130,58 @@ def logout(d):
     except (OSError,ValueError):ok=False
     store(dict(id=d['id'],secret=d.get('secret','')));return ok
 
+# ---- 재생목록
+def call(access,name,method='GET',payload=None,**query):
+    """유튜브 API를 한 번 부르고 답(dict)을 받습니다."""
+    head={'Authorization':'Bearer '+access};data=None
+    if payload is not None:data=json.dumps(payload).encode();head['Content-Type']='application/json; charset=UTF-8'
+    try:
+        with open_(urllib.request.Request(API+name+'?'+urllib.parse.urlencode(query),data=data,method=method,headers=head),30) as r:return json.loads(r.read() or b'{}')
+    except urllib.error.HTTPError as e:raise explain(e) from None
+    except OFFLINE:raise ValueError('유튜브에 연결하지 못했습니다. 인터넷을 확인하세요.') from None
+    except ValueError:raise ValueError('유튜브의 답을 읽지 못했습니다. 다시 시도하세요.') from None
+
+def playlists(access):
+    """내 재생목록 [(id, 이름)]. 비공개 목록도 나옵니다."""
+    rows=[];page={}
+    while True:
+        d=call(access,'playlists',part='snippet',mine='true',maxResults=50,**page)
+        rows+=[(r['id'],str(r['snippet']['title'])) for r in d.get('items') or ()]
+        if not d.get('nextPageToken') or len(rows)>=1000:return rows
+        page=dict(pageToken=d['nextPageToken'])
+
+def recent(access):
+    """최근에 올린 영상 50개 [(id, 제목)]. 비공개와 예약 영상도 나오고, BeatCut으로 올리지 않은 영상도 나옵니다."""
+    rows=call(access,'channels',part='contentDetails',mine='true').get('items') or []
+    if not rows:raise ValueError(WHY['youtubeSignupRequired'])
+    d=call(access,'playlistItems',part='snippet',playlistId=rows[0]['contentDetails']['relatedPlaylists']['uploads'],maxResults=50)
+    return [(r['snippet']['resourceId']['videoId'],str(r['snippet']['title'])) for r in d.get('items') or ()]
+
+def places(access,video,lists):
+    """영상이 들어 있는 재생목록 {목록 id: [항목 id]}. 항목 id는 목록에서 뺄 때 씁니다."""
+    def look(p):return p,[r['id'] for r in call(access,'playlistItems',part='id',playlistId=p,videoId=video,maxResults=50).get('items') or ()]
+    with ThreadPoolExecutor(6) as pool:return {p:ids for p,ids in pool.map(look,lists) if ids}
+
+def join(access,video,playlist,sleep=time.sleep):
+    """영상을 재생목록에 넣습니다. 이미 있으면 그대로 둡니다. 막 올린 영상은 바로 안 될 수 있어 몇 번 다시 합니다."""
+    for n in range(4):
+        try:
+            if not places(access,video,[playlist]):call(access,'playlistItems','POST',dict(snippet=dict(playlistId=playlist,resourceId=dict(kind='youtube#video',videoId=video))),part='snippet')
+            return
+        except LoginNeeded:raise
+        except ValueError as e:
+            if n==3 or str(e) in (WHY['playlistNotFound'],WHY['quotaExceeded'],WHY['ACCESS_TOKEN_SCOPE_INSUFFICIENT'],WHY['insufficientPermissions'],WHY['playlistContainsMaximumNumberOfVideos']):raise
+            sleep(2*n+1)
+
+def move(access,video,want,lists):
+    """영상이 want의 재생목록에만 들어 있게 합니다. 먼저 넣고 나서 빼므로 중간에 실패해도 모든 목록에서 사라지지 않습니다. 영상 자체는 지우지 않습니다."""
+    have=places(access,video,lists)
+    for p in want:
+        if p not in have:join(access,video,p)
+    for p,ids in have.items():
+        if p not in want:
+            for i in ids:call(access,'playlistItems','DELETE',id=i)
+
 # ---- 올릴 내용
 def parse_time(day,clock,now=None):
     """화면에 적은 이 PC의 날짜와 시각 -> 시간대가 붙은 시각."""
@@ -136,18 +192,62 @@ def parse_time(day,clock,now=None):
     if when>now+timedelta(days=365):raise ValueError('예약 시간이 1년보다 멉니다. 날짜를 확인하세요.')
     return when
 
-def body(title,about,tags,mode,when=None,kids=False,synthetic=False):
-    """유튜브에 보내는 영상 정보. 공개 방식은 항상 직접 적습니다. 비워 두면 유튜브가 전체 공개로 올립니다."""
-    title=' '.join(title.split());about=about.strip();rows=[t.strip() for t in tags.replace('\n',',').split(',') if t.strip()]
+def split_tags(text):return [t.strip() for t in text.replace('\n',',').split(',') if t.strip()]
+def stamp(when):return when.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+def texts(title,about,tags):
+    """제목, 설명, 태그를 유튜브의 제한에 맞는지 보고 snippet 모양으로 돌려줍니다."""
+    title=' '.join(title.split());about=about.strip();rows=split_tags(tags)
     if not title:raise ValueError('제목을 적으세요.')
     if len(title)>100:raise ValueError(f'제목은 100자까지입니다. 지금 {len(title)}자입니다.')
     if len(about)>5000:raise ValueError(f'설명은 5000자까지입니다. 지금 {len(about)}자입니다.')
     if any(c in title+about for c in '<>'):raise ValueError('제목과 설명에는 < 와 > 를 쓸 수 없습니다.')
     if sum(len(t)+(2 if ' ' in t else 0) for t in rows)+max(0,len(rows)-1)>500:raise ValueError('태그는 모두 합쳐 500자까지입니다.')
+    return dict(title=title,description=about,tags=rows)
+
+def body(title,about,tags,mode,when=None,kids=False,synthetic=False):
+    """유튜브에 보내는 영상 정보. 공개 방식은 항상 직접 적습니다. 비워 두면 유튜브가 전체 공개로 올립니다."""
+    words=texts(title,about,tags)
     if mode not in MODES or (mode==MODES[0])!=(when is not None):raise ValueError('공개 방식을 고르세요.')
     status=dict(privacyStatus='public' if mode==MODES[1] else 'private',selfDeclaredMadeForKids=bool(kids),containsSyntheticMedia=bool(synthetic))
-    if when:status['publishAt']=when.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')   # 예약은 비공개로 올려 두고 시간이 되면 공개됩니다
-    return dict(snippet=dict(title=title,description=about,tags=rows,categoryId=CARS),status=status)
+    if when:status['publishAt']=stamp(when)   # 예약은 비공개로 올려 두고 시간이 되면 공개됩니다
+    return dict(snippet=dict(words,categoryId=CARS),status=status)
+
+# ---- 이미 올린 영상 고치기
+def details(access,video):
+    """영상의 지금 정보. snippet과 status가 들어 있습니다."""
+    rows=call(access,'videos',part='snippet,status',id=video).get('items') or []
+    if not rows:raise ValueError(WHY['videoNotFound'])
+    return rows[0]
+
+def planned(d):
+    """예약된 공개 시각. 예약이 없거나 이미 지났으면 None입니다."""
+    s=d['status']
+    try:t=datetime.fromisoformat(s['publishAt'].replace('Z','+00:00')).astimezone() if s.get('privacyStatus')=='private' else None
+    except (KeyError,ValueError,AttributeError):return None
+    return t if t and t>datetime.now().astimezone() else None
+
+def edit(access,video,words=None,kids=None,mode=None,when=None):
+    """바꾼 것만 고치고 새 정보를 돌려줍니다. None = 그대로 둡니다. words = title, description, tags 중 바꾼 것
+    유튜브는 보내지 않은 항목을 지우거나 처음 값으로 돌립니다. 그래서 방금 읽은 값을 모두 함께 보내고, 바꿀 것이 없는 묶음은 보내지 않습니다."""
+    d=details(access,video);out=dict(id=video);parts=[]
+    if words:
+        out['snippet']={k:d['snippet'][k] for k in ('title','description','tags','categoryId','defaultLanguage','defaultAudioLanguage') if k in d['snippet']};out['snippet'].update(words);parts.append('snippet')
+    if kids is not None or mode:
+        s=d['status'];new={k:s[k] for k in ('privacyStatus','embeddable','license','publicStatsViewable','selfDeclaredMadeForKids') if k in s};old=planned(d)
+        if old:new['publishAt']=s['publishAt']   # 지난 예약 시간을 보내면 바로 공개되므로 앞으로의 예약만 보냅니다
+        if kids is not None:new['selfDeclaredMadeForKids']=bool(kids)
+        if mode:
+            if s.get('privacyStatus')!='private':raise ValueError('이미 공개된 영상입니다. 공개 방식은 YouTube 스튜디오에서 바꾸세요.')
+            if mode not in MODES or (mode==MODES[0])!=(when is not None):raise ValueError('공개 방식을 고르세요.')
+            new.pop('publishAt',None);new['privacyStatus']='public' if mode==MODES[1] else 'private'
+            if when:new['publishAt']=stamp(when)
+        out['status']=new;parts.append('status')   # AI 장면 표시는 읽을 수 없지만, 보내지 않으면 유튜브가 그대로 둡니다
+    if parts:d.update({k:v for k,v in call(access,'videos','PUT',out,part=','.join(parts)).items() if k in parts})
+    s=d['status']
+    if (kids is not None and s.get('selfDeclaredMadeForKids',kids)!=kids) or (mode and (s.get('privacyStatus')!=out['status']['privacyStatus'] or bool(s.get('publishAt'))!=bool(when))):
+        raise ValueError('저장했지만 유튜브가 적용한 공개 방식이나 아동용 값이 고른 값과 다릅니다. YouTube 스튜디오에서 확인하세요.')
+    return d
 
 # ---- 올리기
 def upload(path,info,account,say=lambda part:None,check=lambda:None,sleep=time.sleep):
@@ -206,9 +306,15 @@ def records():
     return [r for r in rows if isinstance(r,dict)] if isinstance(rows,list) else []
 def mark(path):s=Path(path).stat();return [Path(path).name,s.st_size,s.st_mtime_ns]
 def uploaded(path):m=mark(path);return next((r for r in reversed(records()) if r.get('file')==m),None)
-def remember(m,answer,title,when):
-    rows=(records()+[dict(file=m,id=answer['id'],title=title,at=datetime.now().astimezone().isoformat(timespec='minutes'),when=when.isoformat() if when else '')])[-500:]
+def remember(m,answer,title,when,playlist='',kids=None,home=''):
+    write((records()+[dict(file=m,id=answer['id'],title=title,at=datetime.now().astimezone().isoformat(timespec='minutes'),when=when.isoformat() if when else '',list=playlist,kids=kids,home=str(home or ''))])[-500:])
+def write(rows):
     f=book();f.parent.mkdir(parents=True,exist_ok=True);tmp=f.with_suffix('.new');tmp.write_text(json.dumps(rows,ensure_ascii=False,indent=1),encoding='utf-8');tmp.replace(f)
+def reschedule(video,when):
+    """예약 시간을 바꾸면 기록도 고칩니다. 다음 영상의 예약 시간을 여기서 정하기 때문입니다."""
+    rows=records();mine=[r for r in rows if r.get('id')==video]
+    for r in mine:r['when']=when.isoformat() if when else ''
+    if mine:write(rows)
 def next_time(now=None):
     """처음 보여 줄 예약 시간: 마지막 예약의 다음 날 같은 시각, 예약이 없으면 다음 저녁 7시."""
     now=now or datetime.now().astimezone();last=[]
@@ -217,4 +323,33 @@ def next_time(now=None):
         except (KeyError,TypeError,ValueError):pass
     if last and max(last)>now:return max(last)+timedelta(days=1)
     t=now.replace(hour=19,minute=0,second=0,microsecond=0);return t if t>now+timedelta(minutes=30) else t+timedelta(days=1)
+# ---- 프로젝트마다 저장하는 링크. project.json과 따로 두어 자동 저장과 부딪히지 않습니다
+LINKS='youtube-links.json'
+def address(video):return 'https://youtu.be/'+urllib.parse.quote(str(video),safe='')
+def home(path,now=None):
+    """영상이 들어 있는 프로젝트 폴더. 프로젝트 밖의 영상이면 지금 연 프로젝트(now)입니다."""
+    return next((p for p in Path(path).resolve().parents if (p/'project.json').is_file()),now)
+def links(folder):
+    """프로젝트에서 올린 영상 [dict(id, title, at, when, mode)]. 새것이 앞입니다. 링크 저장이 생기기 전에 올린 영상은 올린 기록에서 찾습니다."""
+    if not folder:return []
+    try:rows=json.loads((Path(folder)/LINKS).read_text(encoding='utf-8'))
+    except (OSError,ValueError):rows=[]
+    rows=[r for r in rows if isinstance(r,dict) and isinstance(r.get('id'),str) and r['id']] if isinstance(rows,list) else [];have={r['id'] for r in rows}
+    for r in records():
+        f=r.get('file')
+        if r.get('id') and r['id'] not in have and not r.get('home') and isinstance(f,list) and f and (Path(folder)/'Exports'/str(f[0])).is_file():rows.append({k:r.get(k,'') for k in ('id','title','at','when')})
+    return sorted(rows,key=lambda r:str(r.get('at','')),reverse=True)
+def keep_link(folder,video,**new):
+    """링크를 더하거나, 이미 있으면 바뀐 제목과 예약 시간을 고칩니다."""
+    rows=links(folder);row=next((r for r in rows if r['id']==video),None)
+    if not row:row=dict(id=video,at=datetime.now().astimezone().isoformat(timespec='minutes'));rows.insert(0,row)
+    row.update(new);f=Path(folder)/LINKS;tmp=f.with_suffix('.new');tmp.write_text(json.dumps(rows,ensure_ascii=False,indent=1),encoding='utf-8');tmp.replace(f)
+def state(r,now=None):
+    """링크 옆에 보여 줄 짧은 설명."""
+    try:
+        t=datetime.fromisoformat(r['when']).astimezone();return f'{t:%m/%d %H:%M} '+('공개 예정' if t>(now or datetime.now().astimezone()) else '공개')
+    except (KeyError,TypeError,ValueError):pass
+    try:day=f"{datetime.fromisoformat(r['at']).astimezone():%m/%d} 올림"
+    except (KeyError,TypeError,ValueError):day=''
+    return ' · '.join(x for x in ('비공개' if r.get('mode')==MODES[2] else '',day) if x)
 def studio(video):return 'https://studio.youtube.com/video/'+urllib.parse.quote(str(video),safe='')+'/edit'

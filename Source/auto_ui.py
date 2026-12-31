@@ -2,7 +2,7 @@
 import queue,threading
 import tkinter as tk
 from tkinter import messagebox as mb,ttk
-import autopilot,director,eta,hyper,relation
+import autopilot,director,eta,hyper,impact,relation
 from engine import read_info
 from library_ui import center
 from lyric_archive import record
@@ -35,6 +35,10 @@ class Auto:
   self.spot=tk.Frame(w,bg=P);self.spot.pack(fill='x');self.build_song(old)
   # How neighbouring scenes are chosen and joined, see relation.py.
   self.joint=tk.StringVar(value=old.get('joint',relation.AUTO));row=self.row('장면 연결');Choice(row,self.joint,[(k,k) for k in relation.WAYS],size=13).pack(side='left')
+  # 효과 세기. 강부터는 큰 비트에 여러 충격 효과를 겹칩니다 (impact.py)
+  self.force=tk.StringVar(value=old.get('force',impact.USUAL));row=self.row('효과 세기');Choice(row,self.force,[(k,k) for k in impact.FORCES],size=13).pack(side='left');self.force_hint=self.text(row,'',11,M);self.force_hint.pack(side='left',padx=10)
+  def tell(*_):self.force_hint.config(text=impact.HINTS[self.force.get()])
+  self.force.trace_add('write',tell);tell()
   row=self.row('추가 장면');self.scenes={}
   for k,name in SCENES.items():
    v=self.scenes[k]=tk.BooleanVar(value=k in old.get('scenes',SCENES));tk.Checkbutton(row,text=name,variable=v,font=(F,13),bg=P,fg=T,selectcolor=BG,activebackground=P,activeforeground=A,bd=0).pack(side='left',padx=(0,12))
@@ -63,7 +67,7 @@ class Auto:
   Choice(self.row('가사',box),self.how,[(k,k) for k in (WRITE,OWN,NONE)],size=12).pack(side='left')
   self.words=tk.Frame(box,bg=P);Choice(self.row('언어',self.words),self.language,[(k,k) for k in FIELDS['language']],size=12).pack(side='left')
   row=self.topic_row=self.row('노래 주제',self.words);self.topic=self.entry(row,old.get('topic',''));self.write=small(row,'가사 쓰기 (무료)',lambda:self.prepare(None),A);self.write.pack(side='left',padx=8)
-  self.lyrics=tk.Text(self.words,height=6,width=56,wrap='word',font=(F,12),bg=B,fg=T,insertbackground=T,bd=0,padx=8,pady=5);self.lyrics.pack(fill='x',pady=4);self.lyrics.insert('1.0',old.get('lyrics','') if old.get('how')==OWN or old.get('secs')==self.app.var['duration'].get() else '')   # written lyrics fit one length only
+  self.lyrics=tk.Text(self.words,height=4,width=56,wrap='word',font=(F,12),bg=B,fg=T,insertbackground=T,bd=0,padx=8,pady=5);self.lyrics.pack(fill='x',pady=4);self.lyrics.insert('1.0',old.get('lyrics','') if old.get('how')==OWN or old.get('secs')==self.app.var['duration'].get() else '')   # written lyrics fit one length only
   self.text(box,'시작을 누르면 크레딧을 쓰기 전에 한 번 더 확인합니다. 만든 곡은 음원 보관함에 남습니다.',11,M).pack(side='bottom',fill='x')
  def new_brain(self):self.plan=self.style=None;self.show()
  def wanted(self):return None if self.genre.get() not in PRESETS else self.genre.get()   # genre chosen by the user
@@ -154,9 +158,9 @@ class Auto:
   if self.working:self.stop.set();self.say.set('중지하는 중… 끝나면 닫을 수 있습니다.');return
   self.keep();self.w.after_cancel(self.job);self.w.destroy()
  def keep(self):
-  Auto.last=dict({k:v.get() for k,v in self.fields.items()},music=self.music.get(),brain=self.brain.get(),genre=self.genre.get(),joint=self.joint.get(),secs=self.app.var['duration'].get(),scenes=[k for k,v in self.scenes.items() if v.get()],voice=self.voice.get(),language=self.language.get(),how=self.how.get(),topic=self.topic.get(),lyrics=self.lines())
+  Auto.last=dict({k:v.get() for k,v in self.fields.items()},music=self.music.get(),brain=self.brain.get(),genre=self.genre.get(),joint=self.joint.get(),force=self.force.get(),secs=self.app.var['duration'].get(),scenes=[k for k,v in self.scenes.items() if v.get()],voice=self.voice.get(),language=self.language.get(),how=self.how.get(),topic=self.topic.get(),lyrics=self.lines())
  def start(self):
-  a=self.app;kind=self.music.get();wish={k:v.get() for k,v in self.fields.items()};wish.update(found=self.found,music=kind,style=self.wanted(),joint=self.joint.get(),scenes=[k for k,v in self.scenes.items() if v.get()])
+  a=self.app;kind=self.music.get();wish={k:v.get() for k,v in self.fields.items()};wish.update(found=self.found,music=kind,style=self.wanted(),joint=self.joint.get(),force=self.force.get(),scenes=[k for k,v in self.scenes.items() if v.get()])
   if kind==autopilot.OWN and a.var['mode'].get()==MODES[3]:self.say.set('메인 화면의 음악이 ElevenLabs로 되어 있습니다. 여기서 새 노래를 고르거나, 메인 화면에서 내 음악을 고르세요.');return
   if kind==autopilot.PAID:
    if not vault().exists() and not DB.is_file():self.say.set('ElevenLabs API 키가 없습니다. 메인 화면의 설정 · API 키에서 먼저 저장하세요.');return

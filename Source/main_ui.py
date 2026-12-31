@@ -23,7 +23,7 @@ class Choice(tk.Frame):
  def show(self):
   now=str(self.var.get())
   for v,b in self.items.items():
-   on=v==now;b.config(bg=ON if on else B,fg=A if on else T,highlightbackground=A if on else B)
+   on=v==now;b.config(bg=ON if on else B,fg=A if on else T,highlightbackground=A if on else B,activebackground=ON if on else '#3a4450',activeforeground=A if on else T)   # 마우스만 올린 단추가 고른 것처럼 보이지 않게 합니다
 
 class Length(tk.Frame):
  """Common lengths as buttons and a field for any other length."""

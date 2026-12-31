@@ -6,7 +6,9 @@ import numpy as np
 
 SWIRL,HOLE,STRETCH,JELLY,TUNNEL,JUMP='소용돌이','블랙홀','늘이기','젤리','거울 터널','워프 전환'
 RIPPLE='물결 들썩임'   # 박자마다 화면 전체가 물결치며 들썩임
-BEAT=(SWIRL,HOLE,STRETCH,JELLY,TUNNEL,RIPPLE)
+SLAM='화면 강타'   # 큰 비트에 화면이 위아래로 내리꽂히며 세로로 번짐
+BLINK='암전 깜빡임'   # 화면이 짧게 두 번 꺼짐. 크게 터지기 직전에 씁니다
+BEAT=(SWIRL,HOLE,STRETCH,JELLY,TUNNEL,RIPPLE,SLAM,BLINK)
 OUT,INN=.3,.2   # seconds of the jump before and after the cut
 FALL='블랙홀 전환'   # 장면이 점으로 빨려 들어가고, 그 점이 커지며 다음 장면이 나옴 (v1.2.13)
 FALL_OUT,FALL_INN=.6,.5   # 블랙홀 전환이 컷 앞과 뒤에서 쓰는 시간(초)
@@ -87,8 +89,25 @@ def ripple(img,a,beat,dt,steady):
     # 처음 몇 프레임만 옆으로 번지며 밝아집니다.
     return cv.addWeighted(out,1+.35*glow,cv.blur(out,(max(1,round(s*.09*glow)),1)),.45*glow,0)
 
-FUNCTIONS={SWIRL:swirl,HOLE:hole,STRETCH:stretch,JELLY:jelly,TUNNEL:tunnel,RIPPLE:ripple}
-DECAY={SWIRL:5.,HOLE:5.5,STRETCH:4.5,JELLY:4.5,TUNNEL:6.5,RIPPLE:9.}
+def slam(img,a,beat,dt,steady):
+    """화면이 위나 아래로 내리꽂힌 뒤 튕기며 멈춥니다. 처음 몇 프레임은 세로로 길게 번지고 밝아집니다 (화면 강타)."""
+    h,w=img.shape[:2];s=min(w,h);way=1 if beat%2==0 else -1
+    move=a*s*.10*way*(math.sin(dt*9) if steady else math.cos(dt*34));k=1+.10*min(1.3,a)
+    m=np.float32([[k,0,w/2*(1-k)],[0,k,h/2*(1-k)+move]]);out=cv.warpAffine(img,m,(w,h),borderMode=cv.BORDER_REFLECT_101)
+    hot=0 if steady else a*math.exp(-13*dt);size=round(s*.2*hot)
+    if size>3:
+        # 번짐은 어차피 흐리므로 절반 크기로 빠르게 그립니다.
+        half=cv.blur(cv.resize(out,(w//2,h//2),interpolation=cv.INTER_AREA),(1,max(1,size//2)),borderType=cv.BORDER_REFLECT_101)
+        mix=min(1,hot*1.6);out=cv.addWeighted(out,1-mix,cv.resize(half,(w,h),interpolation=cv.INTER_LINEAR),mix*(1+.25*hot),0)
+    return out
+
+def blink(img,a,beat,dt,steady):
+    """화면이 0.05초쯤 꺼졌다 켜지기를 두 번 합니다 (암전 깜빡임). 구간에 계속 켜 두면 초당 여섯 번입니다."""
+    dark=int(dt*12)%2==0 if steady else dt<.2 and int(dt*20)%2==0
+    return cv.convertScaleAbs(img,alpha=1-min(1,a if not steady else 1)) if dark else img
+
+FUNCTIONS={SLAM:slam,BLINK:blink,SWIRL:swirl,HOLE:hole,STRETCH:stretch,JELLY:jelly,TUNNEL:tunnel,RIPPLE:ripple}
+DECAY={SLAM:6.,BLINK:0.,SWIRL:5.,HOLE:5.5,STRETCH:4.5,JELLY:4.5,TUNNEL:6.5,RIPPLE:9.}
 
 @lru_cache(4)
 def stars(w,h):

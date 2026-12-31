@@ -279,11 +279,11 @@ def joins(rows,power,look,turning=None):
         free=k-last>REST or k-last==1 and row<ROW
         fit={turn:1+.4*(like-ALIKE)/(1-ALIKE) if turn and free and like>=ALIKE else 0,'휩 팬':.7*side[k]*(1 if same else .7),carzoom.NAME:whole(b)*(.35+.35*min(1,gap)) if b['car'] else 0,
             warps.JUMP:.5*push[k]+.25*(1-r['light']),aefx.SLICE:.45*(1-like)+.25*power[k+1],aefx.PAGE:.7*(1-like),'모션 블러':.2+.4*fast[k]}
-        fit={q:v for q,v in fit.items() if q in look['cut'] or q and q==turn}
-        gain=.3*max(0,power[k+1]-power[k])+(.08 if k%4==3 else 0)
+        fit={q:v for q,v in fit.items() if q in look['cut'] or q and q==turn};rush=look.get('rush',0)   # AI 자동 완성의 효과 세기가 강하면 전환을 더 자주 넣습니다 (impact.py)
+        gain=.3*max(0,power[k+1]-power[k])+(.08 if k%4==3 else 0)+rush
         def points(q):return fit[q]-(0 if q==turn else (.22 if q in used[-1:] else 0)+.3*used.count(q)/max(4,len(used)))
         best=max(fit,key=points);pick=best if fit[best]>0 and points(best)+gain>=.52 else None
-        if pick!=turn and out and out[-1][0]:pick=None   # a plain cut after every transition keeps the video calm
+        if pick!=turn and out and out[-1][0] and (rush<.1 or len(out)<2 or out[-2][0]):pick=None   # 울트라강에서는 두 번까지 이어집니다. a plain cut after every transition keeps the video calm
         if pick:used.append(pick)
         if pick and pick==turn:row=row+1 if k-last==1 else 1;last=k
         out.append((pick,r))

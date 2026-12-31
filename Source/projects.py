@@ -127,6 +127,7 @@ class Projects:
         a.r.title(f'BeatCut {version.label()}   /   '+file.parent.name)   # 창 제목에 버전 표시
         a.project_name.set('프로젝트 · '+(file.parent.name if len(file.parent.name)<26 else file.parent.name[:25]+'…')+'  ▾')
         lyric_archive.STORE=file.parent/'Lyrics'
+        a.links.load(file.parent)   # 이 프로젝트에서 올린 유튜브 링크, links_ui.py
     def load(self,file):
         file=file.resolve()
         data=read(file)
