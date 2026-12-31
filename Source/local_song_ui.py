@@ -9,6 +9,7 @@ import queue,tempfile,threading,time
 from pathlib import Path
 import ai_voices,equalizer,local_song,overlay,segments,phrases,soundmeter,sounds,translate
 from song import FIELDS,background,chop_voice,sound_name,effective,normalize_song
+import chime   # 작업이 끝나면 울리는 알림음
 from eq_ui import Equalizer
 from song_ui import Lyrics
 from music import RATE,SHORTEST,LONGEST,APP,DB,MODES,PRESETS,STYLES,decode,vault
@@ -86,7 +87,7 @@ class LocalSong:
     field(app.extra);self.english=translate.Panel(app,p,row(p),field)
 
     # ---- 04 만들기, 듣기, 고르기
-    p=card(1,'04   만들고 들어 보기 (무료)',True);bar=row(p);self.create=button(bar,'',self.make,True);button(bar,'중지',self.halt)
+    p=card(1,'04   만들고 들어 보기 (무료)',True);bar=row(p);self.create=button(bar,'',self.make,True);self.cancel=button(bar,'작업 중지',self.halt)   # 만들기, 가사 창작 등 진행 중인 작업을 멈춥니다. 듣던 노래는 아래의 ■ 정지
     tk.Label(bar,textvariable=self.clock,bg=P,fg=A,font=F).pack(side='right')
     self.heard=tk.StringVar(w)
     # 재생 위치 막대. 누르거나 끌어서 듣고 싶은 곳으로 옮깁니다
@@ -95,7 +96,7 @@ class LocalSong:
     for k,text,size in (('when','만든 때',105),('kind','종류',95),('length','길이',55),('style','장르',150),('words','가사',200)):t.heading(k,text=text);t.column(k,width=size,anchor='e' if k=='length' else 'w')
     self.sorter=Sorter(t,dict(when=lambda i:self.rows[i][2].stat().st_mtime if self.rows[i][2].is_file() else 0,length=lambda i:self.length(i) or 0))   # 화면에는 연도가 없어 파일 시각으로 비교
     t.pack(fill='both',expand=True,pady=3);t.bind('<Double-1>',self.play_row);t.bind('<Triple-1>',lambda e:'break');t.bind('<Delete>',lambda e:self.delete())
-    bar=row(p);self.hear=button(bar,'▶ 듣기',self.play);button(bar,'영상에 쓰기',self.use,True);button(bar,'삭제',self.delete);button(bar,'목소리 저장',self.save_voice)   # 목소리 저장: 다음 노래에서 다시 쓰기
+    bar=row(p);button(bar,'▶ 듣기',self.play);self.mute=button(bar,'■ 정지',self.quiet);button(bar,'영상에 쓰기',self.use,True);button(bar,'삭제',self.delete);button(bar,'목소리 저장',self.save_voice)   # 목소리 저장: 다음 노래에서 다시 쓰기
     tk.Label(bar,textvariable=self.heard,bg=P,fg=A,font=('맑은 고딕',12,'bold')).pack(side='right')   # 재생 중인 시간
     # 볼륨. 왼쪽 막대는 메인 화면과 같은 듣는 음량(loud)이고 듣는 중에도 바뀝니다. 오른쪽은 완성 영상에 들어가는 음악의 음량(vol)입니다
     bar=row(p);label(bar,'듣는 볼륨');bar2=tk.Frame(bar,bg=P);bar2.pack(side='right');label(bar2,'영상에 넣을 음량 (%)');box=ttk.Combobox(bar2,font=F,textvariable=app.vol,values=[25,50,75,90,100],state='readonly',width=5);box.pack(side='left',padx=3);box.bind('<<ComboboxSelected>>',lambda e:self.status.set('영상에 넣을 음량을 바꿨습니다. 듣기는 다시 누를 때부터 이 음량으로 들립니다.'))
@@ -259,7 +260,11 @@ class LocalSong:
     if self.words.busy:self.words.stop.set();self.status.set('가사 창작을 중지하는 중…')
     elif self.busy=='hand':self.status.set('이미 보낸 유료 요청은 취소할 수 없습니다. 끝날 때까지 기다려 주세요.')
     elif self.busy:self.stop.set();self.status.set('중지 중…')
-    else:self.quiet()
+ def lamps(self):
+    """누를 수 있는 단추만 밝게 둡니다. ■ 정지는 듣는 중에만, 작업 중지는 작업 중에만 눌립니다."""
+    for b,on in ((self.mute,self.temp),(self.cancel,self.busy or self.words.busy)):
+        s='normal' if on else 'disabled'
+        if str(b['state'])!=s:b.config(state=s)
 
  # ---- 저장한 AI 목소리 (ai_voices.py). ElevenLabs의 음색 보관함과는 다릅니다
  def fill_voices(self):
@@ -305,7 +310,7 @@ class LocalSong:
  def play_voice(self):
     if self.temp:self.quiet();return
     d=self.own_voice()
-    if d:self.sound(ai_voices.wav(d['id']),ai_voices.PIECE*ai_voices.PIECES,self.voice_hear,'■ 정지')
+    if d:self.sound(ai_voices.wav(d['id']),ai_voices.PIECE*ai_voices.PIECES,self.voice_hear)
 
  # ---- list and listening
  def fill(self,pick=None):
@@ -346,27 +351,26 @@ class LocalSong:
     self.status.set('먼저 노래를 만들고 목록에서 고르세요.')
  def quiet(self):
     if self.temp:soundmeter.stop();self.temp.cleanup();self.temp=None
-    self.end=None;self.seeker.show(None);self.heard.set('');self.hear.config(text='▶ 듣기')
+    self.end=None;self.seeker.show(None);self.heard.set('')
     if self.voices:self.voice_hear.config(text='▶ 목소리 듣기')
  def play_row(self,e):
     """목록에서 더블클릭한 노래를 처음부터 틉니다. 다른 노래를 듣던 중이면 그 노래를 멈추고 바꿔 틉니다."""
     i=self.table.identify_row(e.y)
     if not i or self.table.identify_region(e.x,e.y)!='cell':return   # 제목 줄과 빈 곳은 재생하지 않습니다
-    self.table.selection_set(i);self.quiet();self.play()
+    self.table.selection_set(i);self.play()
  def play(self):
-    """고른 노래를 틀거나 멈춥니다. 새 노래를 만드는 중에도 이미 만든 노래를 들을 수 있습니다."""
-    if self.temp:self.quiet();return
+    """고른 노래를 처음부터 틉니다. 듣던 소리는 멈추고 바꿔 틀며, 멈추기는 ■ 정지입니다. 새 노래를 만드는 중에도 이미 만든 노래를 들을 수 있습니다."""
     got=self.chosen()
     if not got:return
-    self.sound(got[2],got[1]['duration'],self.hear,'■ 정지')
- def sound(self,path,length,press,text):
-    """파일을 이퀄라이저와 음량을 적용해 틀고, 누른 단추(press)를 정지로 바꿉니다."""
+    self.quiet();self.sound(got[2],got[1]['duration'])
+ def sound(self,path,length,press=None):
+    """파일을 이퀄라이저와 음량을 적용해 틉니다. press: 정지로 바꿔 둘 단추(목소리 듣기)."""
     try:
         x=equalizer.apply(decode(path,length),self.app.eq)*(self.app.vol.get()/100)
         self.temp=tempfile.TemporaryDirectory(dir=APP,prefix='.preview-',ignore_cleanup_errors=True)
         f=Path(self.temp.name)/'song.wav';soundmeter.play(f,x)
     except Exception as ex:self.quiet();self.status.set(str(ex)[:150]);return
-    self.on=(path,length);press.config(text=text);self.end=time.monotonic()+len(x)/RATE+.3   # 설정한 길이가 아니라 실제 소리의 길이
+    self.on=(path,length);press and press.config(text='■ 정지');self.end=time.monotonic()+len(x)/RATE+.3   # 설정한 길이가 아니라 실제 소리의 길이
  def use(self):
     """The song becomes the music file of the video, so nothing is paid again."""
     got=self.chosen()
@@ -375,7 +379,7 @@ class LocalSong:
     self.keep();self.app.var['music'].set(str(got[2]));self.app.var['mode'].set(MODES[1]);self.shut()
     self.app.info.set('고른 노래를 음악으로 선택했습니다.')
  def poll(self):
-    self.job=self.win.after(120,self.poll);self.words.poll()
+    self.job=self.win.after(120,self.poll);self.words.poll();self.lamps()
     if self.busy:self.clock.set(f'경과 {time.monotonic()-self.started:.0f}초')
     at=soundmeter.spot() if self.end else None
     if at:self.seeker.show(at)
@@ -388,6 +392,7 @@ class LocalSong:
             if self.sorter.col=='length':self.sorter.again()   # 길이로 정렬해 두었으면 순서도 맞춥니다
         else:
             self.busy='';self.ready()
+            if event=='done':chime.ring()   # 노래 만들기, 느리게, 소리 얹기, ElevenLabs, 설치
             if event=='failed':self.status.set(a)
             elif a=='install':self.status.set('설치했습니다. 이제 노래 만들기를 누르세요.')
             else:self.fill(b);self.status.set('늦춘 노래를 목록에 넣었습니다. ▶ 듣기로 들어 보세요.' if a=='slow' else '소리를 얹은 노래를 목록에 넣었습니다. ▶ 듣기로 들어 보세요.' if a=='lay' else '완성했습니다. ▶ 듣기로 들어 보세요.')

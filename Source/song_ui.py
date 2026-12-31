@@ -3,6 +3,7 @@
 바꾼 내용은 바로 app.vocals에 들어가고 프로젝트와 함께 저장됩니다. 그래서 적용 단추가 없습니다."""
 import tkinter as tk
 from tkinter import ttk,messagebox as mb,filedialog as fd
+import chime   # 작업이 끝나면 울리는 알림음
 from voice_ui import Voices
 from lyric_archive import Archive,record
 from pathlib import Path
@@ -167,6 +168,7 @@ class Lyrics:
             self.table.insert('',tk.END,iid=n,values=(n,a['device'],a['gpu'] or '—',f"{a['seconds']:.2f}초",a['speed'] or '—'));self.sorter.again()
             self.status.set('완료 · '+self.summary)
         elif event=='end':
+            if self.results and not self.stop.is_set():chime.ring()
             self.busy=False;self.host.clock.set(f'총 {time.perf_counter()-self.started:.2f}초')
             if self.results:
                 name=a if a in self.results else next(iter(self.results))

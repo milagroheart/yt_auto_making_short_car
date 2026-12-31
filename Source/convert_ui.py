@@ -3,6 +3,7 @@ import os,queue,threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import ttk,filedialog as fd,messagebox as mb
+import chime   # 작업이 끝나면 울리는 알림음
 import convert,quality
 from library_ui import center
 from main_ui import Choice,Sorter,natural,small,BG,P,T,M,A,F
@@ -88,7 +89,7 @@ class Convert:
    if self.stop.is_set():raise InterruptedError()
   say=lambda s:self.q.put(('say',s))
   def work():
-   bad=0;now=None
+   bad=0;now=None;ok=False   # ok: 저장한 영상이 있어 알림음을 울릴지
    try:
     for fn,name in need:say(f'처음 한 번만 설치합니다. {name}');fn(lambda s,name=name:say(f'{name}   {s}'),check)
     if grow and model and not quality.has(model):raise ValueError('이 AI 모델을 설치하지 못했습니다. 다른 방식을 골라 주세요.')
@@ -101,10 +102,10 @@ class Convert:
      except Exception as ex:
       bad+=1;self.q.put(('state',(f,'실패')));last=str(ex)[:500] or type(ex).__name__
       if len(rows)==1:raise
-    out=f'{len(rows)-bad}개 영상을 저장했습니다.  {folder}'+(f'\n{bad}개는 실패했습니다. {last}' if bad else '')
+    ok=bad<len(rows);out=f'{len(rows)-bad}개 영상을 저장했습니다.  {folder}'+(f'\n{bad}개는 실패했습니다. {last}' if bad else '')
    except InterruptedError:out='취소했습니다. 끝난 영상은 남아 있습니다.'
    except Exception as ex:out=str(ex)[:500] or type(ex).__name__
-   self.q.put(('end',out))
+   self.q.put(('end',(out,ok)))
   threading.Thread(target=work,daemon=True).start()
  def poll(self):
   while not self.q.empty():
@@ -114,7 +115,8 @@ class Convert:
    elif k=='state':self.state[x[0]]=x[1];self.fill()
    elif k=='made':self.state[x[0]]='완료';self.made.append(str(x[1]));self.fill()
    else:
-    self.running=self.app.busy=False;self.note.set(x)
+    self.running=self.app.busy=False;self.note.set(x[0])
+    if x[1]:chime.ring()
     for f,s in self.state.items():
      if s in ('대기','변환 중'):self.state[f]=''
     self.fill()

@@ -4,6 +4,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import ttk,messagebox as mb
 import link_save
+import chime   # 작업이 끝나면 울리는 알림음
 from tracks import MUSIC
 from library_ui import center
 from quality_ui import BG,P,T,M,A,B,F
@@ -111,6 +112,7 @@ class LinkSave:
    elif k=='bar':self.bar['value']=x
    else:
     self.running=self.app.busy=False;kind,x=x;self.note.set('')
+    if kind!='fail':chime.ring()
     if kind=='loaded':
      self.info=x;rows=link_save.audio_tracks(x)
      # Sound inside the video counts as one track.

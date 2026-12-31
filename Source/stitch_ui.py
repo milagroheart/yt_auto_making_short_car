@@ -4,6 +4,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import ttk,filedialog as fd,messagebox as mb
 import cv2 as cv
+import chime   # 작업이 끝나면 울리는 알림음
 import stitch
 from library_ui import center
 from main_ui import Sorter,natural,small,BG,P,T,M,A,F
@@ -131,7 +132,7 @@ class Stitch:
    elif k=='bar':self.bar['value']=x
    else:
     self.running=self.app.busy=False;self.note.set(x[1]);self.bar['value']=100 if x[0] else 0
-    if x[0]:self.made=x[0]
+    if x[0]:self.made=x[0];chime.ring()
     self.fill()
   self.job=self.w.after(150,self.poll)
  def close(self):

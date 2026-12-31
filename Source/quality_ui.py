@@ -4,6 +4,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import ttk,filedialog as fd,messagebox as mb
 import cv2 as cv
+import chime   # 작업이 끝나면 울리는 알림음
 import quality
 from library_ui import center
 from main_ui import Sorter,natural
@@ -68,10 +69,11 @@ class Upscale:
   def check():
    if self.stop.is_set():raise InterruptedError()
   def work():
-   try:out=fn(lambda s:self.q.put(('say',s)),check)
+   ok=False   # 끝까지 마쳤을 때만 알림음을 울립니다
+   try:out=fn(lambda s:self.q.put(('say',s)),check);ok=True
    except InterruptedError:out='취소했습니다. 끝난 영상은 그대로 쓸 수 있습니다.'
    except Exception as ex:out=(str(ex)[:700] or type(ex).__name__)+'\n그동안 기본 보정으로 계속 쓸 수 있습니다.'
-   self.q.put(('end',out))
+   self.q.put(('end',(out,ok)))
   threading.Thread(target=work,daemon=True).start()
  def install(self,file=None):
   def fn(say,check):
@@ -111,7 +113,8 @@ class Upscale:
    elif k=='bar':self.bar['value']=x
    elif k=='fill':self.bar['value']=0;self.fill()
    else:
-    self.running=self.app.busy=False;self.note.set(x);self.fill()
+    self.running=self.app.busy=False;self.note.set(x[0]);self.fill()
+    if x[1]:chime.ring()
   self.job=self.w.after(150,self.poll)
  def close(self):
   if self.running:

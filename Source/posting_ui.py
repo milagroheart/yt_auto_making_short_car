@@ -4,6 +4,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog as fd,messagebox as mb
 import carname,director,posting
+import chime   # 작업이 끝나면 울리는 알림음
 from engine import read_info
 from library_ui import center
 from music import MODES
@@ -71,7 +72,7 @@ class Posting:
   elif not self.video:self.say.set('차 이름을 찾을 완성 영상을 먼저 고르세요.');return
   self.begun=self.words();video=self.video;key=(video,Path(video).stat().st_mtime) if video and Path(video).is_file() else None
   if quiet and key in self.found:self.named(self.found[key]);return   # 이미 본 영상. 단추를 누르면 다시 봅니다
-  self.stop.clear();self.working='look';self.app.busy=True;self.show();self.say.set('영상에서 차 이름을 찾는 중…')
+  self.quiet=quiet;self.stop.clear();self.working='look';self.app.busy=True;self.show();self.say.set('영상에서 차 이름을 찾는 중…')
   def check():
    if self.stop.is_set():raise InterruptedError('중지했습니다.')
   def work():
@@ -118,6 +119,7 @@ class Posting:
     if not self.stop.is_set():self.say.set(bad)
     continue
    self.working=self.app.busy=False
+   if not self.quiet if got=='car' else got and got!='bad':chime.ring()   # 창을 열 때 스스로 찾은 이름은 조용히 넣습니다
    if got=='car':self.named(bad);self.show();continue
    if got=='bad':got=None
    if got:self.fill(got[0]);self.say.set(f'요금 약 {got[1]:.3f}달러')

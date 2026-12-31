@@ -22,6 +22,7 @@ from engine import *
 from recommend import recommend
 import eta   # AI 자동 완성의 예상 시간과 남은 시간
 import soundmeter   # 소리를 틀고 LED로 보여 줌
+import chime   # 작업이 끝나면 울리는 알림음
 import copy
 # from stock_ui import Browser  # 모듈 없음
 import tkinter as tk
@@ -1016,6 +1017,7 @@ class UI:
      # 늘 가장 비슷한 하나만 쓰면 어두운 자동차 영상은 모두 사이버펑크가 되어, 어울리는 장르 안에서 바꿔 가며 고릅니다
      style=autopilot.vary(picks,autopilot.random,self.var['style'].get());bpm=PRESETS[style][0]
      if show_choices:
+      chime.ring()   # 직접 누른 분석만 알립니다. 영상을 넣을 때의 자동 분석은 조용히 끝납니다
       picks=autopilot.widen(picks,autopilot.random)
       self.genre_choices(picks,why);self.info.set('추천 · '+' / '.join(picks))
      elif self.manual_style:
@@ -1028,6 +1030,7 @@ class UI:
     self.busy=False
     if x is None:self.info.set('음원 또는 API 설정 확인');continue
     data,path=x
+    if path:chime.ring()   # 새 노래를 만들었을 때만. 있는 음악의 미리듣기는 알리지 않습니다
     if path:self.var['music'].set(str(path));self.var['mode'].set(MODES[1])
     try:
      # The listening button of the main window stops this song too.
@@ -1053,6 +1056,7 @@ class UI:
    elif k=='bought':self.var['music'].set(x);self.var['mode'].set(MODES[1])   # a paid song stays chosen, whatever happens next
    else:
     self.running=False;self.show_clock(True);self.create.config(text='영상 만들기');self.edit.config(state='normal');self.ai.config(state='normal')
+    if k in ('planned','done'):chime.ring()   # 타임라인, 영상 저장, AI 자동 완성이 끝났을 때
     if k=='planned':
      self.bar['value']=0;self.status.config(text='타임라인 준비 완료');self.r.after_idle(self.open_timeline)
     elif k=='done':

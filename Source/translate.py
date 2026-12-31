@@ -1,6 +1,7 @@
 """Turns the Korean music request into English with the local Qwen model. Nothing leaves the computer here."""
 import re,threading,queue
 import tkinter as tk
+import chime   # 작업이 끝나면 울리는 알림음
 import song
 from tracks import BASE
 
@@ -62,6 +63,7 @@ class Panel:
             kind,x=self.q.get()
             if kind=='say':self.note.set(x);continue
             self.busy=False;self.go.config(state='normal')
+            if kind=='done':chime.ring()
             if kind=='fail':self.note.set(x)
             # The request may have been edited while the model was working.
             elif self.app.extra.get().strip()!=text:self.note.set('요청이 바뀌었습니다. 다시 번역하세요.')

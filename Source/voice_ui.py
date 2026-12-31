@@ -4,6 +4,7 @@ from pathlib import Path
 from library_ui import center
 from main_ui import Sorter
 import voice_bank as bank
+import chime   # 작업이 끝나면 울리는 알림음
 BG='#101317';P='#1b2027';T='#f3f5f7';M='#c0c8d0';A='#a6f4a1';B='#303946';F=('맑은 고딕',11)
 class Voices:
  def __init__(self,editor):
@@ -58,6 +59,7 @@ class Voices:
     if self.q.empty():return
     self.busy=False;kind,val=self.q.get()
     if kind=='error':self.msg.set(val);return
+    chime.ring()
     if kind=='list':
         self.cloud=val;self.refresh();self.msg.set(f'계정 음색 {len(val)}개 · 원하는 항목을 선택한 후 저장하세요.');return
     self.name.set(self.pending);self.vid.set(val);self.ok.set(False)

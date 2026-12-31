@@ -5,6 +5,7 @@ from datetime import datetime,timedelta
 from pathlib import Path
 from tkinter import filedialog as fd,messagebox as mb,ttk
 import youtube
+import chime   # 작업이 끝나면 울리는 알림음
 from library_ui import center
 from main_ui import BG,P,T,M,A,B,F,Choice,SideBar,small
 
@@ -119,7 +120,7 @@ class YouTube(Worker):
  def login(self):
   a=self.account
   def work():d=youtube.login(a,self.check);youtube.store(d);return self.ready(d)
-  def then(got):self.loaded(got);self.say.set(f"{got[0].get('channel','')} 채널에 연결했습니다. {got[2]}");self.w.lift()
+  def then(got):self.loaded(got);self.say.set(f"{got[0].get('channel','')} 채널에 연결했습니다. {got[2]}");self.w.lift();chime.ring()
   self.run('열린 브라우저에서 로그인하고 모든 항목을 허용하세요.',work,then)
  def logout(self):
   a=self.account
@@ -153,7 +154,7 @@ class YouTube(Worker):
     except ValueError as ex:note+=f' 재생목록에는 넣지 못했습니다. {ex} "이미 올린 영상 바꾸기"에서 다시 넣을 수 있습니다.'
    return d,note
   def then(got):
-   d,note=got;self.done=d['id'];bar and bar.show();self.bar['value']=100;s=d.get('status') or {}
+   chime.ring();d,note=got;self.done=d['id'];bar and bar.show();self.bar['value']=100;s=d.get('status') or {}
    # 유튜브가 실제로 적용한 값이 요청과 다르면 알려 줍니다.
    kids=info['status']['selfDeclaredMadeForKids'];wrong=any(k in s and bool(s[k])!=kids for k in ('selfDeclaredMadeForKids','madeForKids'))
    if wrong:note+=f' 아동용 설정이 고른 값({self.kids.get()})과 다릅니다. YouTube 스튜디오의 시청자층을 확인하세요.'
@@ -239,6 +240,7 @@ class Edit(Worker):
   ids=[p for p,_ in self.lists]
   def job():access=youtube.token(self.account);d=work(access) or youtube.details(access,video);return d,set(youtube.places(access,video,ids))
   def then(got):
+   if note:chime.ring()   # 저장했을 때만. 영상 정보를 읽는 것은 알리지 않습니다
    d,have=got;bar=getattr(self.app,'links',None);bar and bar.show();self.video=video;self.have=have;self.want=set(have);more=self.fill(d);self.say.set((note or '고칠 내용을 바꾼 뒤 저장하세요.')+more)
    for n,(v,title) in enumerate(self.videos):
     if v==video and title!=d['snippet']['title']:self.videos[n]=(v,d['snippet']['title']);self.left.config(state='normal');self.left.delete(n);self.left.insert(n,d['snippet']['title']);self.left.selection_set(n)

@@ -2,6 +2,7 @@
 import queue,threading
 import tkinter as tk
 from tkinter import messagebox as mb,ttk
+import chime   # 작업이 끝나면 울리는 알림음
 import autopilot,director,eta,hyper,impact,relation
 from engine import read_info
 from library_ui import center
@@ -144,7 +145,7 @@ class Auto:
    if k=='fail':self.say.set(x)
    else:
     self.style,words=x
-    if words:self.lyrics.delete('1.0','end');self.lyrics.insert('1.0',words);self.say.set(f'{self.style} 곡에 맞춘 가사입니다. 고칠 곳을 고친 뒤 시작을 누르세요.'+self.spent())
+    if words:chime.ring();self.lyrics.delete('1.0','end');self.lyrics.insert('1.0',words);self.say.set(f'{self.style} 곡에 맞춘 가사입니다. 고칠 곳을 고친 뒤 시작을 누르세요.'+self.spent())
     elif self.after:
      self.say.set('');self.after()
      if not self.w.winfo_exists():return
