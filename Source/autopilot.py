@@ -51,9 +51,21 @@ def mood(style):
 def choose_music(files,rng,last=''):
     """Genre for these videos, and why. last = genre of the video before, which is left out to get some change."""
     picks,why=recommend(files,max(12,min(24,len(files)*2)),ranked=True)
+    return vary(picks,rng,last),why
+
+def vary(picks,rng,last=''):
+    """추천 장르(picks, 잘 맞는 순서) 또는 비슷한 장르 중 하나를 고릅니다. 메인 화면의 자동 추천도 함께 써서 늘 같은 장르가 나오지 않게 합니다."""
     # The best fit comes most often, the next ones sometimes. Relatives of the genre bring more change.
     pick=rng.choices(picks,(5,3,2)[:len(picks)])[0];rows=[r for r in FAMILY if r[0]==pick] or [r for r in FAMILY if pick in r] or [(pick,)]
-    return rng.choice([k for k in rng.choice(rows) if k in PRESETS and k!=last] or [pick]),why
+    return rng.choice([k for k in rng.choice(rows) if k in PRESETS and k!=last] or [pick])
+
+def widen(picks,rng):
+    """추천 장르마다 비슷한 장르를 하나씩 더한 목록. '영상에 맞는 장르 추천' 창에서 씁니다."""
+    out=list(picks)
+    for p in picks:
+        near=[k for r in FAMILY if p in r for k in r if k in PRESETS and k not in out]
+        if near:out.append(rng.choice(near))
+    return out
 
 def energies(x,cuts,fps):
     """Loudness of the music in every clip, 0 to 1."""

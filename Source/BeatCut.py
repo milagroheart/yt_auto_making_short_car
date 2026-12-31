@@ -38,6 +38,7 @@ class UI:
   place(root,size=(1500,940))   # 메인 창도 화면 한가운데에서 시작
   root.minsize(1300,930)
   root.option_add('*Font',('맑은 고딕',20));root.option_add('*TCombobox*Listbox.font',('맑은 고딕',20))
+  self.sound_info={}   # 영상 소리 안내에 쓰는 길이와 소리 유무 (video_sound)
   self.q=queue.Queue();self.files=[];self.running=False;self.result=None;self.stop=threading.Event()
   self.var={k:(tk.BooleanVar(value=v) if isinstance(v,bool) else tk.StringVar(value=str(v))) for k,v in defaults().items() if k!='files'}
   self.var['step'].set('2박');self.var['duration'].set('20')
@@ -144,11 +145,12 @@ class UI:
   head=tk.Frame(music,bg=P);head.pack(fill='x')
   self.txt(head,'2    음악 고르기',17,T,'bold').pack(side='left')
   small(head,'영상에 맞는 장르 추천',lambda:self.suggest(True),A).pack(side='right')
-  self.vocal_btn=tk.StringVar(value='노래 만들기');vocal=small(head,'',self.local_song,A);vocal.config(textvariable=self.vocal_btn);vocal.pack(side='right',padx=8)
-  Choice(music,self.var['mode'],[(m,*t) for m,t in zip(MODES,[('자동 작곡','무료'),('내 음악','파일 · 보관함'),('영상 소리','첫 영상 사용'),('ElevenLabs','AI 노래 · 배경음악')])],True).pack(fill='x',pady=(8,6))
+  source=Choice(music,self.var['mode'],[(m,*t) for m,t in zip(MODES,[('자동 작곡','무료'),('내 음악','파일 · 보관함'),('영상 소리','첫 영상 사용'),('ElevenLabs','AI 노래 · 배경음악')])],True);source.pack(fill='x',pady=(8,6))
+  for m,b in source.items.items():b.config(command=lambda m=m:self.pick_source(m))   # 고르면서 필요한 창도 엽니다. 이미 고른 단추를 다시 눌러도 열립니다
+  self.paid_btn=source.items[MODES[3]]   # 가사를 켰는지 이 단추에 보여 줍니다
   line=tk.Frame(music,bg=P);line.pack(fill='x')
-  self.txt(line,'장르',14,M).pack(side='left',padx=(0,8))
-  self.genre_box=ttk.Combobox(line,textvariable=self.var['style'],values=STYLES,state='readonly',width=20,font=('맑은 고딕',15));self.genre_box.pack(side='left')
+  self.txt(line,f'장르 {len(STYLES)}개',14,M).pack(side='left',padx=(0,8))
+  self.genre_box=ttk.Combobox(line,textvariable=self.var['style'],values=STYLES,height=14,state='readonly',width=20,font=('맑은 고딕',15));self.genre_box.pack(side='left')
   self.genre_box.bind('<<ComboboxSelected>>',lambda event:self.apply_style(True))
   self.hear=small(line,'▶ 듣기',self.audition,A,14,True);self.hear.config(width=7);self.hear.pack(side='left',padx=8)
   self.songs=tk.Frame(line,bg=P)
@@ -160,7 +162,7 @@ class UI:
   # What stands below the genre depends on the music source. See show_tune.
   self.slot=tk.Frame(music,bg=P);self.slot.pack(fill='x')
   self.file_row=tk.Frame(self.slot,bg=P)
-  small(self.file_row,'음원 보관함',lambda:self.library(self.r)).pack(side='right');small(self.file_row,'파일 선택',self.song).pack(side='right',padx=6)
+  small(self.file_row,'파일 선택',self.song).pack(side='right',padx=(6,0))   # 음원 보관함은 위의 내 음악 단추로 엽니다
   music_file=self.ent(self.file_row,'music');music_file.config(font=('맑은 고딕',13));music_file.pack(side='left',fill='x',expand=True,ipady=7)
   # 내 음악을 어디부터 쓸지. 들으면서 고르고, 미리보기 · 편집 · 완성 영상이 모두 이 위치부터 씁니다 (music.begin)
   self.begin_row=tk.Frame(self.slot,bg=P);self.begin_text=tk.StringVar()
@@ -285,6 +287,32 @@ class UI:
   if self.busy or self.running:self.info.set('현재 작업이 끝나면 열어 주세요.');return
   from posting_ui import Posting
   self.hush();return Posting(self,video)
+ def pick_source(self,m):
+  """음악 종류 단추. 내 음악은 음원 보관함을, ElevenLabs(AI 노래)는 노래 만들기 창을 함께 엽니다."""
+  self.var['mode'].set(m)
+  if m==MODES[1]:self.library(self.r)
+  elif m==MODES[3]:self.local_song()
+ def video_sound(self):
+  """영상 소리를 골랐을 때의 안내. 소리를 쓰는 영상(항상 목록의 첫 번째)의 정보와, 지금 선택한 영상이 그 영상인지 알려 줍니다."""
+  if not self.files:return '목록의 첫 번째 영상 소리를 씁니다. 왼쪽에서 영상을 먼저 추가하세요.'
+  def name(n):
+   s=Path(self.files[n]).name;return f'{n+1:02}  '+(s if len(s)<=36 else s[:24]+' … '+s[-9:])
+  p=self.files[0]
+  if not Path(p).is_file():about='파일을 찾을 수 없습니다'
+  else:
+   if p not in self.sound_info:   # 파일마다 한 번만 읽습니다
+    try:text=sp.run([FF,'-hide_banner','-nostdin','-i',p],stdin=sp.DEVNULL,capture_output=True,creationflags=HIDE,timeout=20).stderr.decode('utf8','replace')
+    except (OSError,sp.SubprocessError):text=None
+    v=cv.VideoCapture(p);long=v.get(7)/(v.get(5) or 30);v.release()
+    self.sound_info[p]=clock(long)+' · '+('소리 확인 불가' if text is None else '소리 있음' if 'Audio:' in text else '소리 없음 (다른 음악을 고르세요)')
+   w,h=self.size_of(p);about=f'{w} × {h} · {self.sound_info[p]}'
+  i=(self.list.curselection() or (0,))[0]
+  text=f'소리를 쓰는 영상 (목록의 첫 번째)  {name(0)}\n{about}'
+  if hasattr(self,'detail') and self.detail.opened:return text   # 세부 설정을 펼치면 자리가 좁아 두 줄만 보여 줍니다
+  return text+'\n'+('지금 선택한 영상이 이 영상입니다.' if not 0<i<len(self.files) else f'지금 선택한 영상은 {name(i)}\n선택한 영상의 소리를 쓰려면 ↑ 위로를 눌러 맨 위로 옮기세요.')
+ def show_source(self):
+  """영상 목록이나 선택이 바뀌면 영상 소리 안내도 새로 씁니다."""
+  if self.var['mode'].get()==MODES[2]:self.note.config(text=self.video_sound())
  def local_song(self,note=''):
   """노래 만들기 창을 엽니다. 곡 설정, 가사와 목소리, 추가 요청, 만들기와 듣기가 모두 이 창에 있습니다."""
   if self.busy or self.running:self.info.set('현재 작업이 끝나면 열어 주세요.');return
@@ -369,8 +397,9 @@ class UI:
  def mode(self,*_):
   self.lock_bpm()
   enabled=effective(self.vocals)['enabled'];self.kind.set(self.vocals['kind']);self.mood.set(self.vocals['mood']);self.first.set(self.vocals['first']);self.chop.set(self.vocals['chop']);self.melody.set(self.vocals['melody']);self.enter.set(self.vocals['enter']);self.show_sound()
-  self.vocal_btn.set('노래 만들기 · 가사 ON' if enabled else '노래 만들기')
-  self.note.config(text=['로컬에서 직접 작곡합니다. 별도 비용이 없습니다.','음악에서 박자를 찾습니다. 못 찾을 때만 BPM을 물어봅니다.','첫 번째 영상의 소리로 전체 영상을 편집합니다.','작곡 설명만 전송합니다. 생성 시 계정 크레딧이 사용됩니다.'][MODES.index(self.var['mode'].get())])
+  self.paid_btn.config(text='ElevenLabs\nAI 노래 · '+('가사 ON' if enabled else '배경음악'))
+  self.note.config(text=['로컬에서 직접 작곡합니다. 별도 비용이 없습니다.','음악에서 박자를 찾습니다. 못 찾을 때만 BPM을 물어봅니다.','','작곡 설명만 전송합니다. 생성 시 계정 크레딧이 사용됩니다.'][MODES.index(self.var['mode'].get())])
+  self.show_source()   # 영상 소리는 어떤 영상인지 알려 줍니다
   if not enabled and self.var['mode'].get()==MODES[3]:self.note.config(text=self.voice_text(dict(song=self.vocals,style=self.var['style'].get()))+' 생성 시 계정 크레딧이 사용됩니다.')
   if enabled and self.var['mode'].get()==MODES[3]:
    self.note.config(text='보컬 · '+self.vocals['voice']+' / '+self.vocals['language']+' · 유료 생성 시 가사도 전송합니다.')
@@ -420,6 +449,7 @@ class UI:
   # Opened detail settings need the space of these rows.
   tight=hasattr(self,'detail') and self.detail.opened
   if mode==3 and tight:self.first_row.pack_forget()
+  self.show_source()
   if mode==1 and not tight:self.begin_row.pack(fill='x',pady=(6,0));self.show_begin()
   if mode==3 and alone and not tight:self.chop_row.pack(fill='x',pady=(9,0))
   if mode:self.note.pack(fill='x',pady=(9,0))
@@ -740,7 +770,7 @@ class UI:
    pin='첫 장면' if n==self.pins[0] else '끝 장면' if n==self.pins[1] else ''
    share=f'{self.weights[n]:g}×  ·  {part[n]*100:.0f}%' if part[n] is not None else pin
    rows.append((f'{n+1:02}  '+mark+Path(p).name+(f'  ({pin})' if pin and part[n] is not None else ''),shape(self.size_of(p),w/h,o['fit'].get()=='중앙 크롭'),share))
-  self.list.fill(rows,i);self.show_weight()
+  self.list.fill(rows,i);self.show_weight();self.show_source()
  def size_of(self,p):
   """Width and height of a video. Each file is opened only once."""
   if p not in self.sizes:
@@ -758,7 +788,7 @@ class UI:
   if self.timeline:self.status.config(text="만들어 둔 타임라인에는 '다시 자동 배치'를 눌러야 새 비중이 들어갑니다.")
  def picked(self,event=None):
   """The user chose another row. Nothing to draw when it is the video already shown."""
-  self.show_weight();i=self.list.curselection()
+  self.show_weight();self.show_source();i=self.list.curselection()
   if i and i[0]<len(self.files) and self.files[i[0]]!=self.shown:self.preview()
  def toggle_clip(self,event):
   row=self.list.identify_row(event.y)
@@ -950,8 +980,10 @@ class UI:
      else:self.info.set('목록 변경 · 다시 분석하세요')
     elif res:
      picks,why,show_choices=res
-     style=picks[0];bpm=PRESETS[style][0]
+     # 늘 가장 비슷한 하나만 쓰면 어두운 자동차 영상은 모두 사이버펑크가 되어, 어울리는 장르 안에서 바꿔 가며 고릅니다
+     style=autopilot.vary(picks,autopilot.random,self.var['style'].get());bpm=PRESETS[style][0]
      if show_choices:
+      picks=autopilot.widen(picks,autopilot.random)
       self.genre_choices(picks,why);self.info.set('추천 · '+' / '.join(picks))
      elif self.manual_style:
       self.info.set(f"추천 {style} · 선택한 {self.var['style'].get()} 유지")
