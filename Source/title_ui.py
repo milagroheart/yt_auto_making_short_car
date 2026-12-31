@@ -11,12 +11,15 @@ class TitleBox(tk.Frame):
  """Settings strip. Changes go through the timeline window, so they can be undone."""
  def __init__(self,parent,win):
   super().__init__(parent,bg=P,highlightthickness=2,highlightbackground='#5a6672',padx=8,pady=4)
-  self.win=win;self.n=None;self.filling=self.typing=False;self.pause=None;self.vars={k:tk.StringVar() for k in ('text',*titles.CHOICES)}
+  self.win=win;self.n=None;self.filling=self.typing=False;self.pause=None;self.vars={k:tk.StringVar() for k in titles.CHOICES}
   self.on=tk.BooleanVar(value=True);self.size=tk.IntVar(value=13);self.slant=tk.BooleanVar();self.edge={k:tk.StringVar() for k in 'ab'}
   row=self.line();add=self.button(row,'+ 제목 추가',self.add);add.config(font=(F,11,'bold'),bg=A,fg=BG);add.pack(side='left')
   self.need=[self.button(row,'제목 삭제',self.delete)];self.need[0].pack(side='left',padx=6)
-  e=self.entry=tk.Entry(row,textvariable=self.vars['text'],font=(F,13),bg=B,fg=T,insertbackground=T,disabledbackground=P,relief='flat',width=10);e.pack(side='left',fill='x',expand=True,ipady=3);self.need.append(e)
-  e.bind('<Return>',lambda ev:win.w.focus_set());self.vars['text'].trace_add('write',self.typed)
+  # Enter starts a new line, Esc or Tab ends typing.
+  e=self.entry=tk.Text(row,font=(F,13),bg=B,fg=T,insertbackground=T,relief='flat',bd=0,highlightthickness=0,width=10,height=1,wrap='none',padx=3,pady=4);e.pack(side='left',fill='x',expand=True);self.need.append(e)
+  for k in ('<Return>','<KP_Enter>'):e.bind(k,self.new_line)
+  for k in ('<Escape>','<Tab>'):e.bind(k,self.leave)
+  e.bind('<<Modified>>',self.typed)
   self.combo(row,'글꼴','font',14);self.combo(row,'모양','look',12)
   row=self.line();self.swatches=[]
   tk.Label(row,text='색',font=(F,11),bg=P,fg=M).pack(side='left')
@@ -61,7 +64,24 @@ class TitleBox(tk.Frame):
    if v.get()!=d[k]:v.set(d[k])
   self.size.set(d['size']);self.slant.set(d['slant']);self.on.set(bool(r))
   for k,v in self.edge.items():v.set(f'{d[k]/fps:.2f}초' if r else '')
-  self.filling=False
+  self.fill(d['text'],bool(r));self.filling=False
+ def written(self):return titles.trim(self.entry.get('1.0','end-1c'))
+ def fill(self,text,on):
+  """Put the text of the selected title into the box. The cursor stays where it is when nothing changed."""
+  e=self.entry
+  if self.written()!=text:e.config(state='normal');e.delete('1.0','end');e.insert('1.0',text)
+  e.config(state='normal' if on else 'disabled',bg=B if on else P);self.fit_box()
+ def fit_box(self):
+  """The box shows up to three lines. More lines scroll."""
+  e=self.entry;n=min(3,int(e.index('end-1c').split('.')[0]))
+  if int(e.cget('height'))!=n:e.config(height=n);self.win.layout_later()
+ def new_line(self,ev):
+  e=self.entry
+  if not self.row:return 'break'
+  if int(e.index('end-1c').split('.')[0])>=titles.ROWS:self.win.msg.set(f'제목 하나에 {titles.ROWS}줄까지 넣을 수 있습니다.');return 'break'
+  if e.tag_ranges('sel'):e.delete('sel.first','sel.last')
+  e.insert('insert','\n');e.see('insert');return 'break'
+ def leave(self,ev):self.win.w.focus_set();return 'break'
  def look_at(self):
   """Show the selected title in the preview, after it has fully appeared."""
   r=self.row
@@ -86,7 +106,7 @@ class TitleBox(tk.Frame):
   # A new title fills the selected clip and looks like the last one.
   a,b=timeline.cuts(w.tl)[w.i:w.i+2];r=dict(self.row or (self.rows or [titles.DEFAULT])[-1],text='제목 입력',a=a,b=b)
   self.n=len(self.rows);w.edit(lambda:w.tl.update(titles=self.rows+[r]));w.layout_later();self.look_at();w.still_soon()
-  self.entry.focus_set();self.entry.selection_range(0,'end');w.msg.set(f'클립 {w.i+1}의 제목입니다. 다른 클립을 고르면 그 클립에 따로 넣을 수 있습니다.')
+  self.entry.focus_set();self.entry.tag_add('sel','1.0','end-1c');self.entry.mark_set('insert','end-1c');w.msg.set(f'클립 {w.i+1}의 제목입니다. Enter로 줄을 바꿉니다. 다른 클립을 고르면 그 클립에 따로 넣을 수 있습니다.')
  def delete(self):
   def fn():
    left=self.rows[:self.n]+self.rows[self.n+1:]
@@ -96,12 +116,15 @@ class TitleBox(tk.Frame):
   if self.row:self.win.peek=None;self.win.edit(fn);self.win.layout_later()
  def typed(self,*_):
   """Typing without a long pause is one undo step."""
-  if self.filling or not self.row:return
+  if not self.entry.edit_modified():return
+  self.entry.edit_modified(False)   # so that the next letter is reported again
+  # Text put in by the program is the same as in the title and is not a change.
+  if self.filling or not self.row or self.written()==self.row['text']:return
   w=self.win
   if not self.typing:w.stop();w.remember();self.typing=True
   if self.pause:self.after_cancel(self.pause)
   self.pause=self.after(1500,self.rest)
-  self.row['text']=self.vars['text'].get()[:60];self.look_at();w.bars.draw();w.still_soon();w.warm_soon()
+  self.row['text']=self.written();self.fit_box();self.look_at();w.bars.draw();w.still_soon();w.warm_soon()
  def rest(self):self.pause=None;self.typing=False
  def pick_color(self):
   c=colorchooser.askcolor(self.row['color'],parent=self.win.w,title='글자 색')[1]
@@ -143,7 +166,7 @@ class TitleLane:
   for n,(r,k) in enumerate(zip(rows,lines)):
    on=n==w.words.n;a,b=r['a']*px,r['b']*px
    c.create_rectangle(a+1,k*LINE+2,b-1,(k+1)*LINE-2,fill='#6b5b1e' if on else '#4a4220',outline=A if on else '#8a7a3a',width=2 if on else 1)
-   text=r['text'];room=int((b-a-10)/11)
+   text=' '.join(r['text'].split());room=int((b-a-10)/11)
    if room>1:c.create_text(a+6,k*LINE+LINE/2,anchor='w',text=text if len(text)<=room else text[:room-1]+'…',font=(F,10,'bold'),fill=T)
  def find(self,e):
   x=self.canvas.canvasx(e.x);px=self.win.px

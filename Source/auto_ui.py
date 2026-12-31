@@ -5,6 +5,7 @@ from tkinter import messagebox as mb,ttk
 import chime   # 작업이 끝나면 울리는 알림음
 import autopilot,director,eta,hyper,impact,relation
 from engine import read_info
+from intro_ui import Picker   # 인트로의 차와 배경색
 from library_ui import center
 from lyric_archive import record
 from main_ui import BG,P,T,M,A,B,F,Choice,small
@@ -46,6 +47,7 @@ class Auto:
   row=self.row('추가 장면');self.scenes={}
   for k,name in SCENES.items():
    v=self.scenes[k]=tk.BooleanVar(value=k in old.get('scenes',SCENES));tk.Checkbutton(row,text=name,variable=v,font=(F,13),bg=P,fg=T,selectcolor=BG,activebackground=P,activeforeground=A,bd=0).pack(side='left',padx=(0,12))
+  self.intro=Picker(self.row('인트로'),w,app.files.copy(),old.get('car',''),old.get('back',''));self.intro.pack(side='left')   # 고르지 않으면 AI가 정합니다 (introcar.py)
   for k,name,hint in (('title','제목','예: 내 첫 M4'),('small','작은 글자','예: 510마력의 소리'),('end','마지막 글자','예: 구독 부탁드려요')):
    row=self.row(name);self.fields[k]=self.entry(row,old.get(k,''));self.text(row,hint,11,M).pack(side='left',padx=10)
   self.text(w,'글자를 비워 두면 영상 분위기에 맞는 영어 문구를 넣습니다.',11,M).pack(fill='x',pady=(2,4))
@@ -162,9 +164,9 @@ class Auto:
   if self.working:self.stop.set();self.say.set('중지하는 중… 끝나면 닫을 수 있습니다.');return
   self.keep();self.w.after_cancel(self.job);self.w.destroy()
  def keep(self):
-  Auto.last=dict({k:v.get() for k,v in self.fields.items()},music=self.music.get(),brain=self.brain.get(),genre=self.genre.get(),joint=self.joint.get(),force=self.force.get(),time=self.time.get(),secs=self.app.var['duration'].get(),scenes=[k for k,v in self.scenes.items() if v.get()],voice=self.voice.get(),language=self.language.get(),how=self.how.get(),topic=self.topic.get(),lyrics=self.lines())
+  Auto.last=dict({k:v.get() for k,v in self.fields.items()},music=self.music.get(),brain=self.brain.get(),genre=self.genre.get(),joint=self.joint.get(),force=self.force.get(),time=self.time.get(),car=self.intro.car,back=self.intro.color,secs=self.app.var['duration'].get(),scenes=[k for k,v in self.scenes.items() if v.get()],voice=self.voice.get(),language=self.language.get(),how=self.how.get(),topic=self.topic.get(),lyrics=self.lines())
  def start(self):
-  a=self.app;kind=self.music.get();wish={k:v.get() for k,v in self.fields.items()};wish.update(found=self.found,music=kind,style=self.wanted(),joint=self.joint.get(),force=self.force.get(),night=self.time.get()==NIGHT,scenes=[k for k,v in self.scenes.items() if v.get()])
+  a=self.app;kind=self.music.get();wish={k:v.get() for k,v in self.fields.items()};wish.update(found=self.found,music=kind,style=self.wanted(),joint=self.joint.get(),force=self.force.get(),night=self.time.get()==NIGHT,car=self.intro.car,back=self.intro.color,scenes=[k for k,v in self.scenes.items() if v.get()])
   if kind==autopilot.OWN and a.var['mode'].get()==MODES[3]:self.say.set('메인 화면의 음악이 ElevenLabs로 되어 있습니다. 여기서 새 노래를 고르거나, 메인 화면에서 내 음악을 고르세요.');return
   if kind==autopilot.PAID:
    if not vault().exists() and not DB.is_file():self.say.set('ElevenLabs API 키가 없습니다. 메인 화면의 설정 · API 키에서 먼저 저장하세요.');return

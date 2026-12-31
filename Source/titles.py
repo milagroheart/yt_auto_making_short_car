@@ -1,6 +1,6 @@
 """Animated title text on the timeline.
 
-Title: text, a / b (first and last+1 frame of the video), x / y (centre in %), size (letter height in % of the width),
+Title: text (up to ROWS lines, divided by a line break), a / b (first and last+1 frame of the video), x / y (centre in %), size (letter height in % of the width),
 font, color, look (outline, shadow, glow ...), bend (straight or along a curve), slant, enter / leave / pulse (animations).
 """
 import colorsys,math,os,re
@@ -12,6 +12,7 @@ from PIL import Image,ImageDraw,ImageFont,ImageFilter
 import effects
 
 MOST=300
+ROWS=6   # lines in one title
 FONTS={'맑은 고딕 굵게':'malgunbd.ttf','맑은 고딕':'malgun.ttf','바탕':'batang.ttc','임팩트 (영문)':'impact.ttf','손글씨 (영문)':'segoesc.ttf'}
 LATIN=('임팩트 (영문)','손글씨 (영문)')   # fonts without Korean letters
 LOOKS=('외곽선','그림자','네온','색 띠','글자만','4색 그라데이션','선 테두리')
@@ -27,6 +28,10 @@ IN,OUT=.45,.35   # seconds
 CHOICES=dict(font=tuple(FONTS),look=LOOKS,bend=BEND,enter=ENTER,leave=LEAVE,pulse=PULSE)
 DEFAULT=dict(text='',a=0,b=90,x=50,y=24,size=13,font='맑은 고딕 굵게',color='#FFFFFF',look='외곽선',bend='곧게',slant=False,enter='톡 튀어나오기',leave='서서히',pulse='없음')
 
+def trim(text):
+    """The part of a typed text that a title can hold: 60 letters, ROWS lines."""
+    return '\n'.join(text.replace('\r','').split('\n')[:ROWS])[:60]
+
 def clean(rows,total):
     out=[]
     for r in rows if isinstance(rows,list) else []:
@@ -34,7 +39,7 @@ def clean(rows,total):
         d={k:r[k] if type(r.get(k))==type(v) else v for k,v in DEFAULT.items()}
         d['a']=max(0,d['a']);d['b']=min(total,d['b'])
         if d['a']>=d['b']:continue
-        d['text']=d['text'][:60]
+        d['text']=trim(d['text'])
         for k,v in CHOICES.items():
             if d[k] not in v:d[k]=DEFAULT[k]
         for k,lo,hi in (('x',0,100),('y',0,100),('size',4,40)):d[k]=min(hi,max(lo,d[k]))
@@ -57,14 +62,26 @@ def font_file(name,text):
 
 @lru_cache(24)
 def art(text,font,size,color,look,w):
-    """Picture of the text with premultiplied alpha (BGRA), the x where each letter ends, and its padding."""
-    file=font_file(font,text);px=max(8,round(w*size/100));f=ImageFont.truetype(file,px)
-    wide=f.getlength(text)
+    """Picture of the text with premultiplied alpha (BGRA), its lines, its padding, and the height it would have with one line.
+
+    Lines are centred. Each one is (top, bottom, letters before it, the x where each letter ends). The tops and bottoms divide the whole picture.
+    """
+    file=font_file(font,text);px=max(8,round(w*size/100));f=ImageFont.truetype(file,px);words=text.split('\n')
+    wide=max(f.getlength(q) for q in words)
     if wide>w*WIDEST:px=max(6,int(px*w*WIDEST/wide));f=ImageFont.truetype(file,px)
-    l,t,r,b=f.getbbox(text);pad=max(4,round(px*.45));W,H=int(r-l)+2*pad,int(b-t)+2*pad;at=pad-l,pad-t
+    # Many large lines are made smaller too, so that they stay on the screen.
+    high=(1+1.2*(len(words)-1))*px
+    if len(words)>1 and high>w*1.05:px=max(6,int(px*w*1.05/high));f=ImageFont.truetype(file,px)
+    step=round(px*1.2);box=[f.getbbox(q) for q in words];seen=[n for n,q in enumerate(words) if q.strip()] or [0]
+    room=max(int(r-l) for l,t,r,b in box);top=min(n*step+box[n][1] for n in seen);end=max(n*step+box[n][3] for n in seen)
+    pad=max(4,round(px*.45));W,H=room+2*pad,int(end-top)+2*pad;at=[(pad-l+(room-int(r-l))//2,pad-top+n*step) for n,(l,t,r,b) in enumerate(box)]
+    _,t,_,b=f.getbbox('Agj');edge=[0]+[int(y-step+(b+t+step)/2) for x,y in at[1:]]+[H];tall=H if len(words)==1 else int(b-t)+2*pad
+    lines=[];n=0
+    for q,(x,y),a,b in zip(words,at,edge,edge[1:]):lines.append((a,b,n,[x+f.getlength(q[:k]) for k in range(len(q)+1)]));n+=len(q)
     rgb=tuple(int(color[k:k+2],16) for k in (1,3,5));im=Image.new('RGBA',(W,H),(0,0,0,0));draw=ImageDraw.Draw(im)
     def layer(fill,stroke=0,move=0,blur=0):
-        q=Image.new('L',(W,H));ImageDraw.Draw(q).text((at[0]+move,at[1]+move),text,font=f,fill=255,stroke_width=stroke)
+        q=Image.new('L',(W,H));pen=ImageDraw.Draw(q)
+        for word,(x,y) in zip(words,at):pen.text((x+move,y+move),word,font=f,fill=255,stroke_width=stroke)
         if blur:q=q.filter(ImageFilter.GaussianBlur(blur))
         p=fill if isinstance(fill,Image.Image) else Image.new('RGBA',(W,H),fill+(255,));p.putalpha(q);im.alpha_composite(p)
     if look in ('외곽선','4색 그라데이션'):layer((0,0,0),max(2,round(px*.07)))
@@ -78,7 +95,18 @@ def art(text,font,size,color,look,w):
         rgb=(16,16,16) if .3*rgb[0]+.59*rgb[1]+.11*rgb[2]>120 else (255,255,255)
     layer(four(rgb,W,H,pad) if look=='4색 그라데이션' else rgb)
     x=np.asarray(im).astype(np.float32);x[:,:,:3]*=x[:,:,3:]/255
-    return x[:,:,[2,1,0,3]].round().astype(np.uint8),[pad+f.getlength(text[:k])-l for k in range(len(text)+1)],pad
+    return x[:,:,[2,1,0,3]].round().astype(np.uint8),lines,pad,tall
+
+def each(pic,lines,pad,fn):
+    """Run a letter animation, fn(picture, letter ends, letters before it), on every line."""
+    if len(lines)==1:return fn(pic,lines[0][3],0)
+    out=np.zeros_like(pic);H=len(pic)
+    for a,b,n,ends in lines:
+        if len(ends)<2:continue
+        # The same room above and below the line, so that letters grow from its middle.
+        part=cv.copyMakeBorder(pic[a:b],pad,pad,0,0,cv.BORDER_CONSTANT);part=fn(part,ends,n);y,Y=max(0,a-pad),min(H,b+pad)
+        out[y:Y]=cv.max(out[y:Y],part[y-a+pad:Y-a+pad])
+    return out
 
 def four(rgb,W,H,pad):
     """Four corner colours that run into each other. They follow the chosen colour, white and grey get a fixed set."""
@@ -91,9 +119,11 @@ def four(rgb,W,H,pad):
 @lru_cache(12)
 def strokes(text,font,size,w):
     """When each place of the text is written, 0 to 1. Ink runs along every stroke from its upper left end, piece by piece."""
-    pic,ends,pad=art(text,font,size,'#FFFFFF','글자만',w);H,W=pic.shape[:2];r=min(1,110/H);a=cv.resize(pic[:,:,3],(max(2,round(W*r)),max(2,round(H*r))),interpolation=cv.INTER_AREA)
+    pic,lines,pad,tall=art(text,font,size,'#FFFFFF','글자만',w);H,W=pic.shape[:2];r=min(1,110/tall);a=cv.resize(pic[:,:,3],(max(2,round(W*r)),max(2,round(H*r))),interpolation=cv.INTER_AREA)
     ink=(a>70).astype(np.uint8);count,label,box,_=cv.connectedComponentsWithStats(ink)
-    letter=lambda n:int(np.searchsorted(np.array(ends)*r,box[n][0]+box[n][2]/2))
+    def letter(n):   # line, then letter in that line
+        row=0 if len(lines)==1 else next((k for k,q in enumerate(lines) if box[n][1]+box[n][3]/2<q[1]*r),len(lines)-1)
+        return row,int(np.searchsorted(np.array(lines[row][3])*r,box[n][0]+box[n][2]/2))
     when=np.zeros(ink.shape,np.float32);at=0;ring=np.ones((3,3),np.uint8)
     for n in sorted(range(1,count),key=lambda n:(letter(n),box[n][1]+.5*box[n][0])):
         x,y,bw,bh=box[n][:4];part=np.pad((label[y:y+bh,x:x+bw]==n).astype(np.uint8),1);py,px=np.nonzero(part);k=np.argmin(px+py)
@@ -110,9 +140,9 @@ def strokes(text,font,size,w):
 
 def fade(pic,mask):return (pic*mask[:,:,None]).astype(np.uint8)
 
-def grow(pic,ends,age,fps,n):
-    """Letters grow out of nothing one after another."""
-    count=len(ends)-1;k=.32*fps;gap=min(.07*fps,n*.4/max(1,count))
+def grow(pic,ends,age,fps,n,first=0,total=None):
+    """Letters grow out of nothing one after another. first = letters in the lines above, total = letters in all lines."""
+    count=len(ends)-1;k=.32*fps;gap=min(.07*fps,n*.4/max(1,total or count));age-=gap*first
     if age>=gap*(count-1)+k:return pic
     out=np.zeros_like(pic);h,w=pic.shape[:2]
     for q in range(count):
@@ -137,33 +167,33 @@ def lined(pic,color,pad,seconds):
     c=np.float32(rgb)+(255-np.float32(rgb))*lit[:,:,None]*.8;over=np.dstack([c,np.full((h,w),255,np.float32)])*a[:,:,None]
     return (pic*(1-a[:,:,None])+over).clip(0,255).astype(np.uint8)
 
-def bent(pic,kind,w,off=0,flat=1.):
-    """Text along a curve. off = pixels still to go along the curve, flat = height of the wave, 0 to 1."""
-    h,W=pic.shape[:2];cw=2*w if off else W
+def bent(pic,kind,w,off=0,flat=1.,one=None):
+    """Text along a curve. off = pixels still to go along the curve, flat = height of the wave, 0 to 1, one = height of one line if there are more."""
+    h,W=pic.shape[:2];cw=2*w if off else W;line=one or h
     if kind=='물결선':
-        rise=(h*.28*flat);ch=round(h+2*rise+2);y,x=np.mgrid[0:ch,0:cw].astype(np.float32)
-        sx=x-cw/2+W/2-off;sy=y-ch/2+h/2-rise*np.sin((x-cw/2)/max(W,h*3)*2*np.pi*1.2)
+        rise=(line*.28*flat);ch=round(h+2*rise+2);y,x=np.mgrid[0:ch,0:cw].astype(np.float32)
+        sx=x-cw/2+W/2-off;sy=y-ch/2+h/2-rise*np.sin((x-cw/2)/max(W,line*3)*2*np.pi*1.2)
     else:
-        R=max(W/1.9,h*.9);sag=R*(1-math.cos(min(1.5,W/R/2)));ch=round(h+4*sag);y,x=np.mgrid[0:ch,0:cw].astype(np.float32);x-=cw/2
+        R=max(W/1.9,h*(1.5 if one else .9));sag=R*(1-math.cos(min(1.5,W/R/2)));ch=round(h+4*sag);y,x=np.mgrid[0:ch,0:cw].astype(np.float32);x-=cw/2
         if kind=='아래로 둥글게':y=ch-1-y
         dy=ch/2+R-sag/2-y;turn=np.arctan2(x,dy);out=R-np.sqrt(x*x+dy*dy)
         sx=W/2+turn*R-off;sy=h/2+(out if kind=='위로 둥글게' else -out)
     return cv.remap(pic,sx,sy,cv.INTER_LINEAR,borderMode=cv.BORDER_CONSTANT)
 
-def ripple(pic,seconds):
+def ripple(pic,seconds,one=None):
     """Letters move like a flag in water (Wave Warp)."""
-    h,w=pic.shape[:2];s=h*.055;pic=cv.copyMakeBorder(pic,round(s)+2,round(s)+2,0,0,cv.BORDER_CONSTANT);h=pic.shape[0];y,x=np.mgrid[0:h,0:w].astype(np.float32)
-    return cv.remap(pic,x+s*.5*np.sin(y/h*5+seconds*5),y+s*np.sin(x/h*3.2-seconds*6),cv.INTER_LINEAR,borderMode=cv.BORDER_CONSTANT)
+    h,w=pic.shape[:2];s=(one or h)*.055;pic=cv.copyMakeBorder(pic,round(s)+2,round(s)+2,0,0,cv.BORDER_CONSTANT);h=pic.shape[0];wave=one or h;y,x=np.mgrid[0:h,0:w].astype(np.float32)
+    return cv.remap(pic,x+s*.5*np.sin(y/wave*5+seconds*5),y+s*np.sin(x/wave*3.2-seconds*6),cv.INTER_LINEAR,borderMode=cv.BORDER_CONSTANT)
 
-def scatter(pic,v,seed):
+def scatter(pic,v,seed,one=None):
     """Break the text into grains that fly apart. v = 0 whole, 1 fully scattered."""
-    k=round(pic.shape[0]*.3);pic=cv.copyMakeBorder(pic,k,k,k,k,cv.BORDER_CONSTANT);h,w=pic.shape[:2];g=max(1,round(h/110));rng=np.random.default_rng(seed)
-    move=rng.normal(0,1,(h//g+1,w//g+1,2)).astype(np.float32)*h*.3*v;move=np.repeat(np.repeat(move,g,0),g,1)[:h,:w];y,x=np.mgrid[0:h,0:w].astype(np.float32)
+    k=round((one or pic.shape[0])*.3);pic=cv.copyMakeBorder(pic,k,k,k,k,cv.BORDER_CONSTANT);h,w=pic.shape[:2];far=one*1.6 if one else h;g=max(1,round(far/110));rng=np.random.default_rng(seed)
+    move=rng.normal(0,1,(h//g+1,w//g+1,2)).astype(np.float32)*far*.3*v;move=np.repeat(np.repeat(move,g,0),g,1)[:h,:w];y,x=np.mgrid[0:h,0:w].astype(np.float32)
     return cv.remap(pic,x+move[:,:,0],y+move[:,:,1],cv.INTER_LINEAR,borderMode=cv.BORDER_CONSTANT)
 
-def tilt(pic,yaw,pitch):
+def tilt(pic,yaw,pitch,one=None):
     """The text as a flat sign in space, turned around its middle. Angles in radians."""
-    h,w=pic.shape[:2];W,H=round(w*1.25)+4,round(h*1.9)+4;far=1.6*w;a,b=math.cos(yaw),math.sin(yaw);c,d=math.cos(pitch),math.sin(pitch);to=[]
+    h,w=pic.shape[:2];W,H=round(w*1.25)+4,round(h*1.9)+4;far=1.6*(max(w,h) if one else w);a,b=math.cos(yaw),math.sin(yaw);c,d=math.cos(pitch),math.sin(pitch);to=[]
     for x,y in ((-w/2,-h/2),(w/2,-h/2),(w/2,h/2),(-w/2,h/2)):
         y,z=y*c,y*d;x,z=x*a+z*b,z*a-x*b;k=far/(far+z);to.append((W/2+x*k,H/2+y*k))
     return cv.warpPerspective(pic,cv.getPerspectiveTransform(np.float32([(0,0),(w,0),(w,h),(0,h)]),np.float32(to)),(W,H),flags=cv.INTER_LINEAR)
@@ -176,9 +206,9 @@ def split(img,k,rng):
         y=int(rng.integers(0,len(out)));n=int(rng.integers(2,max(3,len(out)//5)));out[y:y+n]=np.roll(out[y:y+n],int(rng.integers(-4*k,4*k+1)),axis=1)
     return out
 
-def hop(pic,ends,size,age,fps,n):
+def hop(pic,ends,size,age,fps,n,first=0,total=None):
     """Letters jump up one after another, like a text animator with a range selector in After Effects."""
-    count=len(ends)-1;k=.3*fps;gap=min(.06*fps,n*.4/max(1,count))   # all letters have arrived by the middle of the title
+    count=len(ends)-1;k=.3*fps;gap=min(.06*fps,n*.4/max(1,total or count));age-=gap*first   # all letters have arrived by the middle of the title
     if age>=gap*(count-1)+k:return pic
     out=np.zeros_like(pic);h,w=pic.shape[:2]
     for q in range(count):
@@ -192,10 +222,10 @@ def hop(pic,ends,size,age,fps,n):
         else:out[:y,a:b]=part[-y:]
     return out
 
-def shine(pic,seconds):
+def shine(pic,seconds,one=None):
     """A band of light crosses the letters every 1.8 seconds. The letters are a little darker, so white text shows it too."""
     h,w=pic.shape[:2];x=np.arange(w,dtype=np.float32)+np.arange(h,dtype=np.float32)[:,None]*.45
-    at=-h*.5+(w+h)*min(1.2,seconds%1.8/.7);band=np.exp(-((x-at)/(h*.3))**2)[:,:,None]
+    at=-h*.5+(w+h)*min(1.2,seconds%1.8/.7);band=np.exp(-((x-at)/((one or h)*.3))**2)[:,:,None]
     out=pic.astype(np.float32);c=out[:,:,:3]*.66;out[:,:,:3]=c+(out[:,:,3:]-c)*band*(c.max(axis=2,keepdims=True)>out[:,:,3:]*.2)
     return out.astype(np.uint8)
 
@@ -216,7 +246,8 @@ def draw(img,rows,i,fps,beat=9):
     if not now:return img
     img=img.copy();h,w=img.shape[:2]
     for r in now:
-        pic,ends,pad=art(r['text'],r['font'],r['size'],r['color'],r['look'],w);n=r['b']-r['a']
+        # A line break at the end, as while typing, does not move the text. one = height of one line, only for titles with more lines.
+        text=r['text'].strip('\n');pic,lines,pad,tall=art(text,r['font'],r['size'],r['color'],r['look'],w);n=r['b']-r['a'];count=len(text.replace('\n',''));one=tall if len(lines)>1 else None
         # u goes from 0 to 1 while entering, v from 1 to 0 while leaving. Short titles animate faster.
         k=max(1,min(IN*fps,n/3));q=max(1,min(OUT*fps,n/3));u=min(1,(i-r['a']+1)/k);v=min(1,(r['b']-i)/q)
         e=1-(1-u)**3;f=1-(1-v)**3;alpha=1;scale=1;dx=dy=0;off=yaw=pitch=loose=0;flat=1;bend=r.get('bend','곧게');sec=(i-r['a'])/fps;rng=np.random.default_rng([i,r['a']])
@@ -235,13 +266,17 @@ def draw(img,rows,i,fps,beat=9):
             elif t=='글리치':alpha=min(1,u*2);pic=split(pic,round(w*.012*(1.2-u)),rng)
         if t=='타자기':
             # Typing has its own pace: 14 letters a second, but done by the middle of the title.
-            shown=min(len(r['text']),int((i-r['a'])*max(14/fps,2*len(r['text'])/n))+1)
-            if shown<len(r['text']):pic=pic.copy();pic[:,round(ends[shown]):]=0
-        elif t=='글자씩 튀어오르기':pic=hop(pic,ends,(pic.shape[0]-2*pad)*.6,i-r['a'],fps,n)
-        elif t=='글자씩 커지기':pic=grow(pic,ends,i-r['a'],fps,n)
+            shown=min(count,int((i-r['a'])*max(14/fps,2*count/n))+1)
+            if shown<count:
+                pic=pic.copy()
+                for a,b,k,ends in lines:
+                    if shown<=k:pic[a:b]=0
+                    elif shown-k<len(ends)-1:pic[a:b,round(ends[shown-k]):]=0
+        elif t=='글자씩 튀어오르기':pic=each(pic,lines,pad,lambda p,ends,k:hop(p,ends,(tall-2*pad)*.6,i-r['a'],fps,n,k,count))
+        elif t=='글자씩 커지기':pic=each(pic,lines,pad,lambda p,ends,k:grow(p,ends,i-r['a'],fps,n,k,count))
         elif t=='손글씨처럼 써지기':
-            p=(i-r['a']+1)/max(1,min(n*.5,len(r['text'])*.24*fps))
-            if p<1:pic=fade(pic,np.clip((p*1.03-strokes(r['text'],r['font'],r['size'],w))*60,0,1))
+            p=(i-r['a']+1)/max(1,min(n*.5,count*.24*fps))
+            if p<1:pic=fade(pic,np.clip((p*1.03-strokes(text,r['font'],r['size'],w))*60,0,1))
         t=r['leave']
         if v<1:
             if t=='서서히':alpha*=v
@@ -255,14 +290,14 @@ def draw(img,rows,i,fps,beat=9):
             p=.8*math.exp(-9*beat)
             if p>.02:
                 white=cv.cvtColor(pic[:,:,3],cv.COLOR_GRAY2BGR);pic=np.dstack([cv.addWeighted(pic[:,:,:3],1-p,white,p,0),pic[:,:,3]])
-        elif r['pulse']=='빛 훑기':pic=shine(pic,sec)
+        elif r['pulse']=='빛 훑기':pic=shine(pic,sec,one)
         elif r['pulse']=='3D로 천천히 돌기':yaw+=.5*math.sin(sec*1.7);pitch+=.16*math.sin(sec*1.2)
         # Drawn in this order: line around the text, curve, grains, tilt in space.
         if r['look']=='선 테두리':pic=lined(pic,r['color'],pad,sec)
-        if r['pulse']=='물결치기':pic=ripple(pic,sec)
-        if bend!='곧게':pic=bent(pic,bend,w,off,flat)
-        if loose>.01:pic=scatter(pic,loose,r['a'])
-        if yaw or pitch:pic=tilt(pic,yaw,pitch)
+        if r['pulse']=='물결치기':pic=ripple(pic,sec,one)
+        if bend!='곧게':pic=bent(pic,bend,w,off,flat,one)
+        if loose>.01:pic=scatter(pic,loose,r['a'],one)
+        if yaw or pitch:pic=tilt(pic,yaw,pitch,one)
         turn=math.sin(i/fps*2.4)*.045 if r['pulse']=='천천히 흔들리기' else 0
         c,s=scale*math.cos(turn),scale*math.sin(turn);m=np.float64([[c,-s,0],[s,c,0]])
         if r['slant']:m=m@np.float64([[1,-.22,0],[0,1,0],[0,0,1]])

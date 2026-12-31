@@ -255,8 +255,14 @@ class Timeline:
   def flip(n):self.edit(lambda:self.tl['films'][n].update(on=not self.tl['films'][n]['on']))
   for n,r in enumerate(rows):
    v=tk.BooleanVar(value=r['on']);self.film_on.append(v);m.add_checkbutton(label=f"{hyper.KINDS[r['kind']]}   {r['a']/fps:.1f}~{(r['a']+r['n'])/fps:.1f}초",variable=v,command=lambda n=n:flip(n))
-  m.add_separator();m.add_command(label='추가 장면 모두 빼기',command=lambda:self.edit(lambda:self.tl.pop('films') and None))
+  m.add_separator()
+  if any(r['kind']=='intro' for r in rows):m.add_command(label='인트로의 차 · 배경색 바꾸기…',command=self.remake_intro)
+  m.add_command(label='추가 장면 모두 빼기',command=lambda:self.edit(lambda:self.tl.pop('films') and None))
   m.tk_popup(self.film_btn.winfo_rootx(),self.film_btn.winfo_rooty()+self.film_btn.winfo_height())
+ def remake_intro(self):
+  """컷과 효과는 두고 인트로만 다른 차나 배경색으로 다시 만듭니다 (intro_ui.py)."""
+  from intro_ui import Remake
+  self.stop();return Remake(self)
  def name_plate(self):
   on=plate.active(self.tl,self.shot['file'])
   self.plate_btn.config(text=f"번호판{' ●' if on else ''}  {'▲' if self.plating else '▼'}",bg=A if self.plating else B,fg=BG if self.plating else T)
@@ -690,7 +696,7 @@ class Timeline:
   self.w.after_cancel(self.polling);self.w.destroy();self.app.relabel();self.cache.close()
  def writing(self,e):
   """True while typing a title, when keys must not control the timeline."""
-  return type(e.widget) is tk.Entry
+  return type(e.widget) in (tk.Entry,tk.Text)   # the title box has several lines
  def toggle(self,e):
   if self.writing(e):return
   if self.player.event:self.stop()

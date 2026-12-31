@@ -8,7 +8,7 @@ import colorsys,random
 from pathlib import Path
 import cv2 as cv
 import numpy as np
-import aefx,carzoom,designs,drive,effects,director,frames,hyper,impact,night,orbit,partcut,relation,scenes,soundplan,spin,timeline,warps
+import aefx,carzoom,designs,drive,effects,director,frames,hyper,impact,introcar,night,orbit,partcut,relation,scenes,soundplan,spin,timeline,warps
 import tune as tuning
 from engine import Composer,dims,fit,music_dir,new_label,plan,read_info
 from mix_voice import soundtrack
@@ -174,13 +174,17 @@ def best_pictures(tl,info,count):
             if f is not None:out.append(f)
     return out
 
-def cut_car(files,info,check):
-    """The best view of a whole car with everything around it removed, or None."""
+def view(path,info,most=1400):
+    """영상에서 차가 가장 잘 보이는 장면. 아직 분석하지 않은 영상은 가운데 장면 (인트로 차 고르기에 씁니다)."""
+    q=info(path);v=scenes.known(path,q);return frame(path,scenes.places(q)[int(np.argmax(v))] if v else q[1]//2,most)
+
+def cut_car(files,info,check,most=2):
+    """The best view of a whole car with everything around it removed, or None. most = 한 영상에서 살펴볼 장면 수."""
     spots=sorted(((v,p,k) for p in dict.fromkeys(files) for v,k in zip(scenes.known(p,info(p)) or (),scenes.places(info(p)))),key=lambda q:-q[0])
     best=None;tried={}
     for v,p,k in spots:
         if v<.35 or sum(tried.values())>=10:break
-        if tried.get(p,0)>=2:continue
+        if tried.get(p,0)>=most:continue
         check();tried[p]=tried.get(p,0)+1;f=frame(p,k)
         if f is None:continue
         mask,found=carzoom.cutout(f,check)
@@ -216,25 +220,39 @@ def car_boxes(o,tl,a,b,check):
 
 def near(marks,k):return min(marks,key=lambda m:abs(m-k))
 
-def films(o,tl,x,look,texts,kinds,info,rng,log,check,progress):
-    """Decide where the wanted extra scenes go, collect their pictures and have them made. Returns a note about what was left out."""
-    fps=tl['fps'];n=tl['marks'][-1];marks=tl['marks'];secs=tl['duration'];size=dims(o['ratio'],min(1080,o['resolution']));pics=best_pictures(tl,info,6);check()
+def gather(o,tl,look,info,check,log):
+    """추가 장면에 쓸 사진, 차, 색을 준비합니다. look['car'] = 사용자가 고른 영상, look['back'] = 고른 배경색 (비어 있으면 AI가 정함, introcar.py).
+    색을 정한 look, 그림들, 사진 이름, 인트로에만 쓰는 값, 알림 글을 돌려줍니다."""
+    size=dims(o['ratio'],min(1080,o['resolution']));pics=best_pictures(tl,info,6);check()
     if not pics:raise ValueError('영상에서 그림을 읽지 못했습니다.')
-    note=''   # 추가 장면은 4K로 출력할 때도 1080으로 그린 뒤 키웁니다 (hyper.picture). 4K로 그리면 시간과 용량이 너무 커집니다
-    log('추가 장면에 쓸 자동차 찾는 중');car=cut_car(o['files'],info,check);look=dict(look,accent=accent(car[0] if car else pics[0],look['accent']))
+    note='';pick=look.get('car');scene=None   # 추가 장면은 4K로 출력할 때도 1080으로 그린 뒤 키웁니다 (hyper.picture). 4K로 그리면 시간과 용량이 너무 커집니다
+    log('추가 장면에 쓸 자동차 찾는 중')
+    if pick:
+        scenes.search(pick,info(pick),check);car=cut_car([pick],info,check,8);scene=car[1] if car else view(pick,info)
+        if not car:note='고른 영상에 차가 통째로 보이는 장면이 없어, 오려 낸 차 대신 그 영상의 사진을 인트로에 넣었습니다. '
+    else:car=cut_car(o['files'],info,check)
+    look=dict(look,accent=look.get('back') and introcar.bright(look['back']) or accent(car[0] if car else pics[0] if scene is None else scene,look['accent']))
     if look.get('night'):   # 제목과 엔딩에 쓰는 사진도 밤으로
         pics=[night.apply(p,.6) for p in pics]
         if car and night.survey(car[1])[2]>.5:car=np.dstack([night.tone(car[0][:,:,:3]),car[0][:,:,3]]),night.apply(car[1],.6)
-    names={f'p{k}.jpg':p for k,p in enumerate(pics)};back=cv.GaussianBlur(fit(cv.resize(car[1] if car else pics[0],None,fx=.35,fy=.35,interpolation=cv.INTER_AREA),size[0]//3,size[1]//3,'중앙 크롭'),(0,0),6)
-    names['back.jpg']=cv.convertScaleAbs(back,alpha=.62);keys=[k for k in names if k!='back.jpg'];specs=[];busy=[]
+        if scene is not None:scene=car[1] if car else night.apply(scene,.6)
+    names={f'p{k}.jpg':p for k,p in enumerate(pics)};back=cv.GaussianBlur(fit(cv.resize(car[1] if car else pics[0] if scene is None else scene,None,fx=.35,fy=.35,interpolation=cv.INTER_AREA),size[0]//3,size[1]//3,'중앙 크롭'),(0,0),6)
+    keys=list(names);names['back.jpg']=introcar.paint(back,look['back']) if look.get('back') else cv.convertScaleAbs(back,alpha=.62);more=dict(back='back.jpg',pictures=keys)
+    if scene is not None:names['intro.jpg']=scene;more['pictures']=['intro.jpg',*keys]   # 차를 오려 쓰지 않는 디자인에도 고른 차가 나오게 합니다
+    if car:names['car.png']=car[0];more.update(car='car.png',car_size=(car[0].shape[1],car[0].shape[0]))
+    return look,names,keys,more,note
+
+def films(o,tl,x,look,texts,kinds,info,rng,log,check,progress):
+    """Decide where the wanted extra scenes go, collect their pictures and have them made. Returns a note about what was left out."""
+    fps=tl['fps'];n=tl['marks'][-1];marks=tl['marks'];secs=tl['duration'];size=dims(o['ratio'],min(1080,o['resolution']))
+    look,names,keys,more,note=gather(o,tl,look,info,check,log);specs=[];busy=[]
+    if 'intro' not in kinds:note=''
     def beats(a,b):return [round((m-a)/fps,3) for m in marks if a<m<b]
     def put(kind,a,b,**more):
         busy.append((a,b));specs.append(dict(kind=kind,a=a,n=b-a,beats=beats(a,b),seed=rng.randrange(9999),**more))
     def free(a,b):return a>=0 and b<=n and all(b<=p or a>=q for p,q in busy)
     first=near(marks,min(2.7 if look['soft'] else 2.2,secs*.25)*fps);first=max(first,round(1.2*fps));end=min(near(marks,n-min(2.6,secs*.25)*fps),n-round(1.2*fps))
-    more=dict(title=texts['title'],small=texts['small'],back='back.jpg',pictures=keys)
-    if car:names['car.png']=car[0];more.update(car='car.png',car_size=(car[0].shape[1],car[0].shape[0]))
-    if 'intro' in kinds:put('intro',0,first,**more)
+    if 'intro' in kinds:put('intro',0,first,title=texts['title'],small=texts['small'],**more)
     if 'outro' in kinds:put('outro',end,n,title=texts['end'],pictures=keys)
     # The three pictures come at the strongest change of the music.
     cuts=timeline.cuts(tl);power=energies(x,cuts,fps)
@@ -271,7 +289,7 @@ def words(tl,look,texts,kinds):
 
 def run(o,wish,log=print,progress=lambda p:None,cancel=lambda:False,bought=lambda path:None,stage=lambda name:None,ask=None):
     """o = settings of the main window. wish = title, small, end (texts, may be empty), music (AI, OWN or PAID), scenes (kinds of hyper.KINDS), joint (one of relation.WAYS),
-    style (genre or None = chosen here), force (impact.FORCES 중 하나, 효과 세기), night (True면 낮 장면을 밤처럼, night.py), for PAID also song (settings of song.py).
+    style (genre or None = chosen here), force (impact.FORCES 중 하나, 효과 세기), night (True면 낮 장면을 밤처럼, night.py), car와 back (인트로의 차가 나올 영상과 배경색, 비우면 AI가 정함, introcar.py), for PAID also song (settings of song.py).
     plan = the answer of director.advise, when an AI outside this PC was asked. bought is told the file of a paid song at once, so that it is never lost.
     stage = 'song', 'look', 'films' 단계가 시작될 때 알립니다. 남은 시간 계산에 씁니다 (eta.py).
     ask = 내 음악에서 박자를 못 찾았을 때 BPM을 물어보는 함수 (engine.plan).
@@ -285,7 +303,7 @@ def run(o,wish,log=print,progress=lambda p:None,cancel=lambda:False,bought=lambd
         if p not in cache:cache[p]=read_info(p)
         return cache[p]
     log('AI가 영상을 살펴보는 중');style=wish.get('style') or choose_music(files,rng,o.get('style',''))[0];check();progress(3)
-    idea=wish.get('plan') or {};look=dict(steady(LOOKS[mood(style)],o),night=bool(wish.get('night')));o=dict(o,order='AI 자동',avoid=len(files)>1)
+    idea=wish.get('plan') or {};look=dict(steady(LOOKS[mood(style)],o),night=bool(wish.get('night')),car=wish.get('car') or '',back=wish.get('back') or '');o=dict(o,order='AI 자동',avoid=len(files)>1)
     kinds=[k for k in hyper.KINDS if k in wish['scenes']];note=''
     if idea.get('words'):look=dict(look,words=tuple(idea['words']))
     if wish['music'] in (AI,PAID):bpm,step,_,_,flash,_=PRESETS[style];o.update(style=style,bpm=bpm,step=step,flash=flash)   # 비트 줌과 흔들림은 메인 화면에서 고른 값을 지킵니다

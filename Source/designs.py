@@ -25,6 +25,13 @@ def choose(mood,rng=random):
 def ink(color):
     """Black or white, whichever can be read on this colour."""
     r,g,b=(int(color[q:q+2],16) for q in (1,3,5));return DARK if .3*r+.59*g+.11*b>120 else '#ffffff'
+# 사용자가 고른 배경색(look['back'], introcar.py)을 바탕에 씁니다. 고르지 않으면 예전 그대로입니다.
+def base(look):return look.get('back') or look['accent']
+def sheet(look):
+    """포스터의 종이 색과 그 위의 글자 색."""
+    return (look['back'],ink(look['back'])) if look.get('back') else (PAPER,DARK)
+def bars(look):return look.get('back') or '#000'
+def tint(look):return f'<div class="fill" style="background:{look["back"]};opacity:.18"></div>' if look.get('back') else ''
 def box(i,x,y,w,h,style='',inside='',cls=''):
     return f'<div id="{i}" class="{cls}" style="position:absolute;left:{x:.0f}px;top:{y:.0f}px;width:{w:.0f}px;height:{h:.0f}px;{style}">{inside}</div>'
 def photo(i,p,style=''):return f'<div class="pic" id="{i}" style="background-image:url({p});{style}"></div>'
@@ -56,7 +63,7 @@ def bands(W,H,edge,gap):
 
 # ---- 블록: plain blocks of colour that open and close like shutters
 def block_intro(s,k,look,W,H,U):
-    d,t,i=s['length'],s['start'],f'b{k}';out=d-.44;tall=H>W;col=look['accent'];on=ink(col);text=hyper.lines(s['title'],3 if tall else 1)
+    d,t,i=s['length'],s['start'],f'b{k}';out=d-.44;tall=H>W;col=base(look);on=ink(col);text=hyper.lines(s['title'],3 if tall else 1)
     edge=H*(.62 if tall else .66);high=min(H*(.38 if tall else .36)/len(text),W*.34);top=H*(.11 if tall else .07)
     body=f'<div class="fill" id="{i}m" style="background:{DARK}">'+box(i+'a',0,0,W,edge,f'background:{col}')
     q,ids=title(i+'t',text,W*.06,top,W*.88,high,f'color:{on}');body+=q;low=edge+H*(.1 if tall else .2);y=top+len(text)*high*.8 if s.get('car') else top+len(text)*high   # only a cut out car may overlap the title
@@ -73,7 +80,7 @@ def block_intro(s,k,look,W,H,U):
     return body,code+f'tl.set("#{i}m",{{visibility:"hidden"}},{t+out+.231:.3f});'
 
 def block_trio(s,k,look,W,H,U):
-    d,t,i=s['length'],s['start'],f'b{k}';out=d-.32;tall=H>=W;col=look['accent'];body=code='';grow='scaleX' if tall else 'scaleY'
+    d,t,i=s['length'],s['start'],f'b{k}';out=d-.32;tall=H>=W;col=base(look);body=code='';grow='scaleX' if tall else 'scaleY'
     for n,((x,y,w,h),p,at) in enumerate(zip(bands(W,H,0,0),s['pictures'],arrivals(s,out))):
         j=f'{i}w{n}';a,b=('0%','100%') if n%2==0 else ('100%','0%');spot=lambda v:f'{v} 50%' if tall else f'50% {v}'
         word=box(j+'t',0,h*.62 if tall else h*.7,w,U*(15 if tall else 11),f'text-align:{"left" if n%2==0 or not tall else "right"};font-size:{U*(11 if tall else 7.5):.1f}px',f'<span style="display:inline-block;background:{col};color:{ink(col)};padding:{U*1.2:.0f}px {U*4:.0f}px">{escape(s["words"][n%len(s["words"])])}</span>','big')
@@ -86,7 +93,7 @@ def block_trio(s,k,look,W,H,U):
     return body,code
 
 def block_outro(s,k,look,W,H,U):
-    d,t,i=s['length'],s['start'],f'b{k}';tall=H>W;col=look['accent'];on=ink(col);text=hyper.lines(s['title'],2);edge=H*(.46 if tall else .5);high=min(H*(.2 if tall else .3)/len(text),W*.22)
+    d,t,i=s['length'],s['start'],f'b{k}';tall=H>W;col=base(look);on=ink(col);text=hyper.lines(s['title'],2);edge=H*(.46 if tall else .5);high=min(H*(.2 if tall else .3)/len(text),W*.22)
     body=f'<div class="fill" id="{i}d" style="background:rgba(0,0,0,.45)"></div>'+box(i+'a',0,edge,W,H-edge,f'background:{col}')+box(i+'l',0,edge-U*1.2,W,U*1.2,'background:#fff')
     code=move(f'#{i}d','opacity:0','opacity:1',.3,t)+move(f'#{i}a',f'y:{H-edge:.0f}','y:0',.4,t,'power4.out')+move(f'#{i}l','scaleX:0','scaleX:1',.4,t+.25)
     size=min(W*.27,H*.3);gap=(W-3*size)/4
@@ -98,6 +105,7 @@ def block_outro(s,k,look,W,H,U):
 
 # ---- 포스터: a bright printed page, cards with white borders
 def poster_intro(s,k,look,W,H,U):
+    PAPER,DARK=sheet(look)
     d,t,i=s['length'],s['start'],f'p{k}';out=d-.42;tall=H>W;soft=look['soft'];col=look['accent'];text=hyper.lines(s['title'],3 if tall else 1);e=U*5
     high=min(H*(.36 if tall else .34)/len(text),W*.3);top=H*(.1 if tall else .09);size=min(W*.8,H*(.62 if tall else .54));cy=H*(.6 if tall else .56);low=H*(.75 if tall else .82);slow=.75 if soft else .5
     body=f'<div class="fill" id="{i}m" style="background:{PAPER}">'+box(i+'o',W/2-size/2,cy-size/2,size,size,f'background:{col};border-radius:50%')
@@ -112,6 +120,7 @@ def poster_intro(s,k,look,W,H,U):
     return body+'</div>',code+leave(f'#{i}m',f'y:-H*1.25,rotation:{-7 if s["seed"]%2 else 7}',.42,t+out)
 
 def poster_trio(s,k,look,W,H,U):
+    PAPER,DARK=sheet(look)
     d,t,i=s['length'],s['start'],f'p{k}';out=d-.34;tall=H>=W;soft=look['soft'];flip=1 if s['seed']%2 else -1
     body=f'<div class="fill" id="{i}d" style="background:rgba(12,12,14,.62)"></div>';code=move(f'#{i}d','opacity:0','opacity:1',.2,t)+leave(f'#{i}d','opacity:0',.3,t+out)
     w,h=(W*.68,H*.285) if tall else (W*.32,H*.68);e=U*2.2;foot=U*(11 if tall else 9)
@@ -124,6 +133,7 @@ def poster_trio(s,k,look,W,H,U):
     return body,code
 
 def poster_outro(s,k,look,W,H,U):
+    PAPER,DARK=sheet(look)
     d,t,i=s['length'],s['start'],f'p{k}';tall=H>W;soft=look['soft'];col=look['accent'];text=hyper.lines(s['title'],2);w,h=(W*.84,H*.6) if tall else (W*.62,H*.84);x,y=(W-w)/2,H*(.15 if tall else .08);e=U*3
     ph=h*(.62 if tall else .6);high=min((h-ph-e*3.4)/len(text),w*.2);pics=(s['pictures']*2)[:2];q,ids=title(i+'t',text,e,ph+e*1.9,w-2*e,high,f'color:{DARK}','center')
     inside=f'<div style="position:absolute;left:{e:.0f}px;right:{e:.0f}px;top:{e:.0f}px;height:{ph-e:.0f}px;overflow:hidden">{photo(i+"p0",pics[0])}{photo(i+"p1",pics[1])}</div>'+box(i+'l',e,ph+e*.5,w-2*e,U*1.1,f'background:{col}')+q
@@ -139,16 +149,16 @@ def wide(i,text,W,y,w,size,style=''):
     return f'<div style="position:absolute;left:0;width:{W:.0f}px;top:{y:.0f}px;text-align:center"><span id="{i}" data-fit="{w:.0f},{size:.1f}" style="display:inline-block;white-space:nowrap;letter-spacing:.2em;margin-right:-.2em;{style}">{escape(text)}</span></div>'
 def film_intro(s,k,look,W,H,U):
     d,t,i=s['length'],s['start'],f'f{k}';out=d-.5;tall=H>W;col=look['accent'];text=hyper.lines(s['title'],3 if tall else 1);bar=H*(.13 if tall else .12);size=min(W*(.12 if tall else .075),U*13);step=size*1.45;top=H*(.62 if tall else .6)-len(text)*step/2
-    body=f'<div class="fill" id="{i}m">{photo(i+"p",s["pictures"][0])}<div class="fill" style="background:linear-gradient(180deg,rgba(0,0,0,.35),rgba(0,0,0,.62) 50%,rgba(0,0,0,.4))"></div></div>'
+    body=f'<div class="fill" id="{i}m">{photo(i+"p",s["pictures"][0])}<div class="fill" style="background:linear-gradient(180deg,rgba(0,0,0,.35),rgba(0,0,0,.62) 50%,rgba(0,0,0,.4))"></div>{tint(look)}</div>'
     code=move(f'#{i}p','scale:1.2','scale:1.02',d,t,'none')
     for n,q in enumerate(text):body+=wide(f'{i}t{n}',q,W,top+n*step,W*.8,size,'text-shadow:0 0 24px rgba(0,0,0,.7)');code+=move(f'#{i}t{n}','opacity:0,filter:"blur(14px)",letterSpacing:"0.45em"','opacity:1,filter:"blur(0px)",letterSpacing:"0.2em"',.9,t+.15+.15*n,'power2.out')+leave(f'#{i}t{n}','opacity:0',.3,t+out)
     y=top+len(text)*step+U*3;body+=box(i+'l',W*.3,y,W*.4,max(2,U*.35),f'background:{col}');code+=move(f'#{i}l','scaleX:0','scaleX:1',.8,t+.4,'power2.inOut')+leave(f'#{i}l','scaleX:0',.3,t+out)
     if s['small']:body+=wide(i+'g',s['small'],W,y+U*4,W*.7,U*3.7,f'color:{col}');code+=move(f'#{i}g','opacity:0','opacity:1',.6,t+.7,'none')+leave(f'#{i}g','opacity:0',.3,t+out)
-    for n in range(2):body+=box(f'{i}b{n}',0,n*(H-bar),W,bar,'background:#000');code+=leave(f'#{i}b{n}',f'y:{(bar if n else -bar):.0f}',.48,t+out,'power2.inOut')
+    for n in range(2):body+=box(f'{i}b{n}',0,n*(H-bar),W,bar,f'background:{bars(look)}');code+=leave(f'#{i}b{n}',f'y:{(bar if n else -bar):.0f}',.48,t+out,'power2.inOut')
     return body,code+leave(f'#{i}m','opacity:0',.48,t+out,'power1.inOut')
 
 def film_trio(s,k,look,W,H,U):
-    d,t,i=s['length'],s['start'],f'f{k}';out=d-.36;tall=H>=W;body=f'<div class="fill" id="{i}d" style="background:#000"></div>';code=move(f'#{i}d','opacity:0','opacity:1',.28,t,'none')+leave(f'#{i}d','opacity:0',.34,t+out,'none')
+    d,t,i=s['length'],s['start'],f'f{k}';out=d-.36;tall=H>=W;body=f'<div class="fill" id="{i}d" style="background:{bars(look)}"></div>';code=move(f'#{i}d','opacity:0','opacity:1',.28,t,'none')+leave(f'#{i}d','opacity:0',.34,t+out,'none')
     for n,((x,y,w,h),p,at) in enumerate(zip(bands(W,H,0,U*1.6),s['pictures'],arrivals(s,out))):
         j=f'{i}w{n}';way=1 if n%2 else -1;body+=box(j,x,y,w,h,'overflow:hidden',photo(j+'p',p,'inset:-4% -10%')+f'<div class="fill" style="background:rgba(0,0,0,.22)"></div>'+wide(j+'t',s['words'][n%len(s['words'])],w,h*.74,w*.7,U*(6 if tall else 4.4),'text-shadow:0 0 18px rgba(0,0,0,.8)'))
         code+=move(f'#{j}','opacity:0','opacity:1',.4,t+at,'power1.out')+move(f'#{j}p',f'x:{way}*W*.05',f'x:{-way}*W*.05',d-at,t+at,'none')+move(f'#{j}t','opacity:0','opacity:1',.4,t+at+.15,'none')+leave(f'#{j}','opacity:0',.34,t+out,'none')
@@ -157,7 +167,7 @@ def film_trio(s,k,look,W,H,U):
 def film_outro(s,k,look,W,H,U):
     d,t,i=s['length'],s['start'],f'f{k}';tall=H>W;col=look['accent'];text=hyper.lines(s['title'],2);bar=H*(.3 if tall else .24);size=min(W*(.1 if tall else .065),U*11);step=size*1.5;top=H/2-len(text)*step/2
     body=f'<div class="fill" id="{i}d" style="background:rgba(0,0,0,.6)"></div>';code=move(f'#{i}d','opacity:0','opacity:1',.7,t,'none')
-    for n in range(2):body+=box(f'{i}b{n}',0,n*(H-bar),W,bar,'background:#000');code+=move(f'#{i}b{n}',f'y:{(bar if n else -bar):.0f}','y:0',.9,t,'power2.inOut')
+    for n in range(2):body+=box(f'{i}b{n}',0,n*(H-bar),W,bar,f'background:{bars(look)}');code+=move(f'#{i}b{n}',f'y:{(bar if n else -bar):.0f}','y:0',.9,t,'power2.inOut')
     for n,y in enumerate((bar,H-bar)):body+=box(f'{i}l{n}',0,y-U*.15,W,max(2,U*.3),f'background:{col}');code+=move(f'#{i}l{n}','scaleX:0','scaleX:1',.9,t+.5,'power2.inOut')
     for n,q in enumerate(text):body+=wide(f'{i}t{n}',q,W,top+n*step,W*.8,size);code+=move(f'#{i}t{n}','opacity:0,filter:"blur(12px)"','opacity:1,filter:"blur(0px)"',.8,t+.5+.15*n,'power2.out')
     return body,code

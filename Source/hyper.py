@@ -11,7 +11,7 @@ from html import escape
 from pathlib import Path
 import cv2 as cv
 import numpy as np
-import quality,shared,titles
+import introcar,quality,shared,titles
 from music import FF,HIDE
 from tracks import BASE
 
@@ -154,7 +154,7 @@ def intro(s,k,look,W,H,U):
     d=s['length'];t=s['start'];way=1 if s['seed']%2 else -1;out=d-.42;soft=look['soft'];ease='expo.out' if not soft else 'power3.out'
     text=lines(s['title'],3 if H>W else 1);tall=H*(.36 if s.get('car') else .4);high=min(tall/len(text),W*.42);top=H*.17 if H>W else H*.12
     low=0
-    body=f'<div class="fill" id="i{k}m"><div class="pic" id="i{k}b" style="background-image:url({s["back"]})"></div><div class="fill" style="background:linear-gradient(180deg,rgba(0,0,0,.35),{look["accent"]}38 55%,rgba(0,0,0,.72))"></div>'
+    body=f'<div class="fill" id="i{k}m"><div class="pic" id="i{k}b" style="background-image:url({s["back"]})"></div><div class="fill" style="background:linear-gradient(180deg,rgba(0,0,0,.35),{look.get("back") or look["accent"]}38 55%,rgba(0,0,0,.72))"></div>'
     code=f'tl.fromTo("#i{k}b",{{scale:1.28}},{{scale:1.04,duration:{d:.3f},ease:"none"}},{t:.3f});'
     rng=np.random.default_rng(s['seed'])
     for n in range(5 if soft else 16):
@@ -298,6 +298,7 @@ def make(specs,look,pictures,size,fps,folder,say=lambda s:None,check=lambda:None
                 if img.ndim!=3 or img.shape[2]!=4:img=cv.cvtColor(img,cv.COLOR_BGR2BGRA)
                 # WebP keeps the transparency and needs about a tenth of the space.
                 (home/f'{n:04}.webp').write_bytes(cv.imencode('.webp',img,[cv.IMWRITE_WEBP_QUALITY,92])[1].tobytes())
+            introcar.write(home,s,look)   # 나중에 인트로만 다시 만들 때 씁니다
             rows.append(dict(dir=str(home),a=s['a'],n=s['n'],count=s['count'],kind=s['kind'],on=True))
     return rows
 
