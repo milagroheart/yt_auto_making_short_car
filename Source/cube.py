@@ -3,6 +3,7 @@ Similar scenes that follow each other all turn the same way, so they look like o
 import math
 import cv2 as cv
 import numpy as np
+import surge   # 세기 100%를 넘긴 값 다루기
 
 SIDE,UP='좌우 회전 전환','위아래 회전 전환'
 NAMES=(SIDE,UP)
@@ -39,9 +40,9 @@ def back(old,new,p):
 
 def draw(old,new,p,step,name,way,power):
     """p = progress from 0 to 1 with the cut in the middle, step = progress of one frame, for the motion blur."""
-    behind=back(old,new,p);out=None;count=7   # enough pictures that the blur shows no steps
+    behind=back(old,new,p);out=None;more=surge.over(power);count=7+round(8*more)   # enough pictures that the blur shows no steps
     for n in range(count):
-        q=min(1,max(0,p+step*((n+.5)/count-.5)*.7*power));q=q*q*(3-2*q);t=q*math.pi/2;zoom=1+.1*math.sin(2*t);img=behind.copy()
-        for pic,turn in ((old,-t*way),(new,(math.pi/2-t)*way)):img=side(pic,img,turn,name==UP,zoom,.25+.4*power)
+        q=min(1,max(0,p+step*((n+.5)/count-.5)*.7*power));q=q*q*(3-2*q);t=q*math.pi/2;zoom=1+(.1+.3*more)*math.sin(2*t);img=behind.copy()
+        for pic,turn in ((old,-t*way),(new,(math.pi/2-t)*way)):img=side(pic,img,turn,name==UP,zoom,.25+.4*min(power,1.7))
         out=img.astype(np.uint16) if out is None else cv.add(out,img,dtype=cv.CV_16U)
     return cv.convertScaleAbs(out,alpha=1/count)

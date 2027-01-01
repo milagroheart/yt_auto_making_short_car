@@ -30,7 +30,7 @@ class RangeBox(tk.Frame):
   self.name.bind('<<ComboboxSelected>>',lambda e:self.rename())
   self.beat=tk.BooleanVar();self.beat_box=tk.Checkbutton(row,text='박자마다',variable=self.beat,command=lambda:self.edit(beat=self.beat.get()),font=(F,11),bg=P,fg=T,selectcolor=BG,activebackground=P,activeforeground=A,bd=0,takefocus=0)
   self.beat_box.pack(side='right',padx=(8,0))
-  self.edge={};self.level={};on=self.on=tk.BooleanVar(value=True)
+  self.edge={};self.level={};self.bars={};on=self.on=tk.BooleanVar(value=True)
   for side,title,key in (('a','시작','p'),('b','끝','q')):
    cell=tk.Frame(row,bg=P);cell.pack(side='left',fill='x',expand=True,padx=(12,0))
    self.edge[side]=tk.StringVar();v=self.level[key]=tk.IntVar(value=100)
@@ -39,7 +39,7 @@ class RangeBox(tk.Frame):
    tk.Label(cell,textvariable=self.edge[side],font=(F,11),width=4,bg=P,fg=T).pack(side='left')
    self.button(cell,'▶',lambda s=side:self.nudge(s,1),True).pack(side='left')
    tk.Label(cell,text='강도',font=(F,10),bg=P,fg=M).pack(side='left',padx=(8,0))
-   Slider(cell,v,on,lambda first,k=key:self.pull(k,first),win.drop_power,P,low=0).pack(side='left',fill='x',expand=True,padx=3)
+   bar=self.bars[key]=Slider(cell,v,on,lambda first,k=key:self.pull(k,first),win.drop_power,P,low=0,high=effects.TOP,mark=100);bar.pack(side='left',fill='x',expand=True,padx=3)
    tk.Label(cell,textvariable=v,font=(F,10),width=3,bg=P,fg=M,anchor='e').pack(side='left')
   c=self.strip=tk.Canvas(self,bg='#12161b',height=TOP+2*LINE,highlightthickness=0);c.pack(fill='x',pady=(3,0))
   grip=self.grip=tk.Frame(self,bg='#303946',height=5,cursor='sb_v_double_arrow');grip.pack(fill='x',pady=(0,3))
@@ -74,7 +74,7 @@ class RangeBox(tk.Frame):
   if not r:self.values.pack_forget();return
   self.values.pack(side='bottom',fill='x',before=self.strip)
   self.name.set(r['name']);self.beat.set(r['beat']);self.edge['a'].set(r['a']+1);self.edge['b'].set(effects.end(r,self.size))
-  for k,v in self.level.items():v.set(r[k])
+  for k,v in self.level.items():self.bars[k].high=effects.limit(r['name']);v.set(r[k])   # 최댓값은 효과마다 다릅니다
   self.on.set(r['name'] not in effects.NO_POWER)
   # Constant looks have no beat version.
   self.beat_box.config(state='disabled' if r['name'] in effects.ALWAYS else 'normal')
@@ -124,6 +124,7 @@ class RangeBox(tk.Frame):
  def rename(self):
   k=self.name.get();new=dict(name=k)
   if k in effects.NO_POWER:new.update(p=100,q=100)
+  else:new.update({q:min(self.row[q],effects.limit(k)) for q in 'pq'})
   self.edit(**new)
  def place(self,side,k):
   """Move one end of the selected range to frame k, keeping at least one frame."""
@@ -167,7 +168,8 @@ class RangeBox(tk.Frame):
    y=TOP+(i-self.skip)*H;l,m=self.x(r['a']),self.x(effects.end(r,n));on=i==self.n;low=y+H-2;top=y+1
    # The slope of the filled part is the change in strength.
    c.create_rectangle(l,top,m,low,fill='#242b34',width=0)
-   c.create_polygon(l,low,l,low-(low-top)*r['p']/100,m,low-(low-top)*r['q']/100,m,low,fill=Board.COLORS[GROUP[r['name']]],stipple='' if on else 'gray50')
+   full=max(100,r['p'],r['q'])   # 100을 넘으면 가장 큰 쪽이 칸을 꽉 채웁니다
+   c.create_polygon(l,low,l,low-(low-top)*r['p']/full,m,low-(low-top)*r['q']/full,m,low,fill=Board.COLORS[GROUP[r['name']]],stipple='' if on else 'gray50')
    c.create_rectangle(l,top,m,low,outline=A if on else '#5a6672',width=2 if on else 1)
    text=r['name'] if r['name'] in effects.NO_POWER else f"{r['name']}  {r['p']} → {r['q']}"
    right=l+190>c.winfo_width()

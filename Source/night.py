@@ -4,6 +4,7 @@
 import cv2 as cv
 import numpy as np
 from functools import lru_cache
+import surge   # 세기 100%를 넘긴 값 다루기
 
 NAME='밤 분위기'
 FULL=.6   # 이 세기(기본값 60)에서 완전한 밤이 되고, 더 올리면 더 어두워집니다
@@ -62,15 +63,16 @@ def tone(img):
     keep=cv.merge([keep]*3);return cv.add(cv.multiply(out,cv.bitwise_not(keep),scale=1/255),cv.multiply(cv.LUT(img,warm),keep,scale=1/255))
 
 def apply(img,p):
-    """img를 밤으로 바꿉니다. p = 세기 0~1.6."""
+    """img를 밤으로 바꿉니다. p = 세기 0~4.8."""
+    more=surge.over(p);p=min(p,surge.FULL)   # 100%를 넘으면 more만큼 더 캄캄해집니다
     h,w=img.shape[:2];near,level,day=survey(img);mix=min(1,p/FULL)*(.2+.8*day)
     back,edge=scene(w,h);out=cv.multiply(tone(img),edge,scale=1/255)
-    if p>FULL:out=cv.convertScaleAbs(out,alpha=1-.4*(p-FULL))
+    if p>FULL:out=cv.convertScaleAbs(out,alpha=1-.4*(p-FULL)-.3*more)
     if near.max()>.02:
         # 가장자리(나뭇잎, 차 지붕)는 원래 크기의 밝기로 나누어 또렷하게 합니다. 빠르도록 모두 0~255 정수로 계산합니다
         big=lambda m,k:cv.resize((m*k).clip(0,255).astype(np.uint8),(w,h),interpolation=cv.INTER_LINEAR)
         top=cv.max(cv.max(img[:,:,0],img[:,:,1]),img[:,:,2]);ratio=cv.divide(top,cv.max(big(level,1),1),scale=128)   # 128 = 둘레의 하늘과 같은 밝기
         a=cv.multiply(cv.LUT(ratio,edges()[0]),big(near,255),scale=1/255);a=cv.merge([a]*3)
-        dark=cv.multiply(back,cv.merge([cv.LUT(ratio,edges()[1])]*3),scale=(1-.3*max(0,p-FULL))/160)   # 구름의 밝고 어두운 무늬는 남깁니다
+        dark=cv.multiply(back,cv.merge([cv.LUT(ratio,edges()[1])]*3),scale=(1-.3*max(0,p-FULL)-.35*more)/160)   # 구름의 밝고 어두운 무늬는 남깁니다
         out=cv.add(cv.multiply(out,cv.bitwise_not(a),scale=1/255),cv.multiply(dark,a,scale=1/255))
     return cv.addWeighted(img,1-mix,out,mix,0)

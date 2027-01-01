@@ -28,6 +28,6 @@ def draw(img,own,other,v,power,turn,new=None):
         n,_=pose(other,own,v,turn,w,h);out=cv.addWeighted(out,1-.8*mix,lay(new,n),.8*mix,0)
     # The faster the turn, the longer the blur along it.
     angle=26*v**1.2*power
-    for k in range(1,5):
+    for k in range(1,5 if power<=1.6 else 7):   # 세기 100%를 넘으면 사본을 늘려 매끈하게 번집니다
         if angle/2**k>.12:out=cv.addWeighted(out,.5,lay(out,cv.getRotationMatrix2D(at,turn*angle/2**k,1)),.5,0)
     return out

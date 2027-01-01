@@ -2,6 +2,7 @@
 from functools import lru_cache
 import cv2 as cv
 import numpy as np
+import surge   # 세기 100%를 넘긴 값 다루기
 
 COLOR,SCAN='색 전후','설계도 스캔'
 NAMES=(COLOR,SCAN)
@@ -22,7 +23,7 @@ def apply(img,cfg,power,ctx):
 def color(img,p,a):
     """Pale grey at first, then contrast and colour rise above the original and stay there."""
     e=smooth((p-.15)/.85);x=np.linspace(0,255,256)
-    pale=x+a*((40+x*.56)-x);rich=((x/255-.5)*(1+.2*a)+.5)*255
+    pale=x+surge.ease(a,2)*((40+x*.56)-x);rich=((x/255-.5)*(1+.2*a)+.5)*255
     img=cv.LUT(img,np.rint(pale+(rich-pale)*e).clip(0,255).astype(np.uint8))
     low=max(0,1-.85*a);k=low+(1+.5*a-low)*e;gray=np.float32([.114,.587,.299])*(1-k)
     return cv.transform(img,np.tile(gray,(3,1))+np.eye(3,dtype=np.float32)*k)
@@ -54,5 +55,5 @@ def scan(img,p,a):
     v=np.arange(h,dtype=np.float32)-y;below=np.clip(v/edge+.5,0,1)[:,None]*min(1,a)
     m=np.repeat(below,w,1);m=cv.merge([m]*3);out=img*(1-m)+drawing(img)*m if p>0 or a else img.astype(np.float32)
     # The bar lights up the car just above it.
-    wide=h*.05;light=np.where(v<0,np.exp(v/wide),np.exp(-v/(wide*.3)))*.55+np.exp(-(v/(h*.0035))**2)
+    wide=h*.05*(1+2*surge.over(a));a=surge.ease(a,2.4);light=np.where(v<0,np.exp(v/wide),np.exp(-v/(wide*.3)))*.55+np.exp(-(v/(h*.0035))**2)
     return np.clip(out+(light*a)[:,None,None]*np.float32([255,226,140]),0,255).astype(np.uint8)

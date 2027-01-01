@@ -6,7 +6,7 @@ from tkinter import ttk,messagebox as mb
 from pathlib import Path
 import cv2 as cv,numpy as np
 from PIL import Image,ImageTk
-import aefx,carjump,carzoom,cube,drive,effects,hyper,orbit,part_ui,partcut,plate,quality,relation,scenes,sfx,soundmeter,spin,spot_ui,timeline,titles,warps,wheels
+import aefx,carjump,carzoom,cube,drive,effects,hyper,negative,orbit,part_ui,partcut,plate,quality,relation,scenes,sfx,soundmeter,spin,spot_ui,timeline,titles,warps,wheels
 from effect_picker import Board,Slider
 from range_ui import RangeBox
 from strip_ui import Strip
@@ -196,7 +196,7 @@ class Timeline:
   self.check(row,'끄기',self.mute,self.changed).pack(side='right',padx=(4,8))
   for k,text in (('zoom','기본 줌'),('shake','흔들림')):
    v=self.moves[k]=tk.IntVar(value=100);self.label(row,text).pack(side='left')
-   Slider(row,v,self.moving,lambda first,k=k:self.drag_move(k,first),self.drop_power,P,low=0,high=200).pack(side='left',fill='x',expand=True,padx=2)
+   Slider(row,v,self.moving,lambda first,k=k:self.drag_move(k,first),self.drop_power,P,low=0,high=effects.TOP,mark=100).pack(side='left',fill='x',expand=True,padx=2)
    tk.Label(row,textvariable=v,font=(F,10),width=3,bg=P,fg=M).pack(side='left',padx=(0,4))
  def page(self,on):
   """Open or close the strip for effects on some frames of the clip."""
@@ -235,7 +235,7 @@ class Timeline:
   m.tk_popup(self.turn_btn.winfo_rootx(),self.turn_btn.winfo_rooty()+self.turn_btn.winfo_height())
  def set_turn(self,name,shots):
   """Give clips this turn, or none. It takes the place of other transitions, because two at once would only be a muddle."""
-  o=self.job();gone={*relation.TURNS,*(('휩 팬',carzoom.NAME,carjump.NAME,*partcut.NAMES,warps.JUMP,warps.FALL,*aefx.OUT) if name else ())};rows=[]
+  o=self.job();gone={*relation.TURNS,*(('휩 팬',carzoom.NAME,carjump.NAME,*partcut.NAMES,warps.JUMP,warps.FALL,negative.BURST,negative.MELT,negative.REPLAY,*aefx.OUT) if name else ())};rows=[]
   for s in shots:
    c=timeline.config(o,s);names=[k for k in c['names'] if k not in gone]+([name] if name else [])
    if set(names)!=set(c['names']):rows.append((s,timeline.override({**c,'names':names,'powers':{**c['powers'],**({name:c['powers'].get(name,80)} if name else {})}})))
@@ -334,7 +334,7 @@ class Timeline:
   tk.Label(head,text='차량 부위 점등',font=(F,11,'bold'),bg=P,fg=color).pack(side='left')
   self.lit=tk.BooleanVar();self.light=tk.IntVar(value=60)
   tk.Label(head,textvariable=self.light,font=(F,9),width=3,bg=P,fg=M,anchor='e').pack(side='right')
-  Slider(head,self.light,self.lit,self.drag_light,self.drop_power,P).pack(side='left',fill='x',expand=True,padx=(4,2))
+  Slider(head,self.light,self.lit,self.drag_light,self.drop_power,P,high=effects.TOP,mark=100).pack(side='left',fill='x',expand=True,padx=(4,2))
   row=tk.Frame(box,bg=P);row.pack(fill='x',pady=2);self.part_btns=[]
   for n,(text,fn) in enumerate([('부위 지정',self.draw_parts),('AI 자동 인식',self.find_parts)]):
    b=self.btn(row,text,fn);b.config(font=small,padx=4,pady=2);b.pack(side='left',fill='x',expand=True,padx=(0 if n==0 else 4,0));self.part_btns.append(b)
@@ -816,7 +816,7 @@ class Timeline:
   # The gear in the gauge counts the clips.
   sig=[q+(f"gear{n%drive.GEARS}{tl.get('gauge')}" if drive.GAUGE in timeline.config(o,s)['names'] or any(r['name']==drive.GAUGE for r in s.get('ranges',[])) else '') for n,(q,s) in enumerate(zip(sig,tl['shots']))]
   # Whip pans, car zooms and part transitions also change the clip after them, and the last clip has none. All but the whip pan show the next clip too.
-  joins=[[effects.power(c,k) if k in c['names'] else 0 for k in ('휩 팬',carzoom.NAME,carjump.NAME,*partcut.NAMES,warps.JUMP,warps.FALL,spin.NAME,orbit.NAME,*cube.NAMES,*aefx.OUT)] for c in (timeline.config(o,s) for s in tl['shots'])]
+  joins=[[effects.power(c,k) if k in c['names'] else 0 for k in ('휩 팬',carzoom.NAME,carjump.NAME,*partcut.NAMES,warps.JUMP,warps.FALL,negative.BURST,negative.MELT,negative.REPLAY,spin.NAME,orbit.NAME,*cube.NAMES,*aefx.OUT)] for c in (timeline.config(o,s) for s in tl['shots'])]
   own=sig;sig=[q+(sig[n+1] if any(joins[n][1:]) and n+1<len(sig) else '') for n,q in enumerate(sig)]
   # Turns are finished in the clip after them, so that clip also depends on the one before and on the direction.
   setup=[timeline.config(o,s) for s in tl['shots']];turns=[cube.way(setup,n) or spin.NAME in c['names'] or orbit.NAME in c['names'] for n,c in enumerate(setup)]
@@ -861,14 +861,15 @@ class Timeline:
  def play(self,what='clip'):
   self.stop();self.cool();last=False
   try:
-   if what=='clip' and warps.FALL in timeline.config(self.job(),self.shot)['names']:
-    # 블랙홀 전환은 컷을 넘어가야 끝나므로, 점이 커지며 다음 장면이 다 나올 때까지 이어서 보여 줍니다.
+   long=next(((k,t) for k,t in ((warps.FALL,warps.FALL_INN),(negative.BURST,negative.INN),(negative.MELT,negative.MELT_INN),(negative.REPLAY,0)) if what=='clip' and k in timeline.config(self.job(),self.shot)['names']),None)
+   if long:
+    # 블랙홀 전환, 빛 폭발 전환, 흐림 겹침 전환, 등장 반복은 컷을 넘어가야 끝나므로, 다음 장면이 다 나올 때까지 이어서 보여 줍니다.
     c=timeline.cuts(self.tl);last=self.i+1==len(self.tl['shots'])
-    if not last:what=(c[self.i],min(c[self.i+2],c[self.i+1]+round((warps.FALL_INN+.3)*self.tl['fps'])))
+    if not last:what=(c[self.i],min(c[self.i+2],c[self.i+1]+round((long[1]+.3)*self.tl['fps'])))
    steps,frame,missing,sound,render,_=self.frames_for(what)
   except ValueError:self.msg.set('메인 화면의 길이와 BPM을 확인하세요.');return
   if steps:self.player.start(steps,frame,missing,sound,render)
-  if last:self.msg.set('마지막 클립 뒤에는 이어질 장면이 없어 블랙홀 전환이 보이지 않습니다. 앞 클립에 켜세요.')
+  if last:self.msg.set('마지막 클립 뒤에는 이어질 장면이 없어 '+long[0]+'이 보이지 않습니다. 앞 클립에 켜세요.')
  def cool(self):
   if self.warm:self.warm.set();self.warm=None
  def warm_soon(self):

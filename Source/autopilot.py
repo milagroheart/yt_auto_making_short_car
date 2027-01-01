@@ -8,7 +8,7 @@ import colorsys,random
 from pathlib import Path
 import cv2 as cv
 import numpy as np
-import aefx,carzoom,designs,drive,effects,director,frames,hyper,impact,introcar,night,orbit,partcut,relation,scenes,soundplan,spin,timeline,warps
+import aefx,carzoom,designs,drive,effects,director,frames,hyper,impact,introcar,negative,night,orbit,partcut,relation,scenes,soundplan,spin,timeline,warps
 import tune as tuning
 from engine import Composer,dims,fit,music_dir,new_label,plan,read_info
 from mix_voice import soundtrack
@@ -24,18 +24,18 @@ FAMILY=(('다크 퐁크','드리프트 퐁크 (남녀)','드리프트 퐁크 (�
  ('시네마틱','사이버 드림','딥 하우스 (남성)'),('로파이','사이버 칠','사이버 선셋'),('록','드럼앤베이스'),('사이버펑크','사이버 트랜스'))
 # How a mood looks. beat: on strong beats, cut: between clips, tone: on every clip. The first list of titles is for bright videos, the second for dark ones.
 LOOKS={
- '질주':dict(soft=False,accent='#ff3b1f',beat=('카메라 흔들림','충격파',drive.RUSH,'RGB 분리','글리치','줌 블러','반전 플래시'),calm=('빛 훑기',),cut=(carzoom.NAME,'휩 팬',warps.JUMP,aefx.SLICE),tone=('비네팅',),color=dict(contrast=18,rich=12,sharp=15),
+ '질주':dict(soft=False,accent='#ff3b1f',beat=('카메라 흔들림','충격파',drive.RUSH,'RGB 분리','글리치','줌 블러','반전 플래시',negative.MONO),calm=('빛 훑기',),cut=(carzoom.NAME,'휩 팬',warps.JUMP,aefx.SLICE,negative.BURST,negative.MELT),tone=('비네팅',),color=dict(contrast=18,rich=12,sharp=15),
   titles=(('FULL THROTTLE','NO LIMITS','BORN TO DRIVE'),('NIGHT RUN','NO LIMITS','FULL THROTTLE')),small='FEEL THE POWER',words=('POWER','SPEED','CONTROL'),end='SEE YOU ON THE ROAD'),
- '네온':dict(soft=False,accent='#21d4fd',beat=('RGB 분리','거울 타일','방사형 블러','빛 번짐','어안 렌즈','좌우 스윙'),calm=('빛 훑기','잔상'),cut=(warps.JUMP,'휩 팬',carzoom.NAME,aefx.SLICE),tone=('할레이션','비네팅'),color=dict(contrast=12,rich=22),
+ '네온':dict(soft=False,accent='#21d4fd',beat=('RGB 분리','거울 타일','방사형 블러','빛 번짐','어안 렌즈','좌우 스윙',negative.MONO),calm=('빛 훑기','잔상'),cut=(warps.JUMP,'휩 팬',carzoom.NAME,aefx.SLICE,negative.BURST,negative.MELT),tone=('할레이션','비네팅'),color=dict(contrast=12,rich=22),
   titles=(('CITY DRIVE','PURE MOTION','FEEL THE BEAT'),('NIGHT DRIVE','AFTER DARK','CITY LIGHTS')),small='DRIVE THE VIBE',words=('LIGHT','MOTION','RHYTHM'),end='DRIVE WITH ME'),
- '시네마':dict(soft=True,accent='#f2c27b',beat=('빛 번짐','빛 훑기'),calm=('빛 훑기',),cut=('모션 블러','페이지 넘김','휩 팬'),tone=('비네팅','필름 그레인'),color=dict(contrast=10,warm=10),
+ '시네마':dict(soft=True,accent='#f2c27b',beat=('빛 번짐','빛 훑기'),calm=('빛 훑기',),cut=('모션 블러','페이지 넘김','휩 팬',negative.MELT),tone=('비네팅','필름 그레인'),color=dict(contrast=10,warm=10),
   titles=(('THE ART OF DRIVE','TIMELESS','PURE DESIGN'),('AFTER MIDNIGHT','TIMELESS','PURE DESIGN')),small='EVERY DETAIL MATTERS',words=('LINE','LIGHT','SOUL'),end='DRIVE BEAUTIFUL')}
 
 # 화면을 흔들거나 튀게 하는 박자 효과. 메인 화면의 흔들림을 끄면 SHAKY를, 비트 줌이 0이면 JUMPY까지 쓰지 않습니다
 SHAKY=('카메라 흔들림','좌우 스윙','충격파',warps.SLAM)
-JUMPY=SHAKY+('글리치','줌 블러','방사형 블러','반전 플래시','어안 렌즈','거울 타일',warps.RIPPLE,warps.BLINK,warps.STRETCH,warps.JELLY,warps.SWIRL,warps.TUNNEL)
+JUMPY=SHAKY+('글리치','줌 블러','방사형 블러','반전 플래시','어안 렌즈','거울 타일',warps.RIPPLE,warps.BLINK,warps.STRETCH,warps.JELLY,warps.SWIRL,warps.TUNNEL,negative.MONO,negative.SWAP,negative.ORDER,negative.BLUE,negative.REPLAY)
 
-LEAP=('휩 팬',warps.JUMP,aefx.SLICE,carzoom.NAME)   # 크게 튀는 전환. 비트가 없는 구간 안에서는 쓰지 않습니다
+LEAP=('휩 팬',warps.JUMP,aefx.SLICE,carzoom.NAME,negative.BURST)   # 크게 튀는 전환. 비트가 없는 구간 안에서는 쓰지 않습니다
 
 def steady(look,o):
     """메인 화면의 비트 줌과 흔들림을 따르는 분위기. zoom = 클립에 넣을 수 있는 가장 큰 줌."""
@@ -128,6 +128,8 @@ def decorate(tl,x,look,info,rows,turning=None,walks=(),force=1,rng=random):
     # 목소리만 나오는 조용한 구간 안에서는 장면도 튀지 않게 바꿉니다. 장면 연결을 직접 고른 때는 그대로 둡니다
     if not turning:links=[(None if q in LEAP and not (beat[k] or beat[k+1]) else q,r) for k,(q,r) in enumerate(links)]
     beats=relation.accents(rows,[p if q else -1. for p,q in zip(power,beat)],strong,look,links,cars)
+    # 흑백 줌 점프는 멀어졌다 돌아올 시간이 있는 클립에만 씁니다. 세기가 약이면 쓰지 않습니다
+    beats=['RGB 분리' if q==negative.MONO and (force<1 or cuts[n+1]-cuts[n]<.7*tl['fps']) else q for n,q in enumerate(beats)]
     for n,s in enumerate(tl['shots']):
         e=power[n];long=(cuts[n+1]-cuts[n])/tl['fps'];names=list(look['tone']);powers={k:35 for k in names}
         if dusk:names.append(night.NAME);powers[night.NAME]=60
@@ -140,6 +142,7 @@ def decorate(tl,x,look,info,rows,turning=None,walks=(),force=1,rng=random):
         if long>1.5 and s['frames']/info(s['file'])[0]>1 and cars[n]>.3:cfg['curve']='히어로 (가운데 느리게)' if not look['soft'] else '플래시 인 (빠르게 시작)'
         s['effects']=timeline.override(cfg)
     struck=impact.strike(tl,thumps(x)[1],power,beat,beats,look['out'],force,rng)
+    struck+=impact.spark(tl,beat,[c>.45 and relation.whole(r[1])>.3 for c,r in zip(cars,rows)],look['out'],force,rng)   # 번쩍이는 효과는 서로 1초 넘게 떨어뜨립니다
     return [k for (k,_),s in zip(links,tl['shots']) if k in s['effects']['names']],struck
 
 # ---- pictures for the extra scenes

@@ -3,9 +3,10 @@ import tkinter as tk
 import effects
 
 class Slider(tk.Canvas):
- """Thin horizontal bar, from low to high in steps of 5. Click or drag anywhere on it."""
- def __init__(self,parent,value,on,drag,drop,bg,low=5,high=100):
-  self.low=low;self.high=high;super().__init__(parent,height=18,width=50,bg=bg,highlightthickness=0,cursor='hand2');self.value=value;self.on=on;self.held=False
+ """Thin horizontal bar, from low to high in steps of 5. Click or drag anywhere on it.
+ 최댓값이 100을 넘는 세기 조절은 mark=100으로 눈금을 보여 주고, 그 위는 주황색입니다 (v1.2.25)."""
+ def __init__(self,parent,value,on,drag,drop,bg,low=5,high=100,mark=None):
+  self.mark=mark;self.low=low;self.high=high;super().__init__(parent,height=18,width=50,bg=bg,highlightthickness=0,cursor='hand2');self.value=value;self.on=on;self.held=False
   self.bind('<Configure>',lambda e:self.draw())
   self.bind('<ButtonPress-1>',lambda e:self.pull(e,drag));self.bind('<B1-Motion>',lambda e:self.pull(e,drag))
   self.bind('<ButtonRelease-1>',lambda e:self.let_go(drop))
@@ -23,9 +24,11 @@ class Slider(tk.Canvas):
   if not self.winfo_exists():return
   self.delete('all');w=self.winfo_width();x=6+(w-12)*max(0,min(1,(self.value.get()-self.low)/(self.high-self.low)));on=self.on.get()
   self.create_line(6,9,w-6,9,fill='#3a444f',width=4,capstyle='round')
+  if self.mark and self.high>self.mark:m=6+(w-12)*(self.mark-self.low)/(self.high-self.low);self.create_line(m,3,m,15,fill='#5a6672')
   # Settings that go below zero fill from the middle.
   begin=w/2 if self.low<0 else 6
   self.create_line(begin,9,x,9,fill='#a6f4a1' if on else '#5a6672',width=4,capstyle='round')
+  if self.mark and self.value.get()>self.mark and self.high>self.mark:self.create_line(m,9,x,9,fill='#ff9d5c' if on else '#5a6672',width=4,capstyle='round')
   self.create_oval(x-5,4,x+5,14,fill='#f3f5f7' if on else '#8693a0',outline='')
 
 class Board(tk.Frame):
@@ -41,7 +44,7 @@ class Board(tk.Frame):
    for r,k in enumerate(items,1):
     tk.Checkbutton(box,text=effects.LABELS.get(k,k),variable=names[k],command=command,font=('맑은 고딕',10),bg=bg,fg=fg,selectcolor='#101317',activebackground=bg,activeforeground='#a6f4a1',bd=0,padx=0,pady=0,takefocus=0).grid(row=r,column=0,sticky='w')
     if k in effects.NO_POWER:continue
-    Slider(box,powers[k],names[k],drag,drop,bg).grid(row=r,column=1,sticky='ew',padx=2)
+    Slider(box,powers[k],names[k],drag,drop,bg,high=effects.limit(k),mark=100).grid(row=r,column=1,sticky='ew',padx=2)
     tk.Label(box,textvariable=powers[k],font=('맑은 고딕',9),width=3,bg=bg,fg='#aab5c1',anchor='e').grid(row=r,column=2)
   # The last group is short, so the car lights share its column.
   self.spare=tk.Frame(self,bg=bg,highlightthickness=2,highlightbackground='#5fc9c0',highlightcolor='#5fc9c0',padx=5,pady=3)

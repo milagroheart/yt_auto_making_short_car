@@ -3,6 +3,7 @@ import math
 from functools import lru_cache
 import cv2 as cv
 import numpy as np
+import surge   # 세기 100%를 넘긴 값 다루기
 
 SWIRL,HOLE,STRETCH,JELLY,TUNNEL,JUMP='소용돌이','블랙홀','늘이기','젤리','거울 터널','워프 전환'
 RIPPLE='물결 들썩임'   # 박자마다 화면 전체가 물결치며 들썩임
@@ -35,13 +36,13 @@ def apply(img,names,level,beat,dt,t=None):
 def swirl(img,a,beat,dt,steady):
     """The middle turns further than the edge."""
     h,w=img.shape[:2];x,y=grid(w,h);u,v=x-w/2,y-h/2;q=(u*u+v*v)/(w*w+h*h)*4
-    t=a*2.5*np.exp(-q*3.2)*(1 if steady or beat%2==0 else -1);c,s=np.cos(t),np.sin(t)
+    a=surge.ease(a,3.4);t=a*2.5*np.exp(-q*3.2)*(1 if steady or beat%2==0 else -1);c,s=np.cos(t),np.sin(t)
     return remap(img,w/2+u*c-v*s,h/2+u*s+v*c)
 
 def hole(img,a,beat,dt,steady):
     """Everything is pulled into a dark middle with a bright rim."""
     h,w=img.shape[:2];x,y=grid(w,h);u,v=x-w/2,y-h/2;r=np.sqrt(u*u+v*v)+1e-3;size=min(w,h)*.5
-    k=1+a*1.9*np.exp(-(r/size)**2*1.6);t=a*1.5*np.exp(-r/size*2.2);c,s=np.cos(t),np.sin(t)
+    a=surge.ease(a,2.8);k=1+a*1.9*np.exp(-(r/size)**2*1.6);t=a*1.5*np.exp(-r/size*2.2);c,s=np.cos(t),np.sin(t)
     img=remap(img,w/2+(u*c-v*s)*k,h/2+(u*s+v*c)*k)
     core=size*.34*a**.7;dark=np.clip((core-r)/(size*.05)+.5,0,1)*min(1,a*5);rim=np.exp(-((r-core*1.12)/(size*.045))**2)*a
     dark,rim=(cv.resize(q.astype(np.float32),(w,h),interpolation=cv.INTER_LINEAR) for q in (dark,rim))
@@ -49,19 +50,19 @@ def hole(img,a,beat,dt,steady):
 
 def stretch(img,a,beat,dt,steady):
     """The middle is pulled long like rubber, sideways on one beat and upwards on the next."""
-    h,w=img.shape[:2];x,y=grid(w,h);swing=a if steady else a*math.cos(15*dt);k=2**(swing*1.1)
+    h,w=img.shape[:2];x,y=grid(w,h);a=surge.ease(a,2.8);swing=a if steady else a*math.cos(15*dt);k=2**(swing*1.1)
     def pull(p,size,k):q=(p-size/2)/(size/2);return size/2+np.sign(q)*np.abs(q)**k*size/2
     # While one direction gets longer the other gets a little shorter, which looks like rubber.
     wide=steady or beat%2==0;return remap(img,pull(x,w,k if wide else k**-.35),pull(y,h,k**-.35 if wide else k))
 
 def jelly(img,a,beat,dt,steady):
     """The picture wobbles like jelly."""
-    h,w=img.shape[:2];x,y=grid(w,h);s=min(w,h)*.13*a;p=dt*(8 if steady else 27)
+    h,w=img.shape[:2];x,y=grid(w,h);s=min(w,h)*.13*surge.ease(a,3.4);p=dt*(8 if steady else 27)
     return remap(img,x+s*np.sin(y/h*7.5+p)*np.cos(x/w*3+.4*p),y+s*.8*np.sin(x/w*6.5-p*.9)*np.cos(y/h*3))
 
 def tunnel(img,a,beat,dt,steady):
     """The picture contains itself again and again, falling towards the middle."""
-    h,w=img.shape[:2];q=min(.8,.12+.72*a) if not steady else .5+.3*a;turn=a*16*(1 if beat%2==0 else -1);out=img;k=1.
+    h,w=img.shape[:2];q=min(.8,.12+.72*a) if not steady else min(.98,.5+.3*a);turn=a*16*(1 if beat%2==0 else -1);out=img;k=1.
     inner=img
     for n in range(1,7):
         k*=q
@@ -77,7 +78,7 @@ def ripple(img,a,beat,dt,steady):
     """화면 전체가 가로줄마다 다르게 물결치고 위아래로 들썩입니다. 박자 순간에 가장 크고 살짝 번쩍입니다 (물결 들썩임)."""
     h,w=img.shape[:2];s=min(w,h);y=np.arange(h,dtype=np.float32);q=y/s;p=dt*(5 if steady else 14)+beat*2.4
     # 굵기가 다른 물결 셋을 겹쳐 불규칙하게 만들고, 높이에 따라 세기를 바꿉니다.
-    row=(np.sin(q*25+p)+.75*np.sin(q*57-p*1.7+1)+.5*np.sin(q*113+p*2.3+2))*(.65+.35*np.sin(q*7-p*.6+beat))
+    a=surge.ease(a,3.8);row=(np.sin(q*25+p)+.75*np.sin(q*57-p*1.7+1)+.5*np.sin(q*113+p*2.3+2))*(.65+.35*np.sin(q*7-p*.6+beat))
     # 위아래 들썩임. 살짝 확대해 가장자리가 덜 보이게 합니다.
     heave=a*(math.sin(dt*6) if steady else math.cos(dt*24)*(1 if beat%2==0 else -1));k=1/(1+.09*a)
     mx=(np.arange(w,dtype=np.float32)-w/2)*k+w/2+(s*.055*a*row)[:,None]
@@ -87,23 +88,25 @@ def ripple(img,a,beat,dt,steady):
     glow=a*math.exp(-18*dt)
     if glow<.03:return out
     # 처음 몇 프레임만 옆으로 번지며 밝아집니다.
-    return cv.addWeighted(out,1+.35*glow,cv.blur(out,(max(1,round(s*.09*glow)),1)),.45*glow,0)
+    hot=min(glow,1.6)   # 밝기는 100%까지만 올려 하얗게 날아가지 않게 하고, 번짐만 더 길어집니다
+    return cv.addWeighted(out,1+.35*hot,cv.blur(out,(max(1,round(s*.09*glow)),1)),.45*hot,0)
 
 def slam(img,a,beat,dt,steady):
     """화면이 위나 아래로 내리꽂힌 뒤 튕기며 멈춥니다. 처음 몇 프레임은 세로로 길게 번지고 밝아집니다 (화면 강타)."""
     h,w=img.shape[:2];s=min(w,h);way=1 if beat%2==0 else -1
-    move=a*s*.10*way*(math.sin(dt*9) if steady else math.cos(dt*34));k=1+.10*min(1.3,a)
+    a=surge.ease(a,4.2);move=a*s*.10*way*(math.sin(dt*9) if steady else math.cos(dt*34));k=1+.10*min(1.3,a)+.25*surge.over(a)
     m=np.float32([[k,0,w/2*(1-k)],[0,k,h/2*(1-k)+move]]);out=cv.warpAffine(img,m,(w,h),borderMode=cv.BORDER_REFLECT_101)
     hot=0 if steady else a*math.exp(-13*dt);size=round(s*.2*hot)
     if size>3:
         # 번짐은 어차피 흐리므로 절반 크기로 빠르게 그립니다.
         half=cv.blur(cv.resize(out,(w//2,h//2),interpolation=cv.INTER_AREA),(1,max(1,size//2)),borderType=cv.BORDER_REFLECT_101)
-        mix=min(1,hot*1.6);out=cv.addWeighted(out,1-mix,cv.resize(half,(w,h),interpolation=cv.INTER_LINEAR),mix*(1+.25*hot),0)
+        mix=min(1,hot*1.6);out=cv.addWeighted(out,1-mix,cv.resize(half,(w,h),interpolation=cv.INTER_LINEAR),mix*(1+.25*min(hot,1.6)),0)
     return out
 
 def blink(img,a,beat,dt,steady):
     """화면이 0.05초쯤 꺼졌다 켜지기를 두 번 합니다 (암전 깜빡임). 구간에 계속 켜 두면 초당 여섯 번입니다."""
-    dark=int(dt*12)%2==0 if steady else dt<.2 and int(dt*20)%2==0
+    # 100%면 이미 완전히 꺼지므로, 그 위는 더 오래 꺼져 있습니다. 더 자주 깜빡이면 눈에 해로워 횟수는 늘리지 않습니다.
+    long=1+surge.over(a);dark=(dt*6)%1<.5+.2*(long-1) if steady else dt<.2*long and int(dt*20/long)%2==0
     return cv.convertScaleAbs(img,alpha=1-min(1,a if not steady else 1)) if dark else img
 
 FUNCTIONS={SLAM:slam,BLINK:blink,SWIRL:swirl,HOLE:hole,STRETCH:stretch,JELLY:jelly,TUNNEL:tunnel,RIPPLE:ripple}
@@ -137,10 +140,10 @@ def jump(img,v,power,arriving):
     # 가운데를 너무 크게 늘리면 흐려지므로 확대는 최대 1.7배 정도로 둡니다.
     k=1+near*(-.42 if not arriving else .45)*np.exp(-r*1.1);img=remap(img,w/2+u*k,h/2+q*k,cv.INTER_CUBIC)
     blur=img
-    for n in range(6):blur=cv.addWeighted(blur,.5,cv.warpAffine(blur,cv.getRotationMatrix2D((w/2,h/2),0,1+.5*e/2**(n+1)),(w,h),flags=cv.INTER_LINEAR,borderMode=cv.BORDER_REFLECT_101),.5,0)
+    for n in range(6 if e<=1.6 else 8):blur=cv.addWeighted(blur,.5,cv.warpAffine(blur,cv.getRotationMatrix2D((w/2,h/2),0,1+.5*e/2**(n+1)),(w,h),flags=cv.INTER_LINEAR,borderMode=cv.BORDER_REFLECT_101),.5,0)
     out=img+(blur.astype(np.float32)-img)*(edge(w,h)*min(1,v*3))
     # 흰색을 덮으면 화면이 뿌옇게 되므로 밝기를 곱해서 번쩍입니다. 검은색은 검게 남습니다.
-    out*=1+max(0,v-.6)/.4*.45*power
+    power=surge.ease(power,2.6);out*=1+max(0,v-.6)/.4*.45*power   # 번쩍임은 누그러뜨리고 번짐은 그대로 길어집니다
     light=stars(w,h)*(v**1.4*(.45+.55*power))
     return (out+cv.merge([light*255,light*235,light*205])).clip(0,255).astype(np.uint8)
 
@@ -182,7 +185,7 @@ def collapse(img,v,power,arriving):
         out=pick(img,(w-1)/2+u*c-q*d,(h-1)/2+u*d+q*c,np.full_like(r,1/k))
         soft=1.5/far+.012*size;out*=np.clip((size-r)/soft,0,1)[...,None]*min(1,p*5);core=size;ring=(1-p)**.7*min(1,p*6)
     # 구멍 또는 원의 빛나는 테두리와, 컷 앞뒤를 이어 주는 가운데의 빛나는 점.
-    wide=.008*unit*2+.05*core;shine=(np.exp(-((r-core)/wide)**2)+.3*np.exp(-np.abs(r-core)/(wide*4)))*ring*(.35+.65*power)
+    wide=.008*unit*2+.05*core;shine=(np.exp(-((r-core)/wide)**2)+.3*np.exp(-np.abs(r-core)/(wide*4)))*ring*(.35+.65*surge.ease(power,2.4))
     dot=max(0,v-.72)/.28;dot=dot*dot
     if dot:shine=shine+(1.6*np.exp(-(r/(.035*unit))**2)+.5*np.exp(-r/(.09*unit)))*dot
     return (out+cv.merge([shine*165,shine*205,shine*255])).clip(0,255).astype(np.uint8)

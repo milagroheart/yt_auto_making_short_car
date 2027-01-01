@@ -6,7 +6,7 @@ from mix_voice import soundtrack
 import timeline
 import equalizer,copy,frames as reading
 from bisect import bisect_right
-import hyper,layers,titles,quality,carzoom,carjump,plate,partcut,reveal,drive,warps,sfx,aefx,spin,cube,orbit,relation,wheels
+import hyper,layers,titles,quality,carzoom,carjump,plate,partcut,reveal,drive,warps,sfx,aefx,spin,cube,orbit,relation,wheels,negative
 from music import *
 def read_info(path):
  v=cv.VideoCapture(str(path))
@@ -40,7 +40,7 @@ def motion(g,cfg,beat,dt,o,ctx=None):
      h,w=g.shape[:2];amount=o['amount']/100;zoom,shake=cfg.get('zoom'),cfg.get('shake')
      zoom=amount if zoom is None else zoom/100
      shake=(amount if o['shake'] else 0) if shake is None else shake/100
-     same=shake==zoom;zoom,shake=(effects.boost(v*100)/100 for v in (zoom,shake))   # 80%를 넘으면 더 강하게 (effects.boost)
+     same=shake==zoom;zoom,shake=(effects.boost(v*100)/100 for v in (zoom,shake))   # 80%를 넘으면 더 강하게, 300%까지 (effects.boost)
      env=math.exp(-max(0,dt)*12) if dt>=0 else 0
      scale=1 if cfg['mute'] else 1+(zoom*(.10*env+.045) if same else zoom*(.10*env)+shake*.045)
      tilt=shake*env*1.6*(-1)**beat if shake else 0
@@ -48,6 +48,7 @@ def motion(g,cfg,beat,dt,o,ctx=None):
       m=cv.getRotationMatrix2D((w/2,h/2),tilt,scale)
       if shake:m[:,2]+=[tilt*w*.009,math.sin(56*dt)*env*shake*h*.018]
       g=cv.warpAffine(g,m,(w,h),borderMode=cv.BORDER_REFLECT_101)
+      if ctx and ctx.get('swap',(None,))[0] is not None:ctx['swap']=cv.warpAffine(ctx['swap'][0],m,(w,h)),*ctx['swap'][1:]   # 차의 마스크도 줌을 따라갑니다
      g=effects.apply(g,cfg,beat,dt,ctx)
      return g
 
@@ -114,7 +115,7 @@ def finish_audio(o,tl,x):
 class Composer:
  """Draw output frames. The final render and the timeline preview both use this."""
  def __init__(self,o,tl,w,h,a=0,b=None,check=lambda:None,log=lambda s:None):
-  self.o=o;self.tl=tl;self.w=w;self.h=h;self.check=check;self.log=log;self.first=None;self.next=None;self.car=None;self.plates={};self.pairs={};self.past=None;self.told=set();self.rolling={};self.landed=self.below=None
+  self.o=o;self.tl=tl;self.w=w;self.h=h;self.check=check;self.log=log;self.first=None;self.next=None;self.car=None;self.plates={};self.pairs={};self.past=None;self.told=set();self.rolling={};self.landed=self.below=self.round=None
   self.fps=tl['fps'];self.n=self.fps*tl['duration'];b=self.n if b is None else b
   self.cuts=timeline.cuts(tl);self.grid=timeline.pulses(tl,self.fps,self.n)   # 줌과 박자 효과가 뛰는 자리
   used=timeline.beat_grid(tl['beats'],self.fps,self.n);used=used[used<self.n-.19*self.fps];self.lastbeat=used[-1] if len(used) else self.n-1
@@ -255,7 +256,7 @@ class Composer:
   return g
  def jump(self,g,ci,i):
   """Warp jump. It belongs to the clip before the cut and also moves the next clip in."""
-  g=self.fall(g,ci,i);a,b=self.cuts[ci],self.cuts[ci+1];half=(b-a)//2;name=warps.JUMP
+  g=self.replay(self.melt(self.burst(self.fall(g,ci,i),ci,i),ci,i),ci,i);a,b=self.cuts[ci],self.cuts[ci+1];half=(b-a)//2;name=warps.JUMP
   edge=min(round(warps.OUT*self.fps),half)
   if edge and ci+1<len(self.configs) and name in self.configs[ci]['names'] and i>=b-edge:return warps.jump(g,(i-(b-edge)+1)/edge,effects.strong(self.configs[ci],name)*.01,False)
   edge=min(round(warps.INN*self.fps),half)
@@ -269,6 +270,38 @@ class Composer:
   edge=min(round(warps.FALL_INN*self.fps),half)
   if edge and ci and name in self.configs[ci-1]['names'] and i<a+edge:return warps.collapse(g,1-(i-a)/edge,effects.strong(self.configs[ci-1],name)*.01,True)
   return g
+ def burst(self,g,ci,i):
+  """빛 폭발 전환 (negative.burst). 컷 앞의 클립에 저장되고, 다음 클립은 하얀 빛에서 터져 나옵니다."""
+  a,b=self.cuts[ci],self.cuts[ci+1];half=(b-a)//2;name=negative.BURST
+  edge=min(round(negative.OUT*self.fps),half)
+  if edge and ci+1<len(self.configs) and name in self.configs[ci]['names'] and i>=b-edge:return negative.burst(g,(i-(b-edge)+1)/edge,effects.strong(self.configs[ci],name)*.01,False)
+  edge=min(round(negative.INN*self.fps),half)
+  if edge and ci and name in self.configs[ci-1]['names'] and i<a+edge:return negative.burst(g,1-(i-a)/edge,effects.strong(self.configs[ci-1],name)*.01,True)
+  return g
+ def melt(self,g,ci,i):
+  """흐림 겹침 전환 (negative.melt). 컷 앞의 클립에 저장되고 다음 클립에서 끝납니다."""
+  a,b=self.cuts[ci],self.cuts[ci+1];name=negative.MELT
+  def edges(n):return tuple(max(1,min(round(v*self.fps),(self.cuts[k+1]-self.cuts[k])//2)) for v,k in ((negative.MELT_OUT,n),(negative.MELT_INN,n+1)))
+  if ci+1<len(self.configs) and name in self.configs[ci]['names']:
+   out,inn=edges(ci)
+   if i>=b-out:
+    if self.next is None or self.next[0]!=(ci+1,name):self.next=(ci+1,name),self.opening(ci+1)[0]
+    return negative.melt(g,self.next[1],(i-(b-out)+1)/(out+inn+1),effects.strong(self.configs[ci],name)*.01)
+  if ci and name in self.configs[ci-1]['names']:
+   out,inn=edges(ci-1)
+   if i<a+inn:
+    if self.past is None or self.past[0]!=ci-1:self.past=ci-1,self.opening(ci-1,last=True)[0]
+    return negative.melt(self.past[1],g,(i-a+out+1)/(out+inn+1),effects.strong(self.configs[ci-1],name)*.01)
+  return g
+ def replay(self,g,ci,i):
+  """등장 반복 (negative.replay). 컷 앞의 클립 끝에서 다음 장면의 첫 화면이 세 번 나타납니다. 짧은 클립에서는 횟수를 줄입니다."""
+  a,b=self.cuts[ci],self.cuts[ci+1];name=negative.REPLAY
+  if ci+1>=len(self.configs) or name not in self.configs[ci]['names']:return g
+  k=min(len(self.grid)-1,max(1,int(np.searchsorted(self.grid,b))));gap=negative.rhythm((self.grid[k]-self.grid[k-1])/self.fps) if len(self.grid)>1 else .2
+  step=gap*self.fps;count=min(negative.TIMES,int((b-a)*.8/step));begin=b-count*step
+  if i<begin or not count:return g
+  if self.next is None or self.next[0]!=(ci+1,name):self.next=(ci+1,name),self.opening(ci+1)[0]
+  n=min(count-1,int((i-begin)/step));return negative.replay(self.next[1],(i-begin-n*step)/self.fps,gap,n,effects.strong(self.configs[ci],name)*.01)
  def turned(self,g,ci,i):
   """Turning match cut and the walk around the car. They belong to the clip before the cut and are finished by the next clip."""
   half=(self.cuts[ci+1]-self.cuts[ci])//2
@@ -313,16 +346,45 @@ class Composer:
  def rushing(self,g,now,ci,i,beat,dt):
   """Streaks behind the car. The car is looked for a few times per second, because that is the slow part."""
   v=drive.level(now,beat,dt)*effects.strong(now,drive.RUSH)*.01
-  if v<.02:return g
+  return drive.rush(g,self.car_mask(g,ci,i)[0],v) if v>=.02 else g
+ def swapped(self,g,now,ci,i,beat,dt,period):
+  """차 배경 반전과 바퀴 차 배경 점등 (negative.py)의 지금 단계와 차의 마스크. 그릴 것이 없으면 빈 dict."""
+  a,b=self.cuts[ci:ci+2];r=next((r for r in reversed(self.configs[ci].get('ranges',())) if r['name'] in negative.STAGES and r['a']<=i-a<effects.end(r,b-a)),None)
+  which=negative.stage(now,beat,dt,period,(i-a-(r['a'] if r else 0))/self.fps)
+  if not which:return {}
+  name,which=which
+  if which==negative.WHEEL:
+   if (disc:=self.wheel_mask(g,ci,i)) is not None:return dict(swap=(disc,which,name))
+   which=negative.CAR   # 바퀴를 찾지 못하면 차가 조금 더 오래 반전됩니다
+  self.car_mask(g,ci,i);mask=self.car[3]   # 차를 찾은 장면의 마스크만. 타원으로 대신한 것은 쓰지 않습니다
+  if mask is None and negative.SWAP not in self.told:self.told.add(negative.SWAP);self.log(f'클립 {ci+1} · 차를 오려 내지 못한 장면은 화면 전체를 반전합니다.')
+  return dict(swap=(None if mask is None else negative.crisp(mask),which,name))
+ def wheel_mask(self,g,ci,i):
+  """바퀴(타이어까지)의 마스크, 없으면 None. car_mask처럼 1초에 열두 번만 찾고, 잠깐 놓치면 앞의 것을 씁니다."""
+  key=ci,i//max(1,round(self.fps/12))
+  if self.round is None or self.round[0]!=key:
+   try:found=[wheels.ellipse(p) for p in wheels.boxed(g)]
+   except (ValueError,OSError,ImportError,cv.error) as ex:
+    found=[]
+    if negative.WHEEL not in self.told:self.told.add(negative.WHEEL);self.log(str(ex)+' 바퀴 점등 없이 계속합니다.')
+   m=np.zeros((self.h,self.w),np.uint8)
+   for c,S in found:cv.fillPoly(m,[np.rint(wheels.outline(c,S*wheels.TIRE**2)*16).astype(np.int32)],255,cv.LINE_AA,4)
+   old=self.round[1] if self.round and self.round[0][0]==ci else None
+   self.round=key,m.astype(np.float32)/255 if found else old
+  return self.round[1]
+ def car_mask(self,g,ci,i):
+  """차의 부드러운 마스크와 차를 찾았는지. 찾는 일이 느려서 1초에 열두 번만 찾습니다. 배경 질주와 차 배경 반전이 함께 씁니다."""
   step=max(1,round(self.fps/12));key=ci,i//step
   if self.car is None or self.car[0]!=key:
-   mask,found=carzoom.cutout(g,self.check)
+   mask,found=carzoom.cutout(g,self.check);real=mask if found else None
    if self.car and self.car[0][0]==ci:
+    old=self.car[3]
+    if old is not None:real=cv.addWeighted(old,.4,mask,.6,0) if found else old
     # Within a clip the outline changes softly, and a picture where the car is missed keeps the last outline.
     if found or not self.car[2]:mask=cv.addWeighted(self.car[1],.4,mask,.6,0)
-    else:mask,found=self.car[1:]
-   self.car=key,mask,found
-  return drive.rush(g,self.car[1],v)
+    else:mask,found=self.car[1:3]
+   self.car=key,mask,found,real
+  return self.car[1:3]
  def opening(self,ci,part=None,last=False):
   """First picture of clip ci with its colours and beat zoom, but without its other effects.
   Also the same picture before a change of colour, or with part the place of the car part as a mask. last = the last picture of the clip instead."""
@@ -351,7 +413,7 @@ class Composer:
   a,b=self.cuts[ci:ci+2];return dict(age=(i-a)/self.fps,length=(b-a)/self.fps)
  def twin(self):
   """같은 설정으로 다른 구간을 그리는 일꾼. 그리는 동안 바뀌는 값만 따로 가집니다."""
-  t=copy.copy(self);t.first=t.next=t.car=t.past=t.landed=t.below=None;t.plates={};t.pairs={};return t
+  t=copy.copy(self);t.first=t.next=t.car=t.past=t.landed=t.below=t.round=None;t.plates={};t.pairs={};return t
  def parts(self):
   """따로 그려도 결과가 같은 구간의 시작과 끝. 어차피 원본 파일을 새로 여는 컷에서만 나눕니다."""
   shots=self.tl['shots'];least=self.fps//2;rows=[0]
@@ -396,8 +458,10 @@ class Composer:
      period=(grid[beat+1]-grid[beat])/fps if beat+1<len(grid) else 60/o['bpm']
      g=corrected(self.wheeled(ci,i,self.tracks[key].light(f,k,cfg,beat,dt,period),k,now),w,h,o,ai)
     elif wheels.used(now):g=corrected(self.wheeled(ci,i,f,k,now),w,h,o,ai)
+    gap=(grid[beat+1]-grid[beat])/fps if beat+1<len(grid) else 60/o['bpm']
+    flip=self.swapped(g,now,ci,i,beat,dt,gap)   # 배경이 번지기 전의 그림에서 차를 찾습니다
     g=self.rushing(g,now,ci,i,beat,dt)
-    g=motion(g,now,beat,dt,o,dict(i=i,t=i/fps,fps=fps,**self.whip(ci,i),**self.age(ci,i)))
+    g=motion(g,now,beat,dt,o,dict(i=i,t=i/fps,fps=fps,period=gap,**flip,**self.whip(ci,i),**self.age(ci,i)))
     if effects.trail(now):
      if trail is None:trail=g.astype(np.float32)
      else:cv.accumulateWeighted(g,trail,1-math.exp(-(i-before)/fps/effects.trail(now)))

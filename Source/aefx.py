@@ -2,7 +2,7 @@
 import math
 import cv2 as cv
 import numpy as np
-import warps
+import surge,warps   # surge = 세기 100%를 넘긴 값 다루기
 
 TILE,KALEIDO,SWEEP,ECHO,SLICE,PAGE='거울 타일','만화경','빛 훑기','잔상','조각 전환','페이지 넘김'
 BEAT=(TILE,KALEIDO,SWEEP)
@@ -26,10 +26,11 @@ def apply(img,names,level,beat,dt,t=None,age=None):
 
 def tile(img,a,beat,t):
     """The picture shrinks and mirrored copies of it fill the space around it."""
-    h,w=img.shape[:2];k=1/(1+2.2*a);turn=a*9*((1 if beat%2==0 else -1) if t is None else math.sin(t*1.1))
+    a=surge.ease(a,3.6);h,w=img.shape[:2];k=1/(1+2.2*a);turn=a*9*((1 if beat%2==0 else -1) if t is None else math.sin(t*1.1))
     # Reduce a small copy first when the picture gets tiny, so fine detail does not flicker.
     r=.5 if k<.5 else 1
     src=cv.resize(img,(w//2,h//2),interpolation=cv.INTER_AREA) if r<1 else img
+    if k<.2:src=cv.resize(src,(w//4,h//4),interpolation=cv.INTER_AREA)   # 100%를 넘겨 아주 작아질 때
     sh,sw=src.shape[:2];m=cv.getRotationMatrix2D((sw/2,sh/2),turn,k*w/sw);m[:,2]+=[w/2-sw/2,h/2-sh/2]
     return cv.warpAffine(src,m,(w,h),flags=cv.INTER_LINEAR,borderMode=cv.BORDER_REFLECT)
 
@@ -47,7 +48,7 @@ def sweep(img,p,a):
     """A slanted beam runs over the picture. Bright paint and chrome catch more of it than dark parts."""
     h,w=img.shape[:2];W,H=max(2,w//4),max(2,h//4);x=np.arange(W,dtype=np.float32)/W;y=np.arange(H,dtype=np.float32)[:,None]/W
     lean=.45;wide=1+lean*H/W;at=-.25+(wide+.5)*(p*p*(3-2*p));d=x+lean*y-at
-    band=np.exp(-(d/.11)**2)*.75+np.exp(-(d/.022)**2)*.5
+    far=1+1.6*surge.over(a);band=np.exp(-(d/(.11*far))**2)*.75+np.exp(-(d/(.022*far))**2)*.5   # 100%를 넘으면 빛줄기가 넓어집니다
     band=cv.resize((np.minimum(band*a,1)*255).astype(np.uint8),(w,h),interpolation=cv.INTER_LINEAR);band=cv.merge([band]*3)
     lit=cv.multiply(img,band,scale=1.5/255)
     return cv.add(cv.add(img,lit),cv.multiply(band,(.30,.27,.23,0)))
@@ -57,9 +58,9 @@ class Echo:
     def __init__(self):self.rows=[]
     def add(self,g,i,fps,power,show=True):
         """power 0 only remembers the picture. Copies are kept at half size, since echoes are soft anyway."""
-        h,w=g.shape[:2];self.rows=[r for r in self.rows if 0<i-r[0]<=KEEP*fps];out=g
+        h,w=g.shape[:2];more=round(3*surge.over(power));self.rows=[r for r in self.rows if 0<i-r[0]<=(KEEP+.08*more)*fps];out=g   # 100%를 넘으면 잔상이 여섯 장까지 늘어납니다
         if power>0 and show:
-            for n in (1,2,3):
+            for n in range(1,4+more):
                 at=i-n*.08*fps;near=min(self.rows,key=lambda r:abs(r[0]-at),default=None)
                 if near is None or abs(near[0]-at)>.045*fps:continue
                 old=cv.resize(near[1],(w,h),interpolation=cv.INTER_LINEAR)
@@ -78,9 +79,9 @@ def page(img,new,p,power):
     big=lambda v:cv.merge([cv.resize((v*255).clip(0,255).astype(np.uint8),(w,h),interpolation=cv.INTER_LINEAR)]*3)
     # The back is pale paper, rounded and darker close to the fold.
     curl=np.clip(1+x/(size*.22),0,1);back=cv.multiply(cv.convertScaleAbs(back,alpha=.3,beta=178),big(.9*(1-.55*curl**3+.12*np.exp(-((curl-.55)/.12)**2))),scale=1/255)
-    below=cv.multiply(new,big(1-(.25+.5*power)*np.exp(-np.maximum(x,0)/(size*(.03+.09*power)))),scale=1/255)
+    below=cv.multiply(new,big(1-(.25+.5*min(power,1.6))*np.exp(-np.maximum(x,0)/(size*(.03+.09*power)))),scale=1/255)
     soft=cv.GaussianBlur(cv.resize(cover,(W,H),interpolation=cv.INTER_AREA),(0,0),max(1,size*.0075)).astype(np.float32)/255
-    top=cv.multiply(img,big(1-soft*.5*(.4+.6*power)),scale=1/255)
+    top=cv.multiply(img,big(1-soft*.5*(.4+.6*min(power,2))),scale=1/255)
     def mix(under,over,mask):mask=cv.merge([mask]*3);return cv.add(cv.multiply(under,cv.bitwise_not(mask),scale=1/255),cv.multiply(over,mask,scale=1/255))
     line=np.zeros((h,w),np.uint8);side=np.float32([-d[1],d[0]]);far=2*(w+h);at=d*fold
     cv.fillConvexPoly(line,np.rint(np.stack([at+side*far,at-side*far,at-side*far-d*far,at+side*far-d*far])*8).astype(np.int32),255,cv.LINE_AA,3)

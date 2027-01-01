@@ -6,7 +6,7 @@ It runs on this PC and costs nothing. The numbers are kept, so every moment is m
 import json,math,os,threading
 import cv2 as cv
 import numpy as np
-import aefx,car_ai,carzoom,cube,drive,frames,orbit,scenes,spin,timeline,warps
+import aefx,car_ai,carzoom,cube,drive,frames,negative,orbit,scenes,spin,timeline,warps
 from tracks import BASE
 
 FILE=BASE/'.cache'/'relations.json';KEEP=6000   # moments remembered
@@ -278,7 +278,8 @@ def joins(rows,power,look,turning=None):
         a,b=rows[k][2],rows[k+1][0];r=compare(a,b);like=r['like'];gap=abs(math.log(max(.05,size(a))/max(.05,size(b)))) if b['car'] else 0;same=a['flow'][0]*b['flow'][0]>0
         free=k-last>REST or k-last==1 and row<ROW
         fit={turn:1+.4*(like-ALIKE)/(1-ALIKE) if turn and free and like>=ALIKE else 0,'휩 팬':.7*side[k]*(1 if same else .7),carzoom.NAME:whole(b)*(.35+.35*min(1,gap)) if b['car'] else 0,
-            warps.JUMP:.5*push[k]+.25*(1-r['light']),aefx.SLICE:.45*(1-like)+.25*power[k+1],aefx.PAGE:.7*(1-like),'모션 블러':.2+.4*fast[k]}
+            warps.JUMP:.5*push[k]+.25*(1-r['light']),aefx.SLICE:.45*(1-like)+.25*power[k+1],aefx.PAGE:.7*(1-like),'모션 블러':.2+.4*fast[k],
+            negative.BURST:.3+.6*max(0,power[k+1]-power[k])+.2*(1-like),negative.MELT:.25+.4*like+.1*min(1,gap)}   # 음악이 커지는 컷은 빛 폭발, 비슷한 두 장면은 흐림 겹침
         fit={q:v for q,v in fit.items() if q in look['cut'] or q and q==turn};rush=look.get('rush',0)   # AI 자동 완성의 효과 세기가 강하면 전환을 더 자주 넣습니다 (impact.py)
         gain=.3*max(0,power[k+1]-power[k])+(.08 if k%4==3 else 0)+rush
         def points(q):return fit[q]-(0 if q==turn else (.22 if q in used[-1:] else 0)+.3*used.count(q)/max(4,len(used)))
@@ -297,7 +298,7 @@ def accents(rows,power,strong,look,links,cars):
         loud=power[k]>=strong;pool=look['beat'] if loud else look['calm'];c=m['car'];light=1-links[k-1][1]['light'] if k else 0
         centre=bell(math.dist(c[:2],(.5,.5)),.2) if c else 0;part=1-whole(m)
         fit={'카메라 흔들림':.3+.5*fast[k],'충격파':.3+.45*big[k],drive.RUSH:.3+.55*side[k] if cars[k]>.45 and rush<3 and whole(m)>.3 else 0,'RGB 분리':.25+.5*rich[k],'글리치':.25+.5*dark[k],'줌 블러':.3+.5*push[k],
-            '반전 플래시':.25+.6*light,aefx.TILE:.3+.4*part,'방사형 블러':.25+.45*centre,'빛 번짐':.25+.5*glow[k],'어안 렌즈':.25+.45*whole(m)*centre,'좌우 스윙':.25+.5*side[k],aefx.SWEEP:.35+.35*(1-fast[k]),aefx.ECHO:.3+.45*fast[k]}
+            '반전 플래시':.25+.6*light,aefx.TILE:.3+.4*part,'방사형 블러':.25+.45*centre,'빛 번짐':.25+.5*glow[k],'어안 렌즈':.25+.45*whole(m)*centre,'좌우 스윙':.25+.5*side[k],aefx.SWEEP:.35+.35*(1-fast[k]),aefx.ECHO:.3+.45*fast[k],negative.MONO:.28+.35*whole(m)+.1*centre}
         pick=None
         if k and links[k-1][0] in (spin.NAME,*cube.NAMES) and out[-1] in pool and out[-1]!=drive.RUSH and out[-2:-1]!=out[-1:]:pick=out[-1]
         elif pool:

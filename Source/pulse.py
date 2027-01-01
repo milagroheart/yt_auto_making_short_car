@@ -42,7 +42,7 @@ def render(o,cfg,z,check):
             beat=max(0,int(np.searchsorted(grid,i,side='right'))-1)
             dt=(i-grid[beat])/FPS
             g=fit(track.light(f,k,cfg,beat,dt,(grid[beat+1]-grid[beat])/FPS if beat+1<len(grid) else 60/o['bpm']),w,h,o['fit'])
-            g=motion(g,cfg,beat,dt,o,dict(i=i))
+            g=motion(g,cfg,beat,dt,o,dict(i=i,period=(grid[beat+1]-grid[beat])/FPS if beat+1<len(grid) else 60/o['bpm']))   # period는 번쩍임 횟수를 정하는 데 씁니다
             if effects.trail(cfg):
                 trail=g.astype(np.float32) if i==0 else cv.accumulateWeighted(g,trail,1-np.exp(-1/FPS/effects.trail(cfg)))
                 g=cv.convertScaleAbs(trail)

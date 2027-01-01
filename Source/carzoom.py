@@ -102,7 +102,7 @@ def cutout(img,check=lambda:None):
 def smear(img,amount,cx,cy):
     """Zoom blur around a point: the picture mixed with slightly larger copies of itself."""
     h,w=img.shape[:2]
-    for k in range(4):
+    for k in range(4 if amount<=.36 else 6):   # 세기 100%를 넘으면 사본을 늘려 매끈하게 번집니다
         img=cv.addWeighted(img,.5,cv.warpAffine(img,cv.getRotationMatrix2D((cx,cy),0,1+amount/2**(k+1)),(w,h),flags=cv.INTER_LINEAR,borderMode=cv.BORDER_REFLECT_101),.5,0)
     return img
 

@@ -1,25 +1,31 @@
 import cv2 as cv
 import numpy as np
-import math, time, aefx, car_ai, night, reveal, warps, wheels
+import math, time, aefx, car_ai, negative, night, reveal, surge, warps, wheels
 from functools import lru_cache
 
 GROUPS_UI={
- '비트':('카메라 흔들림','글리치','RGB 분리','충격파','반전 플래시','암전 깜빡임','좌우 스윙','회전','배경 질주','비트 타코미터','좌우 반전','바퀴 리듬 회전','휠 계속 회전','앞바퀴 조향'),
- '전환':('모션 블러','줌 블러','방사형 블러','휩 팬','차 확대 전환','차 점프 전환','후미등 전환','휠 전환','속도 램프','워프 전환','블랙홀 전환','조각 전환','페이지 넘김','회전 매치 컷','좌우 회전 전환','위아래 회전 전환','차 주위 돌기'),
+ '비트':('카메라 흔들림','글리치','RGB 분리','충격파','반전 플래시','푸른 네거티브','차 배경 반전','바퀴 차 배경 점등','흑백 줌 점프','암전 깜빡임','좌우 스윙','회전','배경 질주','비트 타코미터','좌우 반전','바퀴 리듬 회전','휠 계속 회전','앞바퀴 조향'),
+ '전환':('모션 블러','줌 블러','방사형 블러','휩 팬','차 확대 전환','차 점프 전환','후미등 전환','휠 전환','속도 램프','워프 전환','블랙홀 전환','빛 폭발 전환','흐림 겹침 전환','등장 반복','조각 전환','페이지 넘김','회전 매치 컷','좌우 회전 전환','위아래 회전 전환','차 주위 돌기'),
  '워프':('소용돌이','블랙홀','늘이기','젤리','거울 터널','어안 렌즈','물결','물결 들썩임','화면 강타','거울 타일','만화경','잔상'),
  '색감':('밤 분위기','비네팅','필름 그레인','할레이션','듀오톤 블루·레드','듀오톤 퍼플·옐로','네온 컬러','빛 번짐','흑백 펄스','색 전후','빛 훑기'),
  '레트로 · 그림':('VHS','스톱모션','그림 느낌','실루엣','설계도 스캔')}
 # 화면에만 쓰는 이름(v1.2.17). '블랙홀 전환'과 헷갈리지 않게 합니다. 저장되는 이름은 바꾸지 않습니다.
 LABELS={'블랙홀':'블랙홀 휘기'}
 # Saved files keep this order, and effects are drawn in it.
-NAMES=('밤 분위기','바퀴 리듬 회전','휠 계속 회전','앞바퀴 조향','색 전후','설계도 스캔','배경 질주','물결','RGB 분리','줌 블러','방사형 블러','좌우 스윙','회전','빛 번짐','빛 훑기','흑백 펄스','네온 컬러','반전 플래시','좌우 반전',
- '카메라 흔들림','글리치','충격파','어안 렌즈','모션 블러','휩 팬','차 확대 전환','차 점프 전환','후미등 전환','휠 전환','속도 램프','워프 전환','블랙홀 전환','소용돌이','블랙홀','늘이기','젤리','거울 터널','물결 들썩임','화면 강타','암전 깜빡임','거울 타일','만화경','잔상','조각 전환','페이지 넘김','회전 매치 컷','좌우 회전 전환','위아래 회전 전환','차 주위 돌기','스톱모션',
+NAMES=('밤 분위기','차 배경 반전','바퀴 차 배경 점등','흑백 줌 점프','푸른 네거티브','바퀴 리듬 회전','휠 계속 회전','앞바퀴 조향','색 전후','설계도 스캔','배경 질주','물결','RGB 분리','줌 블러','방사형 블러','좌우 스윙','회전','빛 번짐','빛 훑기','흑백 펄스','네온 컬러','반전 플래시','좌우 반전',
+ '카메라 흔들림','글리치','충격파','어안 렌즈','모션 블러','휩 팬','차 확대 전환','차 점프 전환','후미등 전환','휠 전환','속도 램프','워프 전환','블랙홀 전환','빛 폭발 전환','흐림 겹침 전환','등장 반복','소용돌이','블랙홀','늘이기','젤리','거울 터널','물결 들썩임','화면 강타','암전 깜빡임','거울 타일','만화경','잔상','조각 전환','페이지 넘김','회전 매치 컷','좌우 회전 전환','위아래 회전 전환','차 주위 돌기','스톱모션',
  '할레이션','듀오톤 블루·레드','듀오톤 퍼플·옐로','비네팅','필름 그레인','VHS','그림 느낌','실루엣','비트 타코미터')
-ALWAYS=('밤 분위기','차 점프 전환','휠 계속 회전','바퀴 리듬 회전','앞바퀴 조향','차 주위 돌기','좌우 회전 전환','위아래 회전 전환','회전 매치 컷','워프 전환','블랙홀 전환','조각 전환','페이지 넘김','잔상','색 전후','설계도 스캔','후미등 전환','휠 전환','비트 타코미터','비네팅','필름 그레인','할레이션','듀오톤 블루·레드','듀오톤 퍼플·옐로','VHS','스톱모션','모션 블러','휩 팬','차 확대 전환','속도 램프','그림 느낌','실루엣')
+ALWAYS=('밤 분위기','흑백 줌 점프','빛 폭발 전환','흐림 겹침 전환','등장 반복','차 점프 전환','휠 계속 회전','바퀴 리듬 회전','앞바퀴 조향','차 주위 돌기','좌우 회전 전환','위아래 회전 전환','회전 매치 컷','워프 전환','블랙홀 전환','조각 전환','페이지 넘김','잔상','색 전후','설계도 스캔','후미등 전환','휠 전환','비트 타코미터','비네팅','필름 그레인','할레이션','듀오톤 블루·레드','듀오톤 퍼플·옐로','VHS','스톱모션','모션 블러','휩 팬','차 확대 전환','속도 램프','그림 느낌','실루엣')
 NO_POWER=('좌우 반전',)
-CUT_ONLY=('차 점프 전환','차 주위 돌기','좌우 회전 전환','위아래 회전 전환','회전 매치 컷','휩 팬','워프 전환','블랙홀 전환','조각 전환','페이지 넘김','차 확대 전환','후미등 전환','휠 전환','속도 램프','색 전후','설계도 스캔')
+TOP=300   # 기본 줌, 흔들림, 효과 세기의 최댓값(%) (v1.2.25)
+LIMIT={'앞바퀴 조향':100,'휠 계속 회전':100,'비트 타코미터':100}   # 실제 바퀴와 계기판이라 더 키우면 부자연스러운 효과
+POWERS=(20,40,60,80,100,150,200,300)   # 영상 효과 창에서 고르는 강도
+def limit(name):
+    """효과마다 고를 수 있는 가장 큰 세기(%)."""
+    return LIMIT.get(name,TOP)
+CUT_ONLY=('차 점프 전환','빛 폭발 전환','흐림 겹침 전환','등장 반복','차 주위 돌기','좌우 회전 전환','위아래 회전 전환','회전 매치 컷','휩 팬','워프 전환','블랙홀 전환','조각 전환','페이지 넘김','차 확대 전환','후미등 전환','휠 전환','속도 램프','색 전후','설계도 스캔')
 # Drawn only on the timeline, because they need the clips around them or the whole picture.
-TIMELINE=CUT_ONLY+('바퀴 리듬 회전','휠 계속 회전','앞바퀴 조향','잔상','배경 질주','비트 타코미터')
+TIMELINE=CUT_ONLY+('차 배경 반전','바퀴 차 배경 점등','바퀴 리듬 회전','휠 계속 회전','앞바퀴 조향','잔상','배경 질주','비트 타코미터')
 RANGED=tuple(k for k in NAMES if k not in CUT_ONLY)   # effects that can cover part of a clip
 MOST=24   # ranges in one clip
 COLORS=('light','contrast','rich','warm','sharp')   # colour sliders, -100 to 100
@@ -49,12 +55,12 @@ def clean(x):
     powers=x.get('powers') if isinstance(x.get('powers'),dict) else {}
     return dict(car=[k for k in car_ai.GROUPS if isinstance(groups,list) and k in groups],
                 pattern=x.get('pattern') if x.get('pattern') in car_ai.MODES else car_ai.MODES[0],names=[k for k in NAMES if isinstance(names,list) and k in names],
-                power=x.get('power') if x.get('power') in (20,40,60,80,100) else 60,
-                powers={k:v for k,v in powers.items() if k in NAMES and type(v)==int and 5<=v<=100},
-                light=x['light'] if type(x.get('light'))==int and 5<=x['light']<=100 else None,
+                power=x.get('power') if x.get('power') in POWERS else 60,
+                powers={k:min(v,limit(k)) for k,v in powers.items() if k in NAMES and type(v)==int and 5<=v<=TOP},
+                light=x['light'] if type(x.get('light'))==int and 5<=x['light']<=TOP else None,
                 interval=x.get('interval') if x.get('interval') in (0,1,2,4) else 1,
-                # Size of the basic zoom and shake, 0 to 200 %. None follows the main window.
-                **{k:x[k] if type(x.get(k))==int and 0<=x[k]<=200 else None for k in ('zoom','shake')},
+                # Size of the basic zoom and shake, 0 to 300 %. None follows the main window.
+                **{k:x[k] if type(x.get(k))==int and 0<=x[k]<=TOP else None for k in ('zoom','shake')},
                 curve=CUSTOM if points else x['curve'] if x.get('curve') in CURVES else '일정',points=points,
                 color={k:v for k in COLORS if isinstance(x.get('color'),dict) and type(v:=x['color'].get(k))==int and v and -100<=v<=100},
                 mute=x.get('mute') is True)
@@ -65,8 +71,9 @@ def clean_ranges(rows):
     for r in rows if isinstance(rows,list) else []:
         if not isinstance(r,dict) or r.get('name') not in RANGED:continue
         a,b,p,q=(r.get(k) for k in 'abpq')
-        if any(type(v)!=int for v in (a,p,q)) or a<0 or not (0<=p<=100 and 0<=q<=100):continue
+        if any(type(v)!=int for v in (a,p,q)) or a<0 or not (0<=p<=TOP and 0<=q<=TOP):continue
         if b is not None and (type(b)!=int or b<=a):continue
+        p,q=(min(v,limit(r['name'])) for v in (p,q))
         out.append(dict(name=r['name'],a=a,b=b,p=p,q=q,beat=r.get('beat') is True))
     return out[:MOST]
 
@@ -87,7 +94,7 @@ def at_frame(cfg,j,size):
         if powers[k]<1:continue
         (names if k in ALWAYS or r['beat'] else steady).append(k)
     out=dict(cfg,names=names,powers=powers)
-    if steady:out['steady']=dict(cfg,names=steady,powers=powers,interval=0,frames=j-now['충격파']['a'] if '충격파' in now else 0)
+    if steady:out['steady']=dict(cfg,names=steady,powers=powers,interval=0,frames=j-now['충격파']['a'] if '충격파' in now else 0,blue=j-now[negative.BLUE]['a'] if negative.BLUE in now else 0)
     return out
 
 @lru_cache(2)
@@ -95,20 +102,23 @@ def grid(w,h):
     return np.indices((h,w),dtype=np.float32)
 
 def power(cfg,name):
-    """Strength of one effect, 5 to 100. Without its own value it follows the shared one."""
-    return cfg.get('powers',{}).get(name,cfg['power'])
+    """Strength of one effect, 5 to 300. Without its own value it follows the shared one."""
+    return min(limit(name),cfg.get('powers',{}).get(name,cfg['power']))
 
 KNEE,EXTRA=80,60   # 세기가 80을 넘으면 더 강해지고, 100에서는 예전의 160만큼 강합니다
 def boost(v):
-    """화면의 세기 v를 실제로 그릴 세기로 바꿉니다. 80까지는 그대로이고 100에 가까울수록 빠르게 커집니다."""
+    """화면의 세기 v를 실제로 그릴 세기로 바꿉니다. 80까지는 그대로이고 100에 가까울수록 빠르게 커집니다.
+    100을 넘으면 고르게 커져서 200은 100의 2배, 300은 3배입니다 (v1.2.25)."""
+    if v>100:return (100+EXTRA)*v/100
     return v+EXTRA*min(1,max(0,v-KNEE)/(100-KNEE))**2
 
 def strong(cfg,name):
-    """효과를 그릴 때 쓰는 세기, 5~160. 설정 화면에 보이는 값은 power입니다."""
+    """효과를 그릴 때 쓰는 세기, 5~480. 설정 화면에 보이는 값은 power입니다."""
     return boost(power(cfg,name))
 
 def punch(img,p):
     """이미 끝까지 바뀐 그림(p가 1을 넘을 때)은 대비와 색을 더 진하게 합니다."""
+    p=surge.ease(p,3)
     return grade(img,dict(contrast=round(70*(p-1)),rich=round(60*(p-1)))) if p>1.01 else img
 
 def on_beat(names):
@@ -121,23 +131,31 @@ def apply(img,cfg,beat,dt,ctx=None):
     names=cfg['names']
     ctx=ctx or {}
     if night.NAME in names:img=night.apply(img,strong(cfg,night.NAME)*.01)   # 다른 효과의 빛이 어두워지지 않게 가장 먼저 그립니다 (night.py)
+    if 'swap' in ctx:   # 단계와 차, 바퀴의 위치는 engine.Composer.swapped가 정합니다
+        mask,which,name=ctx['swap'];p=strong(cfg,name)*.01;img=negative.lit(img,mask,p) if which==negative.WHEEL else negative.swap(img,mask,which,p)
     if not names and 'steady' not in cfg:return whip(img,cfg,ctx)
+    period=ctx.get('period',.5)   # 박자 사이의 시간(초)
+    # 비트가 없는 프레임에도 당긴 화면을 유지해야 하므로 박자 효과보다 먼저 따로 그립니다.
+    if negative.MONO in names:img=negative.mono(img,strong(cfg,negative.MONO)*.01,beat,dt,cfg['interval'],period,ctx.get('t',ctx.get('i',0)/30))
     if not cfg['interval']:
         t=ctx.get('t',ctx.get('i',0)/30)
+        if negative.BLUE in names:img=negative.blue(img,strong(cfg,negative.BLUE)*.01,0,0,1,period,t)
         img=hit(classic(img,cfg,0,0,t),cfg,0,0,t)
     elif dt>=0 and beat%cfg['interval']==0:
+        if negative.BLUE in names:img=negative.blue(img,strong(cfg,negative.BLUE)*.01,beat,dt,cfg['interval'],period)
         img=classic(img,cfg,beat,dt)
         img=hit(img,cfg,beat,dt)
     if 'steady' in cfg:
         # Ranges run on every frame, not only on beats.
         t=ctx.get('t',ctx.get('i',0)/30);on=cfg['steady'];on['age']=on['frames']/ctx.get('fps',30)
+        if negative.BLUE in on['names']:img=negative.blue(img,strong(on,negative.BLUE)*.01,0,0,1,period,on['blue']/ctx.get('fps',30))   # 구간의 시작에서 바로 번쩍입니다
         img=hit(classic(img,on,0,0,t),on,0,0,t)
     return look(whip(img,cfg,ctx),cfg,ctx.get('i',0))
 
 def warp(img,amount):
     """Bulge the centre. The map is built small and enlarged, because it is smooth."""
     h,w=img.shape[:2];x,y=small_grid(w,h);cx,cy=w/2,h/2
-    r=((x-cx)**2+(y-cy)**2)/(cx*cx+cy*cy)
+    r=((x-cx)**2+(y-cy)**2)/(cx*cx+cy*cy)*(1-.72*surge.over(amount))   # 100%를 넘으면 부푸는 곳이 넓어집니다
     k=1-min(1.3,amount)*.62*np.exp(-r*3.2)   # 1.3을 넘으면 가운데가 한 점으로 뭉개집니다
     return remap(img,cx+(x-cx)*k,cy+(y-cy)*k)
 
@@ -175,8 +193,8 @@ def hit(img,cfg,beat,dt,t=None):
     if '충격파' in names and dt<.5:
         x,y=small_grid(w,h);cx,cy=w/2,h/2
         r=np.sqrt((x-cx)**2+(y-cy)**2)+1e-3
-        far=math.hypot(cx,cy);front=far*(dt/.5)**.8*1.1;width=s*.13
-        push=level('충격파')*s*.085*(1-dt/.5)*np.exp(-((r-front)/width)**2)*np.sin((r-front)/width*2.2+1.57)
+        far=math.hypot(cx,cy);front=far*(dt/.5)**.8*1.1;a=level('충격파');width=s*.13*(1+surge.over(a))   # 세게 밀수록 물결도 넓혀 그림이 접히지 않게
+        push=a*s*.085*(1-dt/.5)*np.exp(-((r-front)/width)**2)*np.sin((r-front)/width*2.2+1.57)
         img=remap(img,x-(x-cx)/r*push,y-(y-cy)/r*push)
     if t is not None:dt=.12
     if '글리치' in names and dt<.24:
@@ -286,7 +304,7 @@ def look(img,cfg,i):
         light=cv.subtract(cv.cvtColor(small,cv.COLOR_BGR2GRAY),188)
         glow=cv.GaussianBlur(light,(0,0),max(1,s/170))
         tint=cv.merge([cv.convertScaleAbs(glow,alpha=v) for v in (.4,1.0,3.4)])
-        img=cv.addWeighted(img,1,cv.resize(tint,(w,h)),p*1.25,0)
+        img=cv.addWeighted(img,1,cv.resize(tint,(w,h)),surge.ease(p,3.6)*1.25,0)
     for name in ('듀오톤 블루·레드','듀오톤 퍼플·옐로'):
         if name in names:
             v=strong(cfg,name)*.01;p=min(1,v)
@@ -302,10 +320,10 @@ def look(img,cfg,i):
         img=cv.addWeighted(img,1-q,cv.multiply(img,scanlines(w,h),scale=1/255),q,0)
         # A noisy tracking band drifts down the picture.
         t=max(4,h//26);top=(i*max(1,h//170))%(h+t*4)-t;a,b=max(0,top),min(h,top+t)
-        if b>a:img[a:b]=add_noise(np.roll(img[a:b],round(w*.02*p),axis=1),i,.8*p)
-        img=stamp(add_noise(img,i+5,.16*p),s)
-    if '비네팅' in names:img=cv.multiply(img,shade(w,h,min(1.3,strong(cfg,'비네팅')*.01)),scale=1/255)
-    if '필름 그레인' in names:img=add_noise(img,i,.0042*strong(cfg,'필름 그레인'))
+        if b>a:img[a:b]=add_noise(np.roll(img[a:b],round(w*.02*p),axis=1),i,.8*surge.ease(p,2.4))
+        img=stamp(add_noise(img,i+5,.16*surge.ease(p,3.4)),s)
+    if '비네팅' in names:img=cv.multiply(img,shade(w,h,min(1.3,strong(cfg,'비네팅')*.01)+1.2*surge.over(strong(cfg,'비네팅')*.01)),scale=1/255)
+    if '필름 그레인' in names:img=add_noise(img,i,.42*surge.ease(strong(cfg,'필름 그레인')*.01,3.4))
     return img
 
 def stamp(img,s):
@@ -331,13 +349,13 @@ def hold(cfg,k,fps,size=0):
 
 def hold_rate(v):
     """Pictures per second of stop motion at this strength."""
-    return float(np.interp(v,[20,40,60,80,100],[15,12,10,8,4]))   # 100은 6장에서 4장으로 줄여 더 끊깁니다
+    return float(np.interp(v,[20,40,60,80,100,200,300],[15,12,10,8,4,3,2]))   # 100은 6장에서 4장으로 줄여 더 끊깁니다
 
 def ramp(cfg,u):
     """Position in the source part at position u of the clip, both 0 to 1.
     Speed ramp: fast at the start, slow at the end, same source part in the same time."""
     if '속도 램프' in cfg['names']:
-        v=strong(cfg,'속도 램프');p=.35+.006*min(100,v);u=(1-p)*u+p*(1-(1-u)**(3+max(0,v-100)*.025))   # 최대에서는 시작이 더 빠릅니다
+        v=strong(cfg,'속도 램프');p=.35+.006*min(100,v);u=(1-p)*u+p*(1-(1-u)**(3+min(60,max(0,v-100))*.025+max(0,v-160)*.014))   # 최대에서는 시작이 더 빠릅니다
     if cfg.get('curve','일정')!='일정':u=float(np.interp(u,np.linspace(0,1,1001),travel(tuple(map(tuple,cfg['points'])) if cfg['curve']==CUSTOM else cfg['curve'])))
     return u
 
@@ -382,13 +400,13 @@ def peek(cfg):
     """Seconds after a beat where a still picture shows the effect best."""
     # Half way through a change from grey or from a drawing says more than its first picture.
     if wheels.used(cfg):return .3   # 바퀴가 돌아간 모습
-    return .1 if '충격파' in cfg['names'] else .25 if aefx.SWEEP in cfg['names'] else .5 if any(k in cfg['names'] for k in reveal.NAMES) else 0
+    return .1 if '충격파' in cfg['names'] or negative.MONO in cfg['names'] else .25 if aefx.SWEEP in cfg['names'] else .5 if any(k in cfg['names'] for k in reveal.NAMES) else 0
 
 def spin(img,angle):
     """Smear in circles around the centre, over this many degrees. The centre stays sharp."""
     h,w=img.shape[:2]
     # Mixing the picture with a turned copy of itself doubles the number of copies each time: 32 after 5 rounds.
-    for k in range(5):
+    for k in range(5 if angle<=18 else 7):   # 많이 번질 때는 사본을 늘려 계단이 보이지 않게
         turn=[cv.warpAffine(img,cv.getRotationMatrix2D((w/2,h/2),d*angle/2**(k+2),1),(w,h),borderMode=cv.BORDER_REFLECT_101) for d in (-1,1)]
         img=cv.addWeighted(turn[0],.5,turn[1],.5,0)
     return img
@@ -417,22 +435,23 @@ def classic(img,cfg,beat,dt,t=None):
         img=cv.remap(img,x+(a*s*.025*np.sin(y[:,0:1]*(19/h)-wave)*sign).astype('f'),y,cv.INTER_LINEAR,borderMode=border)
     if '줌 블러' in now:
         a=now['줌 블러']
-        src=img
-        for j in range(1,5):
-            z=cv.getRotationMatrix2D((w/2,h/2),0,1+.023*j*a)
+        src=img;count=max(4,round(2.5*a))   # 100%를 넘으면 사본을 늘려 길게 번지게 합니다
+        for j in range(1,count+1):
+            z=cv.getRotationMatrix2D((w/2,h/2),0,1+.092*j/count*a)
             img=cv.addWeighted(img,.8,cv.warpAffine(src,z,(w,h)),.2,0)
     if '방사형 블러' in now:img=spin(img,now['방사형 블러']*11)
     if '빛 번짐' in now:
         a=now['빛 번짐']
         small=cv.resize(img,(max(1,w//5),max(1,h//5)))
         glow=cv.GaussianBlur(cv.subtract(small,(120,120,120)),(0,0),max(1,s/180))
-        img=cv.addWeighted(img,1,cv.resize(glow,(w,h)),a*1.5,0)
+        img=cv.addWeighted(img,1,cv.resize(glow,(w,h)),surge.ease(a,3.4)*1.5,0)
     if '네온 컬러' in now:
-        a=now['네온 컬러']
+        a=surge.ease(now['네온 컬러'],3)   # 더 키우면 초록이 모두 사라집니다
         img=cv.transform(img,np.array([[1+.3*a,0,.12*a],[0,1-.27*a,0],[.12*a,0,1+.16*a]],np.float32))
     if '흑백 펄스' in now:
-        a=min(1,now['흑백 펄스'])   # 섞는 비율이라 1까지. 최대에서는 더 오래 남습니다
+        b=surge.over(now['흑백 펄스']);a=min(1,now['흑백 펄스'])   # 섞는 비율이라 1까지. 최대에서는 더 오래 남습니다
         img=cv.addWeighted(img,1-a,cv.cvtColor(cv.cvtColor(img,cv.COLOR_BGR2GRAY),cv.COLOR_GRAY2BGR),a,0)
+        if b:img=grade(img,dict(contrast=round(100*b)))   # 100%를 넘으면 대비도 강해집니다
     if 'RGB 분리' in now:
         a=now['RGB 분리']
         k=max(1,round(s*.018*a))

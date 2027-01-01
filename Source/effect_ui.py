@@ -46,7 +46,7 @@ def show(app):
         pic=tk.PhotoImage(data=cv.imencode('.png',g)[1].tobytes())
         image.config(image=pic,text='');image.pic=pic
     for j,(k,v) in enumerate(names.items()):check(box,k,v).grid(row=j//2,column=j%2,sticky='w',padx=6)
-    for title,var,vals in [('강도 (%)',power,[20,40,60,80,100]),('간격 (박)',interval,[1,2,4])]:
+    for title,var,vals in [('강도 (%)',power,list(effects.POWERS)),('간격 (박)',interval,[1,2,4])]:
         row=tk.Frame(left,bg=bg);row.pack(fill='x',pady=3)
         cb=ttk.Combobox(row,textvariable=var,values=vals,state='readonly',width=6,font=font);cb.pack(side='right');cb.bind('<<ComboboxSelected>>',preview);label(row,title)
     check(left,'기본 비트 줌 · 흔들림 제외',mute).pack(anchor='w')
