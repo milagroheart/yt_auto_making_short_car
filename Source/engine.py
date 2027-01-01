@@ -183,8 +183,9 @@ class Composer:
   """원본 프레임 k에서 바퀴를 박자에 맞춰 돌리거나 꺾은 모습 (v1.2.5, wheels.py). 바퀴를 아직 찾지 않았고 o['quick']이면 그대로 둡니다."""
   if not wheels.used(now):return f
   s=self.tl['shots'][ci];cfg=self.configs[ci];a,b=self.cuts[ci:ci+2];size=b-a;h,w=f.shape[:2];ratio=(max if self.o['fit']=='중앙 크롭' else min)(self.w/w,self.h/h)*1.1
-  for name in wheels.NAMES:
+  for name in sorted(wheels.NAMES,key=lambda q:q==wheels.CLOSE):   # 클로즈업은 바퀴를 모두 돌린 다음에 키웁니다
    if name not in now['names']:continue
+   if name==wheels.CLOSE and i>=wheels.closing(a,b,self.grid,self.fps):continue   # 차가 다 보인 뒤에는 할 일이 없습니다
    t=self.rolling.get((ci,name))
    if t is None:
     try:t=wheels.track(s['file'],s['start'],s['frames'],wheels.place(s,name),self.check,not self.o.get('quick'))
@@ -195,6 +196,7 @@ class Composer:
     if t is None:continue
     self.rolling[ci,name]=t
     if not (t.steered if name==wheels.STEER else t.wheels):self.log(f'클립 {ci+1} · '+('앞바퀴' if name==wheels.STEER else '바퀴')+"를 찾지 못했습니다. 비트 상자의 '바퀴 위치'에서 직접 정할 수 있습니다.")
+   if name==wheels.CLOSE:f=self.close_up(ci,i,f,k,t,effects.power(now,name),ratio);continue
    # 구간으로 넣은 효과는 구간의 시작부터 움직이고, 구간이 끝나기 전에 원래 모습으로 돌아옵니다.
    r=next((r for r in reversed(cfg.get('ranges',())) if r['name']==name and r['a']<=i-a<effects.end(r,size)),None)
    u,v=(a+r['a'],a+effects.end(r,size)) if r else (a,b);p=(effects.power if name==wheels.STEER else effects.strong)(now,name)   # 앞바퀴는 실제 차가 꺾이는 각도까지만
@@ -203,6 +205,18 @@ class Composer:
     return wheels.swing(name,cfg,p,self.grid,j,u,v,self.fps)*(min(1,(v-j)/(.2*self.fps)) if v<b else 1)
    f=wheels.draw(f,t,name,k,angle(i),angle(i-1),ratio)
   return f
+ def close_up(self,ci,i,f,k,t,power,ratio):
+  """'휠 클로즈업' (wheels.py). 클립 첫머리에 가장 큰 휠을 화면 가득 보여 주다가 차로 빠집니다."""
+  a,b=self.cuts[ci:ci+2];s=self.tl['shots'][ci];end=wheels.closing(a,b,self.grid,self.fps);h,w=f.shape[:2];key=ci,'close'
+  if key not in self.rolling:
+   last=s['start']+min(s['frames']-1,int(s['frames']*effects.ramp(self.configs[ci],(end-a)/(b-a))) if effects.warped(self.configs[ci]) else int(s['frames']*(end-a)/(b-a)))
+   q=self.rolling[key]=wheels.chosen(t,s['start'],last)
+   if q is None and t.wheels:self.log(f'클립 {ci+1} · 클로즈업할 만큼 잘 보이는 휠이 없습니다. 옆에서 찍은 장면에 쓰거나 \'바퀴 위치\'에서 직접 정하세요.')
+  q=self.rolling[key]
+  if q is None or k-t.start not in q.rows:return f
+  u,flip,now,old=wheels.closeup(i,a,end,self.fps,power);c,A,e=q.rows[k-t.start];step=u-wheels.closeup(i+1,a,end,self.fps,power)[0];r=ratio/1.1
+  f=wheels.spin(f,q,q.show(k-t.start),c,A,e,now,old)   # 크게 보이므로 원본 크기에서 돌립니다
+  return wheels.close(f,c,A,e,u,step,flip,power,r,(min(w,self.w/r),min(h,self.h/r)))
  def slide_in(self,g,ci,i):
   """Slices of the next scene, or a page turned over it. Like the other transitions it belongs to the clip before the cut."""
   name=next((k for k in aefx.OUT if k in self.configs[ci]['names']),None)

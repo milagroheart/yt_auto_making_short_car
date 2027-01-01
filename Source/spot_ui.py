@@ -9,7 +9,7 @@ BG='#171e25';FG='#ecf5ff';A='#97f7b3';F='맑은 고딕'
 
 def choose(parent,shot,name,done):
     """Show the first picture of the clip after the transition. done(points) gets the outline from 0 to 1, or None for automatic search."""
-    f=partcut.picture(shot['file'],shot['start']);h,w=f.shape[:2];own=name in wheels.NAMES;part={partcut.WHEEL:'휠',wheels.STEER:'앞바퀴',wheels.SPIN:'바퀴',wheels.ROLL:'바퀴'}.get(name,'후미등')   # own = 다음 장면이 아니라 이 클립의 바퀴
+    f=partcut.picture(shot['file'],shot['start']);h,w=f.shape[:2];own=name in wheels.NAMES;part={partcut.WHEEL:'휠',wheels.STEER:'앞바퀴',wheels.SPIN:'바퀴',wheels.ROLL:'바퀴',wheels.CLOSE:'바퀴'}.get(name,'후미등')   # own = 다음 장면이 아니라 이 클립의 바퀴
     d=tk.Toplevel(parent);d.title(f'{name} · 위치 지정');d.transient(parent);d.configure(bg=BG,padx=16,pady=12)
     r=min(d.winfo_screenwidth()*.6/w,(d.winfo_screenheight()-300)/h);W,H=round(w*r),round(h*r)
     d.pic=tk.PhotoImage(data=cv.imencode('.png',cv.resize(f,(W,H),interpolation=cv.INTER_AREA))[1].tobytes(),master=d)

@@ -1,6 +1,7 @@
 """'바퀴 리듬 회전', '휠 계속 회전', '앞바퀴 조향': 서 있는 차의 바퀴만 움직입니다 (v1.2.5, 계속 회전은 v1.2.6).
 
 바퀴 리듬 회전 = 휠이 시계 방향과 반시계 방향으로 번갈아 돌아갑니다. 앞바퀴 조향 = 핸들을 꺾듯 앞바퀴가 왼쪽과 오른쪽을 번갈아 봅니다.
+휠 클로즈업(2027-01-01) = 클립 첫머리에 휠을 정면으로 크게 보여 주며 좌우로 뒤집고 돌리다가, 그 휠이 달린 차로 빠져나옵니다.
 바퀴는 차량 부품 모델(car_ai.py)로 찾고 클립이 끝날 때까지 따라갑니다. 직접 그린 위치(shot['spot'])가 있으면 그 바퀴만 움직입니다.
 바퀴 하나는 가운데 c와 2x2 행렬 S로 나타냅니다. 원을 비스듬히 본 타원이고, S = A·Aᵀ (A는 반지름 1인 원을 화면으로 옮기는 행렬)입니다.
 """
@@ -12,8 +13,8 @@ import cv2 as cv
 import numpy as np
 import car_ai,plate
 
-SPIN,ROLL,STEER='바퀴 리듬 회전','휠 계속 회전','앞바퀴 조향'
-NAMES=(SPIN,ROLL,STEER)
+SPIN,ROLL,STEER,CLOSE='바퀴 리듬 회전','휠 계속 회전','앞바퀴 조향','휠 클로즈업'
+NAMES=(CLOSE,SPIN,ROLL,STEER)   # 위치 지정 단추는 뒤에 있는 것부터 씁니다
 SPEED=900    # 휠 계속 회전: 세기 100일 때 1초에 도는 각도
 TURN=100     # 세기 100일 때 한쪽으로 도는 각도
 TIRE=1.24     # 휠 반지름에 견준 타이어 반지름
@@ -250,6 +251,55 @@ def steer(img,clear,c,A,e,turn,side,ratio=1.):
     shade=((.8+.45*np.clip(1-np.abs(p[...,1]+.3),0,1))*(1-.28*groove))[...,None]*(dark+3);base=part*(1-old[...,None])+shade*old[...,None];cover=np.maximum(old,wheel);wheel=wheel[...,None];new=base*(1-wheel)+pic*wheel
     if r<1:new=cv.resize(new,(U-a,V-b),interpolation=cv.INTER_LINEAR);cover=cv.resize(cover,(U-a,V-b),interpolation=cv.INTER_LINEAR)
     cover=cover[...,None];img=img.copy();img[b:V,a:U]=np.rint(full*(1-cover)+new*cover).clip(0,255).astype(np.uint8);return img
+
+# ---- 휠 클로즈업: 휠을 정면으로 펴서 크게 보여 주다가 차로 빠집니다 (2027-01-01, 사용자가 보낸 참고 영상의 첫 장면)
+FULL=.53       # 클로즈업에서 타이어 반지름. 보이는 화면의 짧은 변에 견준 값이라 .5를 넘으면 꽉 찹니다
+PULL=.3        # 휠에서 차로 빠지는 시간(초)
+PACE=(.16,.14,.14,.14,.42)   # 클로즈업을 나누는 비율. 홀수 번째는 그대로, 짝수 번째는 좌우로 뒤집힌 휠입니다
+DARK=.88       # 클로즈업의 밝기
+
+def closing(a,b,grid,fps):
+    """클립 a~b에서 클로즈업이 끝나고 차가 다 보이는 프레임. 0.75초 뒤의 첫 박자에 맞추고, 짧은 클립에서는 60%까지만 씁니다."""
+    most=a+.6*(b-a);t=next((g for g in grid if g>=a+.75*fps),None);return round(min(most,t if t is not None and t<=a+1.3*fps else a+.85*fps))
+
+def closeup(i,a,end,fps,power):
+    """프레임 i의 (클로즈업 정도 1~0, 뒤집힘, 휠 각도, 앞 프레임의 휠 각도). 뒤집힘은 1초에 두 번까지만 오갑니다."""
+    pull=min(PULL*fps,.45*(end-a));hold=end-a-pull;marks=np.cumsum((0,)+PACE)*hold
+    if hold<.25*fps:marks=np.array([0,hold])           # 아주 짧은 클립은 뒤집지 않고 돌기만 합니다
+    elif hold<.42*fps:marks=np.array([0,.3,.55,1])*hold  # 짧은 클립은 한 번만 뒤집습니다
+    def turn(j):
+        n=min(len(marks)-2,max(0,int(np.searchsorted(marks,j,side='right'))-1));x=max(0,j-marks[n])/fps
+        return power*(n*.37+.5*(1-math.exp(-x/.09))+.5*x),n   # 바뀔 때마다 확 돌고 천천히 이어집니다
+    last=turn(hold)[0]
+    def angle(j):return turn(j)[0] if j<=hold else last+(360-last)*(1-(1-min(1,(j-hold)/max(1,pull)))**1.6)   # 빠지는 동안 한 바퀴를 채워 원래 모습에서 멈춥니다
+    j=i-a;now,n=angle(j),turn(min(j,hold-.01))[1];old,m=angle(j-1),turn(min(j-1,hold-.01))[1];return 1-np.clip((j-hold)/max(1,pull),0,1),n%2==1,now,old if m==n and j>=1 else now-.25*power
+
+def ease(u):
+    """클로즈업 정도를 부드럽게. 빠르게 빠져나와 천천히 멈춥니다."""
+    return u**2.6
+
+def close(img,c,A,e,u,step,flip,power,ratio,seen):
+    """휠 (c, A, e)이 화면 가운데에 정면으로 오도록 키웁니다. u = 1이면 꽉 찬 휠, 0이면 원래 화면. step = 한 프레임에 줄어드는 u.
+    seen = 완성 화면에 보이는 원본의 크기 (가로, 세로). 크기가 같은 그림을 돌려줍니다."""
+    if u<=0:return img
+    h,w=img.shape[:2];r=min(1.,ratio);W,H=max(2,round(w*r)),max(2,round(h*r));mid=np.float32([w/2,h/2]);size=FULL*min(seen)/TIRE   # size = 휠 반지름이 될 길이
+    grid=np.dstack(np.meshgrid((np.arange(W,dtype=np.float32)+.5)*w/W,(np.arange(H,dtype=np.float32)+.5)*h/H));L=A/size;s1=math.sqrt(max(1e-6,np.linalg.det(L)));total=0
+    # 빠지는 동안에는 조금씩 다른 순간을 겹쳐 둥글게 번지게 합니다.
+    times=np.clip(u+step*np.linspace(0,1,11),0,1) if u<1 else (1.,)
+    for v in times:
+        v=ease(float(v));B=s1**v*((1-v)*np.eye(2)+v*L/s1);q=v*mid+(1-v)*c;t=math.radians(.45*power*4*v*(1-v));B=B@np.array([[math.cos(t),-math.sin(t)],[math.sin(t),math.cos(t)]])
+        d=grid-q.astype(np.float32)
+        if flip:d=d*np.float32([-1,1])
+        far=np.sqrt((d*d).sum(-1))/size;at=d@B.T.astype(np.float32)+c.astype(np.float32)+(v*np.maximum(0,1-far))[...,None]*e.astype(np.float32)
+        pic=cv.remap(img,(at-.5).astype(np.float32),None,cv.INTER_CUBIC if s1<.7 and u>=1 else cv.INTER_LINEAR,borderMode=cv.BORDER_REPLICATE).astype(np.float32)
+        # 휠 바깥은 어둡게 덮어 휠만 떠오르게 하고, 빠지면서 한 번만 밝아집니다.
+        light=1-v+v*DARK*np.clip((1.38-far)/.3,.06,1);total=total+pic*light[...,None]
+    out=np.rint(total/len(times)).clip(0,255).astype(np.uint8);return out if (W,H)==(w,h) else cv.resize(out,(w,h),interpolation=cv.INTER_LINEAR)
+
+def chosen(tr,start,stop):
+    """클로즈업할 바퀴: 원본 프레임 start~stop 동안 계속 보이는 것 가운데 가장 큰 것. 없으면 None."""
+    rows=[(q,*q.rows[start-tr.start]) for q in tr.wheels if start-tr.start in q.rows and stop-tr.start in q.rows];rows=[x for x in rows if x[2][0,0]>=(.35 if x[0].folds or tr.hand else .75)*x[2][1,1]]   # 비스듬한 바퀴는 살 무늬를 맞췄거나 직접 그린 것만. 아니면 펴도 둥글지 않습니다
+    return max(rows,key=lambda x:x[2][1,1]*math.sqrt(x[2][0,0]/x[2][1,1]))[0] if rows else None
 
 # ---- 박자에 맞춘 움직임
 def swing(name,cfg,power,grid,i,a,b,fps):

@@ -24,14 +24,25 @@ class Speaker:
 class SoundLane:
  """Bars below the music. Hidden while there are no sounds."""
  def __init__(self,win,area,cache):
-  self.win=win;self.cache=cache;self.n=None;self.grab=None
+  self.win=win;self.cache=cache;self.grab=None
+  self.n=None;self.many=set()   # n = 마지막에 고른 효과음, many = 함께 고른 효과음 번호 모두
   self.name=tk.Label(area,text='효과음',font=(F,11,'bold'),bg=P,fg='#ff9f6b',anchor='w',padx=8);self.name.grid(row=4,column=0,sticky='nsew')
   c=self.canvas=win.noises=tk.Canvas(area,height=LINE,bg='#1b1613',highlightthickness=0);c.grid(row=4,column=1,sticky='ew')
   c.bind('<ButtonPress-1>',self.press);c.bind('<B1-Motion>',self.motion);c.bind('<ButtonRelease-1>',self.release)
   c.bind('<Button-3>',self.menu);c.bind('<Double-Button-1>',self.listen)
+  for k in ('Control','Shift'):c.bind(f'<{k}-Double-Button-1>',self.press)   # 빠르게 이어서 눌러도 하나씩 고릅니다
   c.bind('<Motion>',lambda e:c.config(cursor={'b':'sb_h_double_arrow','move':'fleur'}.get(self.find(e)[1],'')))
  @property
  def rows(self):return self.win.tl.get('sounds',[])
+ def only(self,n):
+  """효과음 하나만 고릅니다. None이면 선택을 모두 풉니다."""
+  self.n=n;self.many=set() if n is None else {n}
+ def choose(self,rows):
+  """효과음 여러 개를 고르고 다음에 할 일을 알려 줍니다."""
+  self.many=set(rows)
+  if self.n not in self.many:self.n=min(self.many,default=None)
+  self.draw()
+  if self.many:self.win.msg.set(f'효과음 {len(self.many)}개 선택  ·  막대를 오른쪽 클릭하면 음량을 한꺼번에 바꿉니다.')
  def size(self,r):
   """Length in frames. A missing file is shown one second long."""
   try:return max(1,sfx.frames(r,self.win.tl['fps'],self.cache))
@@ -43,14 +54,17 @@ class SoundLane:
   return out
  def draw(self):
   c=self.canvas;w=self.win;rows=self.rows;px=w.px;c.delete('all')
+  # 실행 취소 등으로 없어진 번호는 선택에서 뺍니다
+  self.many={n for n in self.many if n<len(rows)}
+  if self.n not in self.many:self.n=min(self.many,default=None)
   if not rows:c.grid_remove();self.name.grid_remove();return
   c.grid();self.name.grid();lines=self.lines();h=LINE*(max(lines)+1)
   if int(c.cget('height'))!=h:c.config(height=h);w.layout_later()
   c.configure(scrollregion=(0,0,w.total*px,h))
   for k in w.tl['marks']:c.create_line(k*px,0,k*px,h,fill='#2e2620')
   for n,(r,k) in enumerate(zip(rows,lines)):
-   on=n==self.n;a=r['at']*px;b=min(w.total,r['at']+self.size(r))*px;b=max(b,a+6);lost=not r['sound'].startswith('*') and not Path(r['sound']).is_file()
-   c.create_rectangle(a+1,k*LINE+2,b-1,(k+1)*LINE-2,fill='#7a2f2f' if lost else '#8a5230' if on else '#5e3a24',outline=A if on else '#b3764b',width=2 if on else 1)
+   on=n in self.many;a=r['at']*px;b=min(w.total,r['at']+self.size(r))*px;b=max(b,a+6);lost=not r['sound'].startswith('*') and not Path(r['sound']).is_file()
+   c.create_rectangle(a+1,k*LINE+2,b-1,(k+1)*LINE-2,fill='#7a2f2f' if lost else '#8a5230' if on else '#5e3a24',outline=A if n==self.n else '#ffffff' if on else '#b3764b',width=2 if on else 1)
    text=('[누락] ' if lost else '')+sfx.label(r['sound'])+(f"  {r['gain']}%" if r['gain']!=100 else '');room=int((b-a-8)/10)
    if room>1:c.create_text(a+5,k*LINE+LINE/2,anchor='w',text=text if len(text)<=room else text[:room-1]+'…',font=(F,9,'bold'),fill=T)
  def find(self,e):
@@ -63,18 +77,23 @@ class SoundLane:
   """Double-click: hear the sound under the pointer, or add one on an empty place."""
   n,_=self.find(e)
   if n is None:self.win.add_sounds()
-  else:self.n=n;self.draw();self.win.hear_sound(self.rows[n])
+  else:self.only(n);self.draw();self.win.hear_sound(self.rows[n])
  def frame(self,x):
   """Frame at x, pulled to a beat close by."""
   px=self.win.px;k=round(x/px);near=min(self.win.tl['marks'],key=lambda m:abs(m-k));return near if abs(near-k)*px<8 else k
  def press(self,e):
-  w=self.win;w.w.focus_set();n,part=self.find(e);self.n=n
-  if n is None:self.draw();return
+  w=self.win;w.w.focus_set();n,part=self.find(e);c=self.canvas
+  if e.state&1 and n is not None and self.n is not None:   # Shift: 마지막에 고른 것부터 이 효과음까지 시간 순서로 모두
+   a,b=sorted((self.rows[self.n]['at'],self.rows[n]['at']));self.choose({k for k,r in enumerate(self.rows) if a<=r['at']<=b});return
+  if n is None or e.state&4:   # Ctrl+클릭은 하나씩 더하거나 빼고, 빈 곳에서 끌면 상자로 고릅니다
+   self.grab=dict(band=True,ctrl=bool(e.state&4),n=n,x=c.canvasx(e.x),y=e.y,moved=False);return
+  self.only(n)
   w.stop();w.remember();r=self.rows[n];self.grab=dict(part=part,x=self.canvas.canvasx(e.x),at=r['at'],size=self.size(r),moved=False);self.draw()
-  w.msg.set('더블클릭하면 들립니다. 끌면 이동하고, 오른쪽 끝을 끌면 길이가 줄어듭니다. 오른쪽 클릭으로 음량과 삭제를 고릅니다.')
+  w.msg.set('더블클릭하면 들립니다. 끌면 이동하고, 오른쪽 끝을 끌면 길이가 줄어듭니다. 오른쪽 클릭으로 음량과 삭제를, Ctrl+클릭으로 여러 개를 고릅니다.')
  def motion(self,e):
   g=self.grab;w=self.win
   if not g:return
+  if g.get('band'):self.band(e);return
   move=self.canvas.canvasx(e.x)-g['x']
   if abs(move)>3:g['moved']=True
   if not g['moved']:return
@@ -83,22 +102,52 @@ class SoundLane:
   else:
    r['size']=None;whole=self.size(r);size=max(2,self.frame((g['at']+g['size'])*w.px+move)-r['at']);r['size']=size if size<whole else None
   w.msg.set(f"{sfx.label(r['sound'])}  ·  {r['at']/w.tl['fps']:.2f}초부터 {self.size(r)/w.tl['fps']:.2f}초 동안");self.draw()
+ def band(self,e):
+  """끌어서 그린 상자에 닿은 효과음을 모읍니다."""
+  g=self.grab;c=self.canvas;px=self.win.px;x=c.canvasx(e.x)
+  if abs(x-g['x'])>6 or abs(e.y-g['y'])>6:g['moved']=True
+  if not g['moved']:return
+  a,b=sorted((g['x'],x));top,low=sorted((g['y'],e.y));c.delete('band');c.create_rectangle(a,top,b,low,outline=A,dash=(4,3),tags='band')
+  g['hit']={n for n,(r,k) in enumerate(zip(self.rows,self.lines())) if r['at']*px<=b and max(r['at']*px+6,(r['at']+self.size(r))*px)>=a and k*LINE<=low and (k+1)*LINE>=top}
  def release(self,e):
   g=self.grab;self.grab=None
+  if g and g.get('band'):
+   if g['moved']:self.choose(g.get('hit',set())|(self.many if g['ctrl'] else set()))
+   elif not g['ctrl']:self.only(None);self.draw()   # 빈 곳을 그냥 누르면 선택을 풉니다
+   elif g['n'] is not None:
+    n=g['n'];more=n not in self.many
+    if more:self.n=n
+    self.choose(self.many^{n})
+   return
   if g:self.win.forget();self.draw();self.win.warm_soon()
  def menu(self,e):
   n,_=self.find(e)
   if n is None:return
-  self.n=n;self.draw();m=tk.Menu(self.canvas,tearoff=0,bg=B,fg=T,activebackground=A,activeforeground=BG,font=(F,11));gain=self.rows[n]['gain']
-  m.add_command(label='▶ 듣기',command=lambda:self.win.hear_sound(self.rows[n]));m.add_separator()
-  for v in (25,50,75,100,125,150,200):m.add_command(label=f"{'●' if v==gain else '    '} 음량 {v}%",command=lambda v=v:self.win.edit(lambda:self.rows[n].update(gain=v)))
-  m.add_separator();m.add_command(label='복사해서 뒤에 붙이기',command=lambda:self.again(n));m.add_command(label='삭제',command=lambda:self.delete(n));m.tk_popup(e.x_root,e.y_root);self.popup=m
+  if n not in self.many:self.only(n)   # 선택한 막대 위에서 누르면 선택한 것 모두에 적용합니다
+  self.draw();picks=sorted(self.many);many=len(picks)>1;rows=self.rows;gains={rows[k]['gain'] for k in picks}
+  m=tk.Menu(self.canvas,tearoff=0,bg=B,fg=T,activebackground=A,activeforeground=BG,font=(F,11))
+  m.add_command(label='▶ 듣기',command=lambda:self.win.hear_sound(rows[n]));m.add_separator()
+  head=f'선택한 {len(picks)}개 ' if many else ''
+  for v in (25,50,75,100,125,150,200):m.add_command(label=f"{'●' if gains=={v} else '    '} {head}음량 {v}%",command=lambda v=v:self.loud(picks,lambda g:v))
+  m.add_separator()
+  # 서로의 크기 차이를 지키면서 조금씩 바꿉니다
+  for t,v in (('크게',10),('작게',-10)):m.add_command(label=f'     {head}지금보다 10% {t}',command=lambda v=v:self.loud(picks,lambda g:g+v))
+  m.add_separator()
+  if len(rows)>1:m.add_command(label=f'효과음 {len(rows)}개 모두 선택',command=lambda:self.choose(range(len(rows))))
+  if not many:m.add_command(label='복사해서 뒤에 붙이기',command=lambda:self.again(n))
+  m.add_command(label=f'{head}삭제',command=lambda:self.delete(picks));m.tk_popup(e.x_root,e.y_root);self.popup=m
+ def loud(self,picks,change):
+  """고른 효과음의 음량을 한 번에 바꿉니다. Ctrl+Z 한 번으로 모두 되돌립니다."""
+  def fn():
+   for k in picks:r=self.rows[k];r['gain']=max(0,min(200,change(r['gain'])))
+  if self.win.edit(fn) is not False and len(picks)>1:self.win.msg.set(f'효과음 {len(picks)}개의 음량을 바꿨습니다. Ctrl+Z로 되돌릴 수 있습니다.')
  def again(self,n):
   r=self.rows[n];at=r['at']+self.size(r)
   if at<self.win.total:self.win.edit(lambda:self.rows.append(dict(r,at=at)))
- def delete(self,n):
+ def delete(self,picks):
   def fn():
-   self.n=None;del self.rows[n]
+   self.only(None)
+   for k in sorted(picks,reverse=True):del self.rows[k]
    if not self.rows:self.win.tl.pop('sounds')
   self.win.edit(fn);self.win.layout_later()
 
@@ -163,7 +212,7 @@ class Picker(tk.Toplevel):
     if how==ROW:start+=sfx.frames(rows[-1],fps,w.lines.cache)
   room=sfx.MOST-len(tl.get('sounds',[]));rows=rows[:room]
   if not rows:self.info.set(f'효과음은 {sfx.MOST}개까지 넣을 수 있습니다.');return
-  self.close();w.noise.n=len(tl.get('sounds',[]));w.edit(lambda:tl.update(sounds=tl.get('sounds',[])+rows));w.layout_later()
+  self.close();w.noise.only(len(tl.get('sounds',[])));w.edit(lambda:tl.update(sounds=tl.get('sounds',[])+rows));w.layout_later()
   w.msg.set(problem[:110] or f'효과음 {len(rows)}개를 넣었습니다. 끌면 이동하고, 오른쪽 클릭으로 음량과 삭제를 고릅니다.')
   if w.auto.get():w.play((cuts[w.i],min(w.total,cuts[w.i]+4*fps)))
  def close(self):self.speaker.stop();self.destroy();self.win.w.grab_set()
