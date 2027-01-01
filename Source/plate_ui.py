@@ -69,9 +69,9 @@ class PlateBox(tk.Frame):
  def place(self):
   """번호판이 없는 차에 번호판을 놓는 창을 엽니다 (plate_spot_ui.py)."""
   w=self.win;s=w.shot;w.stop()
-  def accept(frame,pts):
+  def accept(frame,pts,shape):
    def fn():
-    plate.put(w.tl,s,frame,pts)
+    plate.put(w.tl,s,frame,pts,shape)
     if pts is not None:
      s.pop('plate_off',None)   # 놓았으면 이 클립에서 보여야 합니다
      if not plate.active(w.tl,s):self.edited(text='BEATCUT')

@@ -2,7 +2,7 @@
 
 The model comes from ankandrew/open-image-models (MIT licence) and is downloaded once into SharedTools/models.
 Settings: tl['plate'] = list of dict(file, text, style, least). file '' = all videos, a row with its own file goes first.
-번호판이 없는 차는 사용자가 놓은 자리를 씁니다: tl['plate_at'] = list of dict(file, frame, pts). frame = 원본 영상의 프레임, pts = 네 모서리(0~1).
+번호판이 없는 차는 사용자가 놓은 자리를 씁니다: tl['plate_at'] = list of dict(file, frame, pts, shape). frame = 원본 영상의 프레임, pts = 네 모서리(0~1), shape = 실제 가로 ÷ 세로(없으면 모양으로 어림).
 shot['plate_off'] = True이면 그 클립에는 넣지 않습니다.
 """
 import math,sys,threading
@@ -25,6 +25,7 @@ LEAST=(4,50)       # smallest plate that gets the text, in % of the visible pict
 LONGEST=16
 HAND=10            # 놓은 장면에서 이 초 안에 있는 같은 영상의 클립까지 따라갑니다
 RATIO=4.7          # 직접 놓는 번호판의 가로 ÷ 세로
+SHORT=2.           # 짧은 번호판(미국식)의 가로 ÷ 세로
 _session=None;_failed=''
 _lock=threading.Lock();_work=threading.Lock();_tracks=OrderedDict()   # finished tracks, so moving a slider does not search again
 
@@ -52,7 +53,8 @@ def clean_hand(rows):
     for r in rows if isinstance(rows,list) else []:
         try:
             q=np.array(r['pts'],np.float32)
-            if isinstance(r['file'],str) and type(r['frame'])==int and r['frame']>=0 and q.shape==(4,2) and np.isfinite(q).all() and np.abs(q).max()<3 and cv.isContourConvex(q):out.append(dict(file=r['file'],frame=r['frame'],pts=q.tolist()))
+            if isinstance(r['file'],str) and type(r['frame'])==int and r['frame']>=0 and q.shape==(4,2) and np.isfinite(q).all() and np.abs(q).max()<3 and cv.isContourConvex(q):
+                out.append(dict(file=r['file'],frame=r['frame'],pts=q.tolist(),**({'shape':float(r['shape'])} if r.get('shape') in (RATIO,SHORT) else {})))
         except (KeyError,TypeError,ValueError):pass
     return out
 
@@ -61,11 +63,11 @@ def placed(tl,s):
     a,b=s['start'],s['start']+s['frames']-1
     return min((r for r in tl.get('plate_at') or [] if r['file']==s['file']),key=lambda r:(max(a-r['frame'],r['frame']-b,0),abs(r['frame']-(a+b)/2)),default=None)
 
-def put(tl,s,frame,pts):
+def put(tl,s,frame,pts,shape=None):
     """자리를 놓습니다. 이 클립 안에 전에 놓은 것은 바뀝니다. pts=None이면 이 클립이 쓰던 자리를 지웁니다."""
     a,b=s['start'],s['start']+s['frames']-1;old=placed(tl,s)
     rows=[r for r in tl.get('plate_at') or [] if not (r['file']==s['file'] and a<=r['frame']<=b) and not (pts is None and r is old)]
-    if pts is not None:rows.append(dict(file=s['file'],frame=int(frame),pts=np.asarray(pts,float).tolist()))
+    if pts is not None:rows.append(dict(file=s['file'],frame=int(frame),pts=np.asarray(pts,np.float32).tolist(),**({'shape':shape} if shape else {})))
     if rows:tl['plate_at']=rows
     else:tl.pop('plate_at',None)
 
@@ -295,12 +297,12 @@ class Hand(Track):
             light=np.mean(lights[max(0,k-low-6):k-low+7],0);self.rows[k-start]=[sum(a*places[j] for a,j in zip(w,near))/size,1.,np.concatenate([light*.95,light*.12,light])]
         self.found=any(self.rows);self.whole=all(self.rows)
         wide=(np.linalg.norm(quad[1]-quad[0])+np.linalg.norm(quad[2]-quad[3]))/max(1,np.linalg.norm(quad[3]-quad[0])+np.linalg.norm(quad[2]-quad[1]))
-        self.shape=hand_shape(wide);self.wide=[np.ptp(r[0][:,0])*W/min(W,H*9/16) if r else 0 for r in self.rows]
+        self.shape=spot.get('shape') or hand_shape(wide);self.wide=[np.ptp(r[0][:,0])*W/min(W,H*9/16) if r else 0 for r in self.rows]
     def at(self,k,least=0):return super().at(k)   # 직접 놓은 번호판은 작아도 나옵니다
 
 def hand_shape(wide):
     """비스듬히 놓으면 글자도 함께 좁아지도록 실제 번호판 비율을 씁니다. 짧게 놓으면 미국식 비율입니다."""
-    return RATIO if wide>2.3 else 2.
+    return RATIO if wide>2.3 else SHORT
 
 def daylight(f):
     """이 장면의 빛을 받은 흰 판의 색(BGR)을 어림합니다."""
