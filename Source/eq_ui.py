@@ -55,7 +55,7 @@ class Equalizer:
  change(eq) stores new settings. back() undoes one step, where there is an undo list.
  live: 부른 창에서 이미 듣던 소리를 끊지 않고 이어받을 때만 줍니다. live(남은 초)는 그 소리의 폴더를,
  부른 창이 그사이 멈췄으면 None을 돌려줍니다. live(None)은 멈추라는 뜻입니다."""
- def __init__(self,parent,app,source,change,back=None,live=None):
+ def __init__(self,parent,app,source,change,back=None,again=None,live=None):
   self.parent=parent;self.app=app;self.source=source;self.change=change;self.eq=equalizer.clean(app.eq)
   self.speaker=Speaker();self.playing=None;self.raw=None;self.job=None;self.live=self.wait=None;self.waiting=self.closing=False   # waiting: 새 소리를 준비하는 중. closing: 창은 닫았고 그 소리만 기다리는 중
   w=self.w=tk.Toplevel(parent);w.title('BeatCut   /   이퀄라이저');w.configure(bg=P,padx=22,pady=16);w.transient(parent);w.resizable(False,False)
@@ -72,6 +72,7 @@ class Equalizer:
   tk.Label(w,textvariable=self.say,font=(F,11),bg=P,fg=M,anchor='w').pack(fill='x',pady=(10,0))
   small(w,'닫기',self.close,size=13).pack(anchor='e',pady=(6,0))
   if back:w.bind('<Control-z>',lambda e:self.undo(back))
+  if again:w.bind('<Control-y>',lambda e:self.undo(again))   # 되돌린 것을 다시 실행
   w.bind('<space>',lambda e:self.toggle());w.bind('<Escape>',lambda e:self.close());w.protocol('WM_DELETE_WINDOW',self.close)
   self.show();w.bind('<Destroy>',lambda e:self.forget() if e.widget is w else None);center(w,parent);w.grab_set();w.focus_set()
   if live:self.join(live)

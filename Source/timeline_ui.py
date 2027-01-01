@@ -6,7 +6,7 @@ from tkinter import ttk,messagebox as mb
 from pathlib import Path
 import cv2 as cv,numpy as np
 from PIL import Image,ImageTk
-import aefx,carjump,carzoom,cube,drive,effects,hyper,negative,orbit,part_ui,partcut,plate,preview_copy,quality,relation,scenes,sfx,soundmeter,spin,spot_ui,timeline,titles,warps,wheels
+import aefx,carjump,carzoom,cube,drive,effects,hyper,negative,orbit,part_ui,partcut,plate,preview_copy,quality,relation,scenes,sfx,soundmeter,spin,spot_ui,steps,timeline,titles,warps,wheels
 from effect_picker import Board,Slider
 from range_ui import RangeBox
 from strip_ui import Strip
@@ -37,9 +37,10 @@ KEPT=('layers','base','titles','sounds','gauge','plate','plate_at','films','mark
 class Timeline:
  def __init__(self,app):
   self.many={0}   # numbers of all selected clips. self.i is the main one, shown in the panel
-  self.app=app;self.i=0;self.undo=[];self.info_cache={};self.thumbs={};self.thumb_pics={}
+  self.app=app;self.i=0;self.undo=[];self.redo=[];self.mark=None;self.info_cache={};self.thumbs={};self.thumb_pics={}
   self.cache=Store();self.copies=preview_copy.Maker(lambda:self.player.event is not None);self.sound=None;self.warm=None;self.warm_job=None;self.warm_sig=None;self.audio=self.levels=None;self.later=None;self.drag=None;self.scale_px=None;self.lane=52;self.refit=self.glow=None;self.closed=self.started=self.filling=False
   self.told='';self.peek=None   # frame of the title shown in the preview instead of the clip
+  self.paused=self.at=None;self.reach=0   # Space로 멈춘 자리(초), 재생 중인 자리(초), 재생이 끝나는 프레임
   self.moving_gauge=None;self.speaker=Speaker();self.asked=None;self.results=queue.Queue();self.wanted=queue.Queue()
   w=self.w=tk.Toplevel(app.r);w.withdraw();w.title('BeatCut   /   타임라인 편집');w.configure(bg=BG,padx=14,pady=10)
   width=min(1480,w.winfo_screenwidth()-60);height=min(960,w.winfo_screenheight()-110)
@@ -63,7 +64,7 @@ class Timeline:
   self.btn(bar,'이 타임라인으로 영상 만들기',self.export,True).pack(side='right')
   self.btn(bar,'닫기',self.close).pack(side='right',padx=6)
   w.bind('<F11>',lambda e:self.toggle_max());w.bind('<Configure>',self.sized)
-  w.bind('<Control-z>',lambda e:self.undo_last());w.bind('<space>',self.toggle)
+  w.bind('<Control-z>',lambda e:self.undo_last());w.bind('<Control-y>',lambda e:self.redo_last());w.bind('<space>',self.toggle)
   w.bind('<Left>',lambda e:self.arrow(e,-1));w.bind('<Right>',lambda e:self.arrow(e,1));w.bind('<Delete>',lambda e:self.writing(e) or self.act('delete'))
   w.bind('<Control-a>',self.pick_all);w.bind('<Escape>',lambda e:self.writing(e) or self.only(self.i))
   w.protocol('WM_DELETE_WINDOW',self.close)
@@ -387,15 +388,16 @@ class Timeline:
   return self.info_cache[path]
  def job(self):return self.app.job()
  def state(self):
-  """Everything this window can change: clips, music, titles, equalizer, and the effects and car parts of each video."""
-  a=self.app;return copy.deepcopy((self.tl['shots'],a.fx,a.fx_rows,a.zones,{k:self.tl[k] for k in KEPT if k in self.tl},a.eq))
+  """Everything this window can change: clips, music, titles, equalizer, and the effects and car parts of each video.
+  마지막 칸은 그때 선택한 클립입니다. 되돌릴 때 그 클립으로 돌아갑니다(steps.py)."""
+  a=self.app;return copy.deepcopy((self.tl['shots'],a.fx,a.fx_rows,a.zones,{k:self.tl[k] for k in KEPT if k in self.tl},a.eq,(self.i,self.many)))
  def restore(self,state):
-  a=self.app;self.tl['shots'],a.fx,a.fx_rows,a.zones,music,eq=copy.deepcopy(state);a.set_eq(eq)
+  a=self.app;self.tl['shots'],a.fx,a.fx_rows,a.zones,music,eq,_=copy.deepcopy(state);a.set_eq(eq)
   for k in KEPT:self.tl.pop(k,None)
   self.tl.update(music)
  def remember(self):self.undo.append(self.state());del self.undo[:-60]
  def forget(self):
-  if self.undo and self.undo[-1]==self.state():self.undo.pop()
+  if self.undo and steps.same(self.undo[-1],self.state()):self.undo.pop()
  def edit(self,fn):
   """Run one change as a single undo step. A failed change leaves the timeline as it was."""
   self.stop();self.remember()
@@ -406,11 +408,27 @@ class Timeline:
   self.select(min(self.i,len(self.tl['shots'])-1));return ok is not False
  def undo_last(self):
   if not self.undo:self.msg.set('되돌릴 작업이 없습니다.');return
-  # Keep the selection only while its numbers still mean the same clips.
-  order=lambda:[(s['file'],s['slots']) for s in self.tl['shots']]
-  old=order();song=self.tl['audio'];self.stop();self.restore(self.undo.pop());i=min(self.i,len(self.tl['shots'])-1)
-  if order()==old:self.select(i)
-  else:self.only(i)
+  now=self.state()
+  if not self.fresh_redo(now):self.redo.clear()   # 되돌린 뒤 새로 편집했으면 그 앞의 다시 실행은 버립니다
+  old=self.undo.pop();picked=old[steps.SEL];self.redo.append((now,picked));self.step(old,now,picked,False)
+ def redo_last(self):
+  """Ctrl+Y: 마지막으로 실행 취소한 편집을 다시 합니다."""
+  now=self.state()
+  if not self.redo or not self.fresh_redo(now):self.redo.clear();self.msg.set('다시 실행할 작업이 없습니다.');return
+  # 그 편집을 할 때의 선택을 함께 남겨서, 다시 Ctrl+Z를 눌러도 같은 클립으로 갑니다.
+  new,picked=self.redo.pop();self.undo.append(now[:steps.SEL]+(picked,));del self.undo[:-60]
+  self.step(new,now,picked,True)
+ def fresh_redo(self,now):
+  """마지막 실행 취소나 다시 실행 뒤로 편집한 것이 없는지. 클릭처럼 바뀐 것이 없으면 다시 실행을 남겨 둡니다."""
+  return self.mark is not None and steps.same(now,self.mark)
+ def step(self,new,old,picked,redo):
+  """실행 취소와 다시 실행의 공통 부분. 내용을 바꾸고, 바뀐 클립을 선택해 화면을 그리로 옮깁니다."""
+  song=self.tl['audio'];self.stop();self.restore(new);to=steps.spot(new,old,picked,redo)
+  if new[0]!=old[0]:self.peek=None   # 제목 대신 바뀐 클립을 보여 줍니다
+  i,self.many=to or (min(self.i,len(self.tl['shots'])-1),self.many)
+  self.select(i);self.mark=self.state()
+  more=f' 외 {len(self.many)-1}개' if len(self.many)>1 else '';where=f'클립 {self.i+1}{more} ' if to else ''
+  self.msg.set(where+('다시 실행  ·  Ctrl+Z로 되돌립니다.' if redo else '실행 취소  ·  Ctrl+Y로 다시 실행합니다.'))
   if self.tl['audio']!=song:self.load_wave();self.draw()   # the length was changed back
  def load_wave(self):
   """Peak levels for the music lane."""
@@ -700,7 +718,13 @@ class Timeline:
   return type(e.widget) in (tk.Entry,tk.Text)   # the title box has several lines
  def toggle(self,e):
   if self.writing(e):return
-  if self.player.event:self.stop()
+  # Space로 멈추면 커서와 화면을 그 자리에 두고, 다시 누르면 그 자리부터 이어서 재생합니다.
+  if self.player.event:
+   at=self.at;self.stop()
+   if at is not None:self.paused=at;self.playhead(at);self.msg.set(f'{at:.1f}초에서 멈춤  ·  Space를 누르면 여기부터 이어서 재생합니다.')
+  elif self.paused is not None:
+   at=self.paused;k=int(at*FPS+1e-6)*self.tl['fps']//FPS;self.play((k,max(k+1,self.reach)))
+   if self.player.event:self.at=at;self.playhead(at)   # 재생을 준비하는 동안에도 커서를 보여 줍니다
   else:self.play('all')
   return 'break'
  def arrow(self,e,d):
@@ -756,7 +780,7 @@ class Timeline:
   if self.player.event:
    self.msg.set('')
    if not self.closed:self.warm_soon()   # 재생을 멈춘 뒤에도 남은 화면을 이어서 미리 그립니다
-  self.player.stop();self.speaker.stop();self.unlight()
+  self.player.stop();self.speaker.stop();self.unlight();self.paused=self.at=None
   for c in (self.lanes,self.music,self.ruler,self.heads,self.noises):c.delete('play')
  def still_soon(self):
   self.unlight()
@@ -872,7 +896,7 @@ class Timeline:
    try:o=self.job()
    except ValueError:return '메인 화면의 길이와 BPM을 확인하세요.'
    tl=copy.deepcopy(self.tl);return lambda:self.mixed(tl),lambda x,eq:finish_audio(dict(o,eq=eq),tl,x),timeline.cuts(tl)[self.i]/tl['fps']
-  Equalizer(self.w,self.app,source,lambda eq:self.edit(lambda:self.app.set_eq(eq)),self.undo_last)
+  Equalizer(self.w,self.app,source,lambda eq:self.edit(lambda:self.app.set_eq(eq)),self.undo_last,self.redo_last)
  def play(self,what='clip'):
   self.stop();self.cool();last=False
   try:
@@ -883,7 +907,7 @@ class Timeline:
     if not last:what=(c[self.i],min(c[self.i+2],c[self.i+1]+round((long[1]+.3)*self.tl['fps'])))
    steps,frame,missing,sound,render,_=self.frames_for(what)
   except ValueError:self.msg.set('메인 화면의 길이와 BPM을 확인하세요.');return
-  if steps:self.player.start(steps,frame,missing,sound,render)
+  if steps:self.reach=steps[-1]*self.tl['fps']//FPS+1;self.player.start(steps,frame,missing,sound,render)
   if last:self.msg.set('마지막 클립 뒤에는 이어질 장면이 없어 '+long[0]+'이 보이지 않습니다. 앞 클립에 켜세요.')
  def cool(self):
   if self.warm:self.warm.set();self.warm=None
@@ -918,11 +942,15 @@ class Timeline:
   if img.shape[1::-1]!=self.view:img=cv.resize(img,self.view,interpolation=cv.INTER_LINEAR)
   if self.pic is None or (self.pic.width(),self.pic.height())!=self.view:self.pic=ImageTk.PhotoImage('RGB',self.view,master=self.w)
   self.pic.paste(Image.fromarray(cv.cvtColor(img,cv.COLOR_BGR2RGB)));self.image.config(image=self.pic,text='')
- def moved(self,t):
-  x=t*self.tl['fps']*self.px;view=self.lanes.winfo_width();left=self.lanes.canvasx(0)
-  if not left<=x<=left+view:self.xview('moveto',max(0,x-view*.1)/(self.total*self.px))
+ def playhead(self,t):
+  """재생 위치를 나타내는 수직선을 모든 줄에 그립니다."""
+  x=t*self.tl['fps']*self.px
   for c,h in ((self.lanes,9999),(self.music,999),(self.heads,999),(self.noises,999),(self.ruler,RULER)):
    c.delete('play');c.create_line(x,0,x,h,fill='#ffffff',width=2,tags='play')
+ def moved(self,t):
+  self.at=t;x=t*self.tl['fps']*self.px;view=self.lanes.winfo_width();left=self.lanes.canvasx(0)
+  if not left<=x<=left+view:self.xview('moveto',max(0,x-view*.1)/(self.total*self.px))
+  self.playhead(t)
   a,b=timeline.cuts(self.tl)[self.i:self.i+2];k=int(t*self.tl['fps'])
   if self.ranged and a<=k<b:self.ranges.mark(k-a)
 
@@ -980,6 +1008,7 @@ class Timeline:
   while t<=tl['duration']:
    x=t*fps*px;self.ruler.create_line(x,18,x,RULER,fill=M);self.ruler.create_text(x+3,10,anchor='w',text=f'{t:g}초',font=(F,9),fill=M);t+=step
   self.lines.draw();self.bars.draw();self.noise.draw()
+  if self.paused is not None:self.playhead(self.paused)   # 확대하거나 다시 그려도 멈춘 커서는 남깁니다
  def thumb(self,s):
   key=(s['file'],s['start']//15)
   if key in self.thumb_pics:return self.thumb_pics[key]
@@ -1028,7 +1057,7 @@ class Timeline:
   a,b=timeline.cuts(self.tl)[self.i:self.i+2];lo,hi=self.lanes.xview();n=self.total
   if a/n<lo or b/n>hi:self.xview('moveto',max(0,a/n-.02))
   rows=self.rows();r=rows.index(self.shot['file']);top,bottom=self.lanes.yview();count=len(rows)
-  if r/count<top-.001 or (r+1)/count>bottom+.001:self.yview('moveto',max(0,(r-1)/count))
+  if r/count<top-.001 or (r+1)/count>bottom+.001:self.yview('moveto',max(0,(r-(bottom-top>=2/count-.001))/count))   # 한 줄만 보일 때는 그 줄을 맨 위에 둡니다
  def scrolled(self,bar,a,b):
   bar.set(a,b)
   if float(a)<=0 and float(b)>=1:bar.grid_remove()

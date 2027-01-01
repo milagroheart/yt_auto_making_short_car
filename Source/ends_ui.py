@@ -19,7 +19,7 @@ class Ends:
   self.head('자르기');Choice(self.row('위치'),self.cut_front,[(True,'앞에서'),(False,'뒤에서')],size=13).pack(side='left')
   self.seconds(self.row('길이'),self.cut);small(self.row(''),'자르기',self.trim,T,14,True).pack(side='left')
   self.say=tk.StringVar(value='붙인 뒤에는 클립을 눌러 사용할 구간을 고를 수 있습니다. Ctrl+Z로 되돌립니다.');tk.Label(w,textvariable=self.say,font=(F,11),bg=P,fg=M,anchor='w',justify='left',wraplength=560).pack(fill='x',pady=(10,0))
-  small(w,'닫기',self.close,size=13).pack(anchor='e',pady=(8,0));self.fill();w.protocol('WM_DELETE_WINDOW',self.close);w.bind('<Escape>',lambda e:self.close());w.bind('<Control-z>',lambda e:self.back());center(w,win.w);w.grab_set()
+  small(w,'닫기',self.close,size=13).pack(anchor='e',pady=(8,0));self.fill();w.protocol('WM_DELETE_WINDOW',self.close);w.bind('<Escape>',lambda e:self.close());w.bind('<Control-z>',lambda e:self.back());w.bind('<Control-y>',lambda e:self.again());center(w,win.w);w.grab_set()
  def head(self,text):tk.Label(self.w,text=text,font=(F,14,'bold'),bg=P,fg=T,anchor='w').pack(fill='x',pady=(12,2))
  def row(self,name):
   row=tk.Frame(self.w,bg=P);row.pack(fill='x',pady=4);tk.Label(row,text=name,font=(F,13),bg=P,fg=M,width=6,anchor='w').pack(side='left');return row
@@ -62,4 +62,5 @@ class Ends:
   else:self.say.set(self.win.msg.get())
   self.fill()
  def back(self):self.win.undo_last();self.fill()
+ def again(self):self.win.redo_last();self.fill()   # Ctrl+Y: 되돌린 것을 다시 실행
  def close(self):self.w.destroy();self.win.w.grab_set();self.win.w.focus_set()
