@@ -4,6 +4,7 @@ import tkinter as tk
 from tkinter import messagebox as mb,ttk
 import chime   # 작업이 끝나면 울리는 알림음
 import autopilot,director,eta,hyper,impact,relation
+from effect_guide import Guide   # 세기마다 나오는 효과를 보여 주는 안내 창
 from engine import read_info
 from intro_ui import Picker   # 인트로의 차와 배경색
 from library_ui import center
@@ -40,6 +41,7 @@ class Auto:
   self.joint=tk.StringVar(value=old.get('joint',relation.AUTO));row=self.row('장면 연결');Choice(row,self.joint,[(k,k) for k in relation.WAYS],size=13).pack(side='left')
   # 효과 세기. 강부터는 큰 비트에 여러 충격 효과를 겹칩니다 (impact.py)
   self.force=tk.StringVar(value=old.get('force',impact.USUAL));row=self.row('효과 세기');Choice(row,self.force,[(k,k) for k in impact.FORCES],size=13).pack(side='left');self.force_hint=self.text(row,'',11,M);self.force_hint.pack(side='left',padx=10)
+  small(row,'효과 안내',lambda:Guide(w),A,12,pady=3).pack(side='right')   # 세기별 효과 표와 만드는 방법 (effect_guide.py)
   def tell(*_):self.force_hint.config(text=impact.HINTS[self.force.get()])
   self.force.trace_add('write',tell);tell()
   # 시간대. '밤처럼'은 낮에 찍은 장면을 밤으로 바꿉니다 (night.py)

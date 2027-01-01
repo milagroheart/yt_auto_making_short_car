@@ -89,7 +89,7 @@
 | AI 자동 완성, 추가 장면 | `autopilot.py`(분위기표 `LOOKS`, 장르 묶음 `FAMILY`), `auto_ui.py`, `director.py`(외부 AI, 장면 순서 `arrange`), `hyper.py`(장면 종류 `KINDS`) |
 | 자동 컷 배치, 영상 출력 | `sequence.py`, `engine.py`(`plan`, `Composer`, `run`, `load_audio`) |
 | 타임라인 자료와 화면 | `timeline.py`(자료 검사 `clean`), `timeline_ui.py`(화면), `timeline_player.py`(재생) |
-| 효과 이름·묶음·계산 | `effects.py`, 고르는 화면 `effect_picker.py`, 구간별 `range_ui.py` |
+| 효과 이름·묶음·계산 | `effects.py`, 고르는 화면 `effect_picker.py`(`Board`가 창 너비에 맞춰 `STACKS`와 줄 수 중 가장 낮은 배치를 고름), 구간별 `range_ui.py` |
 | 창작·전환 효과 | `carzoom.py`(차 확대), `partcut.py`와 `spot_ui.py`(후미등·휠), `reveal.py`(색 전후, 설계도), `drive.py`(배경 질주, 타코미터), `warps.py`(워프), `aefx.py`(After Effects 방식: 거울 타일, 만화경, 빛 훑기, 잔상, 조각 전환, 페이지 넘김) |
 | 차량 부위 점등 | `parts.py`, `part_ui.py`, `pulse.py`, `car_ai.py` |
 | 자동 작곡과 장르 | `music.py`(장르표 `PRESETS`), `cyber.py`, `calm.py`, `vocal.py`(목소리 반복), `tune.py`, `recommend.py` |
@@ -132,6 +132,7 @@
 | AI 자동 완성의 비트 줌(v1.2.21에 포함) | `autopilot.steady`. 메인 화면의 비트 줌(`amount`)이 클립 줌의 최댓값이 되고, 0이면 줌도 0이며 화면이 튀는 효과(`JUMPY`)를 쓰지 않음. 흔들림을 끄면 `SHAKY`를 쓰지 않음. AI가 장르를 바꿔도 두 값은 사용자가 고른 대로 남음(`BeatCut.keep_auto`) |
 | 4K 출력(12월 30일 추가) | 화질 선택의 `2160`. 작은 원본은 `engine.corrected`에서 키우고 선명하게 함(1080 이하 결과는 예전과 같음). AI 사본은 `quality.copy_of(…, side)`로 4K용(`-4k`)을 따로 두고, 가로 영상은 1080용을 같이 씀. 추가 장면은 1080으로 그림(`autopilot.films`). 4K에서 일꾼 수는 `frames.workers(size)`가 메모리에 맞춰 줄임. 리눅스에서 실제 4K 원본으로 5초 영상까지 확인. Windows에서의 시간과 실제 AI 변환은 확인하지 못함 |
 | AI 자동 완성의 효과 세기(12월 31일, 버전은 올리지 않음) | `impact.py`. 약 · 중 · 강(기본) · 울트라강, 창은 `auto_ui.py`의 `force`. 중은 예전과 같음. 강부터 큰 비트(저음이 갑자기 커지는 곳)마다 충격 효과 묶음(`SETS`, 가장 크게 터지는 곳은 `DROP`)을 0.45초 이하의 `ranges`로 겹쳐 넣고, 터지기 직전에 암전 깜빡임을 넣음. 비율 · 간격 · 겹치는 수 · 세기는 `SHARE`, `REST`, `LAYERS`, `POWER`. 저음이 약한 음악은 한 단계 낮춤(`LOW`, 사용자 노래와 참고 영상 약 20곡으로 정함). 비트 줌 0이나 흔들림 끔 설정은 그대로 지킴(`steady`의 `out`). 반전 플래시는 1초 안에 다시 넣지 않음. 새 효과 화면 강타, 암전 깜빡임은 `warps.py`의 `slam`, `blink`. 리눅스에서만 시험함 |
+| AI 자동 완성의 효과 안내(2027-01-01, 버전은 올리지 않음) | `effect_guide.py`. 표의 칸은 `autopilot.LOOKS`와 `impact.py`, `relation.WAYS`에서 읽으므로 그쪽을 고치면 함께 바뀜. 설명은 `DOES`에 손으로 적으므로 새 효과를 AI 자동 완성에 넣으면 한 줄 더할 것. `decorate`의 세기 계산식을 바꾸면 `levels`도, 효과를 바꿔 넣는 규칙을 바꾸면 `found`와 `strikes`도 고칠 것. 리눅스에서만 시험함 |
 | AI 자동 완성의 비트 구간(v1.2.21에 포함) | `autopilot.drums`가 클립마다 드럼과 저음 비트가 있는지 찾음(30~130Hz, 기준 0.48은 사용자 노래 26곡으로 정함). 비트가 없는 클립은 줌 0, 흔들림 0, 튀는 효과와 크게 튀는 전환(`LEAP`) 없음. 장면 연결을 직접 고르면 전환은 그대로 둠. AI 자동 완성에만 적용 |
 | 참고 영상에서 가져온 효과 일곱 가지(2027-01-01, 버전은 올리지 않음) | `negative.py`. 차 배경 반전 · 푸른 네거티브 · 흑백 줌 점프 · 빛 폭발 전환 · 바퀴 차 배경 점등 · 흐림 겹침 전환 · 등장 반복. 차 배경 반전의 단계와 차 마스크는 `engine.Composer.swapped`가 정해 `ctx['swap']`으로 넘기고(마스크는 `motion`에서 줌을 따라감), 마스크는 배경 질주와 `car_mask`를 함께 씀. 번쩍임은 `often`으로 1초에 세 번까지 제한(박자 간격 `ctx['period']`). 흑백 줌 점프는 비트가 없는 프레임에도 당긴 화면을 유지해야 해서 `ALWAYS`. 바퀴 마스크는 `engine.Composer.wheel_mask`(`wheels.boxed`). AI 자동 완성: 전환과 흑백 줌 점프는 `autopilot.LOOKS`와 `relation`의 점수로, 번쩍이는 세 효과는 `impact.spark`가 다른 번쩍임과 `CALM`초 넘게 떨어진 비트에, 등장 반복은 `impact.strike`가 가장 크게 터지기 직전에 넣음. 번쩍이는 효과를 새로 만들면 `impact.flashes`에도 넣을 것. 리눅스에서만 시험했고, 부품 모델이 없어 바퀴 인식은 실제 모델로 시험하지 못함 |
 | 느리게(Slowed) 단추(v1.2.22 이후 추가, 버전은 올리지 않음) | 노래 만들기 창 02의 단추. `local_song.slowed`가 FFmpeg `asetrate`로 속도와 음을 같은 비율로 낮춘 새 파일 `…_Slowed75_LocalAI.mp3`를 만들고, .song.json에 늦춘 `bpm`, `duration`, `slowed`를 남김. 비율은 `SLOW`, 늦춘 뒤 70 BPM 아래와 이미 늦춘 노래는 막음. 리눅스에서만 시험함. 설명서에는 아직 없음 |

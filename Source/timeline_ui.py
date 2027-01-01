@@ -125,7 +125,8 @@ class Timeline:
   free=self.area.winfo_height()-DIVIDER
   if free<100:return
   lowest=self.tracks.winfo_reqheight()-self.lanes.winfo_reqheight()+2*LANE_MIN;share=self.app.tl_view.get('panel')
-  above=share*free+self.strip_height() if share else self.panel.winfo_reqheight()
+  # 끌어 정한 높이가 설정에 필요한 높이보다 크면 빈 곳이 남으므로 필요한 만큼만 씁니다.
+  need=self.panel.winfo_reqheight();above=min(need,share*free+self.strip_height()) if share else need
   above=round(max(min(170,max(60,free-lowest)),min(free-lowest,above)))
   self.panel.place(x=0,y=0,relwidth=1,height=above);self.grip.place(x=0,y=above,relwidth=1,height=DIVIDER)
   if (self.ranged or self.graded or self.titled or self.plating) and self.panel.winfo_reqheight()-above>40:self.msg.set('창이 작아 아래 설정이 가려집니다. F11로 최대화하세요.')
@@ -177,7 +178,7 @@ class Timeline:
   # Turns can be chosen here for the selected clips.
   self.turn_btn=self.btn(row,'회전 ▼',self.turn_menu);self.turn_btn.config(font=(F,11,'bold'),pady=2);self.turn_btn.pack(side='right',padx=4)
   self.about=tk.StringVar();tk.Label(row,textvariable=self.about,font=(F,12,'bold'),bg=P,fg=A).pack(side='left',padx=8)
-  board=self.board=Board(p,self.names,self.powers,self.changed,self.drag_power,self.drop_power);board.pack(fill='x',pady=(3,6));self.build_parts(board.spare)
+  board=self.board=Board(p,self.names,self.powers,self.changed,self.drag_power,self.drop_power,resized=self.layout_later);board.pack(fill='x',pady=(3,6));self.build_parts(board.spare);board.arrange()
   self.gauge_btn=tk.Button(board.boxes['비트'],text='위치',command=self.gauge_menu,font=(F,10),bg=B,fg=T,relief='flat',padx=8,pady=0)   # shown while the gauge is on
   # Shown only while a tail light or wheel transition is on.
   self.wheel_btn=tk.Button(board.boxes['비트'],text='바퀴 위치',command=self.place_wheel,font=(F,10),bg=B,fg=T,relief='flat',padx=8,pady=0)   # 바퀴 효과를 켰을 때만 보입니다
@@ -326,7 +327,7 @@ class Timeline:
    if not moved and self.undo:self.restore(self.undo.pop())
    else:self.forget();self.select(self.i);return
   if getattr(self,'held',None):self.held=None;self.forget();self.select(self.i)
- def layout_later(self):self.w.after_idle(lambda:self.closed or self.layout())
+ def layout_later(self):self.w.after_idle(lambda:self.closed or (self.w.update_idletasks(),self.layout()))   # 높이 계산이 끝난 뒤에 나눕니다
  def build_parts(self,box):
   """Car lights. They belong to the source video, so every clip cut from it shares them."""
   color=box.cget('highlightbackground');small=(F,10)
@@ -612,10 +613,10 @@ class Timeline:
   """이 클립 전체나 구간에 켜 둔 바퀴 효과."""
   shot=shot or self.shot;on=timeline.config(self.job(),shot)['names'];return [k for k in wheels.NAMES if k in on or any(r['name']==k for r in shot.get('ranges',[]))]
  def show_wheel(self):
-  """비트 상자 오른쪽 아래의 바퀴 위치 단추."""
+  """비트 상자 오른쪽 위의 바퀴 위치 단추. 타코미터의 위치 단추가 있으면 그 왼쪽에 둡니다."""
   names=self.wheel_names()
   if not names:self.wheel_btn.place_forget();return
-  self.wheel_btn.config(text='바퀴 위치 ●' if any(k in self.shot.get('spot',{}) for k in names) else '바퀴 위치');self.wheel_btn.place(relx=1,rely=1,anchor='se')
+  self.wheel_btn.config(text='바퀴 위치 ●' if any(k in self.shot.get('spot',{}) for k in names) else '바퀴 위치');self.wheel_btn.place(relx=1,x=-self.gauge_btn.winfo_reqwidth()-4 if self.gauged() else 0,y=0,anchor='ne')
  def place_wheel(self):
   """움직일 바퀴를 직접 그립니다. 조향을 켰으면 앞바퀴를, 아니면 돌릴 바퀴를 정합니다."""
   shot=self.shot;name=next((k for k in reversed(wheels.NAMES) if k in self.wheel_names()),None)
