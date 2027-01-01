@@ -170,8 +170,10 @@ class UI:
   music_file=self.ent(self.file_row,'music');music_file.config(font=('맑은 고딕',13));music_file.pack(side='left',fill='x',expand=True,ipady=7)
   # 내 음악을 어디부터 쓸지. 들으면서 고르고, 미리보기 · 편집 · 완성 영상이 모두 이 위치부터 씁니다 (music.begin)
   self.begin_row=tk.Frame(self.slot,bg=P);self.begin_text=tk.StringVar()
-  tk.Label(self.begin_row,textvariable=self.begin_text,font=('맑은 고딕',14),width=17,anchor='w',bg=P,fg=T).pack(side='left')
+  tk.Label(self.begin_row,textvariable=self.begin_text,font=('맑은 고딕',14),width=14,anchor='w',bg=P,fg=T).pack(side='left')
   for text,fn,color in (('여기부터 쓰기',self.begin_here,A),('−0.5초',lambda:self.set_begin(self.begin()-.5,True),T),('+0.5초',lambda:self.set_begin(self.begin()+.5,True),T),('처음부터',lambda:self.set_begin(0,True),T)):small(self.begin_row,text,fn,color,12,pady=3).pack(side='left',padx=(0,6))
+  # 노래 지연과 헷갈리지 않게 오른쪽에 넣은 설명. 시작은 노래의 앞부분을 잘라 내고, 지연은 노래가 나오는 때를 늦춥니다
+  self.hint(self.begin_row,'노래의 어느 부분을\n쓸지 (앞은 잘림)')
   self.var['music'].trace_add('write',lambda *_:self.var['begin'].set('0'));self.var['begin'].trace_add('write',lambda *_:self.show_begin())
   # ElevenLabs can repeat a short voice even when no lyrics are written.
   self.chop=tk.StringVar(value=self.vocals['chop']);self.chop_row=tk.Frame(self.slot,bg=P)
@@ -217,7 +219,8 @@ class UI:
    # 노래 지연: 영상이 먼저 나오고 노래가 뒤에 들어옵니다 (music.later). 모든 음악 종류에 씁니다
    box=tk.Frame(p,bg=P);Choice(box,self.var['resolution'],[('720','720'),('1080','1080'),('2160','4K')]).pack(side='left')   # 4K = 짧은 변 2160
    self.txt(box,'노래 지연',14,M).pack(side='left',padx=(28,8));pick=ttk.Combobox(box,textvariable=self.var['wait'],values=list(WAITS),state='readonly',width=6,font=('맑은 고딕',14));pick.pack(side='left')
-   pick.bind('<<ComboboxSelected>>',lambda e:self.show_wait());return box
+   pick.bind('<<ComboboxSelected>>',lambda e:self.show_wait())
+   self.hint(box,'영상이 먼저 나오고\n노래는 이만큼 늦게 시작');return box   # 시작 설정과의 차이를 알려 주는 설명
   line('화질',quality_and_wait)
   self.detail=Fold(form,'세부 설정','BPM · fps · 화면 맞춤 · 화질 보정 · 비트 줌 · 흔들림 등',lambda:(self.tune_fold.set(False),self.show_tune()));self.detail.after=self.show_tune
   self.tune_fold.before=lambda:self.detail.set(False)
@@ -248,6 +251,9 @@ class UI:
  def txt(self,p,t,size=10,color=T,weight='normal'):
     size = max(size, 15)
     return tk.Label(p,text=t,bg=p['bg'],fg=color,font=('맑은 고딕',size,weight),anchor='w')
+ def hint(self,p,t):
+  """설정 칸 오른쪽에 붙이는 두 줄짜리 작은 설명."""
+  tk.Label(p,text=t,font=('맑은 고딕',10),bg=P,fg=M,justify='left',anchor='w',pady=0).pack(side='left',padx=(8,0))
  def btn(self,p,t,f,bright=False):
   return tk.Button(p,text=t,command=f,bg=A if bright else B,fg=BG if bright else T,activebackground='#c6fac4',activeforeground=BG,relief='flat',bd=0,padx=13,pady=6,cursor='hand2')
  def ent(self,p,k):
