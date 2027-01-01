@@ -969,7 +969,7 @@ class UI:
   if any(not Path(f).is_file() for f in o['files']):mb.showerror('영상 누락','원본 파일을 복구하거나 누락된 영상을 제외하세요.',parent=self.r);return
   if not o['step'] and None not in self.pins and self.pins[0]!=self.pins[1]:
    mb.showinfo('장면 고정','첫 장면과 끝 장면이 다르면 컷 간격을 1~8박으로 선택하세요.',parent=self.r);return
-  if kind=='ai':o['wish']=wish;self.launch(kind,o);return   # never uses paid music
+  if kind=='ai':o['plates']={k:copy.deepcopy(self.timeline[k]) for k in ('plate','plate_at') if self.timeline and self.timeline.get(k)};o['wish']=wish;self.launch(kind,o);return   # never uses paid music
   if self.local_first():self.local_song('먼저 노래를 만들고 들어 본 뒤, 영상에 쓰기를 누르세요.');return   # nothing is paid before listening
   if o['mode']==MODES[3]:
    s=o['song']

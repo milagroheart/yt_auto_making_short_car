@@ -815,7 +815,7 @@ class Timeline:
   """What each clip's picture depends on, so unchanged clips are not drawn again."""
   c=timeline.cuts(tl);shared=[self.size,[o[k] for k in ('fit','amount','shake','flash','bpm')],o['watermark'],o.get('quality')]
   sig=[repr((shared,quality.source(s['file'],o.get('quality'),min(self.size)),s['start'],s['frames'],a,b,timeline.config(o,s),timeline.zones(o,s))) for s,a,b in zip(tl['shots'],c,c[1:])]
-  sig=[q+repr((s.get('spot'),plate.active(tl,s),plate.active(tl,s) and plate.placed(tl,s))) for q,s in zip(sig,tl['shots'])]
+  sig=[q+repr((s.get('spot'),plate.active(tl,s),plate.active(tl,s) and plate.anchors(tl,s))) for q,s in zip(sig,tl['shots'])]
   # The gear in the gauge counts the clips.
   sig=[q+(f"gear{n%drive.GEARS}{tl.get('gauge')}" if drive.GAUGE in timeline.config(o,s)['names'] or any(r['name']==drive.GAUGE for r in s.get('ranges',[])) else '') for n,(q,s) in enumerate(zip(sig,tl['shots']))]
   # Whip pans, car zooms and part transitions also change the clip after them, and the last clip has none. All but the whip pan show the next clip too.

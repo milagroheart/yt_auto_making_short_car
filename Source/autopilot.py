@@ -4,11 +4,11 @@ Looks at the videos (movement, light, cars, colour), chooses the free music, the
 sounds and texts, and has extra scenes made with HyperFrames (hyper.py). Everything runs on this PC and costs nothing.
 Every choice ends up on the normal timeline, where it can be changed.
 """
-import colorsys,random
+import colorsys,copy,random
 from pathlib import Path
 import cv2 as cv
 import numpy as np
-import aefx,carzoom,designs,drive,effects,director,frames,hyper,impact,introcar,negative,night,orbit,partcut,relation,scenes,soundplan,spin,timeline,warps
+import aefx,carzoom,designs,drive,effects,director,frames,hyper,impact,introcar,negative,night,orbit,partcut,plate,relation,scenes,soundplan,spin,timeline,warps
 import tune as tuning
 from engine import Composer,dims,fit,music_dir,new_label,plan,read_info
 from mix_voice import soundtrack
@@ -154,7 +154,7 @@ def frame(path,k,most=1400,video=None):
     if f is None:return None
     r=most/max(f.shape[:2]);return cv.resize(f,None,fx=r,fy=r,interpolation=cv.INTER_AREA) if r<1 else f
 
-def best_pictures(tl,info,count):
+def best_pictures(tl,info,count,check=lambda:None):
     """Sharp and well lit moments of the clips in use, from as many videos as possible."""
     rows=[];spots={}
     # 영상마다 앞에서부터 한 번에, 여러 영상을 동시에 읽습니다 (frames.py).
@@ -166,10 +166,11 @@ def best_pictures(tl,info,count):
         f=ready[s['file'],s['start']+s['frames']//2]
         if f is None:continue
         g=cv.cvtColor(cv.resize(f,(180,round(180*f.shape[0]/f.shape[1]))),cv.COLOR_BGR2GRAY)
-        rows.append((min(1,cv.Laplacian(g,cv.CV_32F).var()/900)+seen(s,info)+.6*(1-abs(float(g.mean())-115)/115),s['file'],f))
+        rows.append((min(1,cv.Laplacian(g,cv.CV_32F).var()/900)+seen(s,info)+.6*(1-abs(float(g.mean())-115)/115),s['file'],f,s))
+    def marked(s,f):return f if s.get('plate_off') else plate.stamp(tl,s['file'],s['start']+s['frames']//2,f,check,clip=s)[0]   # 번호판 문구도 사진에 넣습니다
     out=[];used={}
     while rows and len(out)<count:
-        row=max(rows,key=lambda q:q[0]-1.5*used.get(q[1],0));rows=[q for q in rows if q is not row];used[row[1]]=used.get(row[1],0)+1;out.append(row[2])
+        row=max(rows,key=lambda q:q[0]-1.5*used.get(q[1],0));rows=[q for q in rows if q is not row];used[row[1]]=used.get(row[1],0)+1;out.append(marked(row[3],row[2]))
     # A single short clip still gives three different pictures.
     for k in (.15,.5,.85):
         if len(out)<3:
@@ -181,8 +182,9 @@ def view(path,info,most=1400):
     """영상에서 차가 가장 잘 보이는 장면. 아직 분석하지 않은 영상은 가운데 장면 (인트로 차 고르기에 씁니다)."""
     q=info(path);v=scenes.known(path,q);return frame(path,scenes.places(q)[int(np.argmax(v))] if v else q[1]//2,most)
 
-def cut_car(files,info,check,most=2):
-    """The best view of a whole car with everything around it removed, or None. most = 한 영상에서 살펴볼 장면 수."""
+def cut_car(files,info,check,most=2,liked=()):
+    """The best view of a whole car with everything around it removed, or None. most = 한 영상에서 살펴볼 장면 수, liked = 번호판을 직접 놓은 영상(먼저 고름).
+    오려 낸 차, 그 장면, 영상, 프레임 번호, 오린 자리(x, y, 너비, 높이)를 돌려줍니다."""
     spots=sorted(((v,p,k) for p in dict.fromkeys(files) for v,k in zip(scenes.known(p,info(p)) or (),scenes.places(info(p)))),key=lambda q:-q[0])
     best=None;tried={}
     for v,p,k in spots:
@@ -196,8 +198,10 @@ def cut_car(files,info,check,most=2):
         # A car that runs out of the picture would look chopped off.
         cut=sum((x<w*.03,x+bw>w*.97,y<h*.03,y+bh>h*.97));full=m.sum()/max(1,bw*bh)
         if cut>0 or not .3<full or bw*bh<.05*w*h:continue
-        score=v+min(1,bw/900)+full
-        if best is None or score>best[0]:best=score,np.dstack([f,(mask*255).astype(np.uint8)])[y:y+bh,x:x+bw],f
+        # cutout은 화면 끝에 걸린 차의 가장자리를 흐리게 지우므로, 잘린 차도 조금 안쪽에서 끝납니다. 온전한 차가 하나라도 있으면 그쪽을 씁니다.
+        edge=max(w,h)*.022;cut=sum((x<edge,x+bw>w-edge,y<edge,y+bh>h-edge))
+        score=v+min(1,bw/900)+full-cut+.3*(p in liked)
+        if best is None or score>best[0]:best=score,np.dstack([f,(mask*255).astype(np.uint8)])[y:y+bh,x:x+bw],f,p,k,(x,y,bw,bh)
     return best and best[1:]
 
 def accent(pic,usual):
@@ -226,14 +230,19 @@ def near(marks,k):return min(marks,key=lambda m:abs(m-k))
 def gather(o,tl,look,info,check,log):
     """추가 장면에 쓸 사진, 차, 색을 준비합니다. look['car'] = 사용자가 고른 영상, look['back'] = 고른 배경색 (비어 있으면 AI가 정함, introcar.py).
     색을 정한 look, 그림들, 사진 이름, 인트로에만 쓰는 값, 알림 글을 돌려줍니다."""
-    size=dims(o['ratio'],min(1080,o['resolution']));pics=best_pictures(tl,info,6);check()
+    size=dims(o['ratio'],min(1080,o['resolution']));pics=best_pictures(tl,info,6,check);check()
     if not pics:raise ValueError('영상에서 그림을 읽지 못했습니다.')
     note='';pick=look.get('car');scene=None   # 추가 장면은 4K로 출력할 때도 1080으로 그린 뒤 키웁니다 (hyper.picture). 4K로 그리면 시간과 용량이 너무 커집니다
-    log('추가 장면에 쓸 자동차 찾는 중')
+    log('추가 장면에 쓸 자동차 찾는 중');liked={r['file'] for r in tl.get('plate_at') or []} if tl.get('plate') else ()
     if pick:
-        scenes.search(pick,info(pick),check);car=cut_car([pick],info,check,8);scene=car[1] if car else view(pick,info)
+        scenes.search(pick,info(pick),check);car=cut_car([pick],info,check,8,liked);scene=car[1] if car else view(pick,info)   # 통째로 보이는 차가 없을 때의 사진에는 번호판을 넣지 않습니다
         if not car:note='고른 영상에 차가 통째로 보이는 장면이 없어, 오려 낸 차 대신 그 영상의 사진을 인트로에 넣었습니다. '
-    else:car=cut_car(o['files'],info,check)
+    else:car=cut_car(o['files'],info,check,liked=liked)
+    if car:
+        # 오려 낸 차에도 번호판 문구를 넣어 차와 함께 들어오게 합니다.
+        cut,f,p,k,(x,y,bw,bh)=car;f,on=plate.stamp(tl,p,k,f,check,0);car=np.dstack([f[y:y+bh,x:x+bw],cut[:,:,3]]),f
+        if scene is not None:scene=f
+        if not on and plate.active(tl,dict(file=p)):note+=f'인트로의 차({Path(p).name})에는 번호판이 없습니다. 이 영상의 클립에 번호판을 직접 놓고 인트로를 다시 만들면 들어갑니다. '
     look=dict(look,accent=look.get('back') and introcar.bright(look['back']) or accent(car[0] if car else pics[0] if scene is None else scene,look['accent']))
     if look.get('night'):   # 제목과 엔딩에 쓰는 사진도 밤으로
         pics=[night.apply(p,.6) for p in pics]
@@ -320,6 +329,7 @@ def run(o,wish,log=print,progress=lambda p:None,cancel=lambda:False,bought=lambd
     elif wish['music']==AI:o.update(mode=MODES[0],tune=dict(tuning.DEFAULT,song=rng.randint(1,999)))
     elif not o['step']:o['step']=2
     tl,x=plan(o,log,lambda p:None,cancel,ask=ask if wish['music']==OWN else None);progress(12)
+    tl.update(copy.deepcopy(o.get('plates') or {}))   # 전에 넣은 번호판 문구와 자리
     log('음악에 맞춰 컷 고르는 중');pace(tl,files,info,look['soft'],o.get('closing') is not None);turning=relation.WAYS.get(wish.get('joint'))
     def good(file,span):return scenes.starts(scenes.known(file,info(file)),info(file),span)
     held=director.arrange(tl,files,idea.get('moments',()),info,good,timeline.cuts(tl));shape=dims(o['ratio'],o['resolution'])

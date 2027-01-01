@@ -2,7 +2,7 @@
 import tkinter as tk
 from tkinter import ttk
 import cv2 as cv
-import plate,plate_spot_ui
+import plate,plate_spot_ui,timeline
 from effect_picker import Slider
 
 BG='#101317';P='#1b2027';T='#f3f5f7';M='#aab5c1';A='#a6f4a1';B='#2c343e';F='맑은 고딕'
@@ -45,7 +45,7 @@ class PlateBox(tk.Frame):
   r=self.row or plate.DEFAULT;self.filling=True
   # Leave the entry alone while typing, because the cleaned text can differ by a space.
   if not self.typing or self.text.get()[:plate.LONGEST]!=r['text']:self.text.set(r['text'])
-  self.off.set(bool(self.win.shot.get('plate_off')));self.place_btn.config(text='직접 놓기 ●' if plate.placed(self.win.tl,self.win.shot) else '직접 놓기')
+  self.off.set(bool(self.win.shot.get('plate_off')));self.place_btn.config(text='직접 놓기 ●' if plate.anchors(self.win.tl,self.win.shot) else '직접 놓기')
   self.style.set(r['style']);self.least.set(r['least']);self.scope.set(ALL if not r['file'] else OWN if r['text'].strip() else NONE);self.filling=False;self.tell()
  def tell(self):
   """Say what was found in the selected clip."""
@@ -54,9 +54,14 @@ class PlateBox(tk.Frame):
   try:t=plate.find(self.win.tl,s,wait=False)
   except OSError:self.state.set('');return
   if t is None:self.state.set('이 클립에서 번호판 찾는 중...');return
-  if not t.found:self.state.set('놓은 자리를 따라가지 못했습니다' if plate.placed(self.win.tl,s) else "번호판이 없습니다 · '직접 놓기'");return
+  if t.found and self.hidden():self.state.set('이 클립은 추가 장면에 가려집니다');return
+  if not t.found:self.state.set('놓은 자리를 따라가지 못했습니다' if plate.anchors(self.win.tl,s) else "번호판이 없습니다 · '직접 놓기'");return
   if t.hand:self.state.set('직접 놓은 번호판이 나옵니다' if t.whole else '일부 장면은 놓침 · 그 장면에 다시 놓기');return
   big=max(t.wide)*100;self.state.set(f"가장 클 때 {big:.0f}%"+(' · 작아서 안 나옵니다' if big<r['least']*.95 else ' · 문구가 나옵니다'))
+ def hidden(self):
+  """클립의 절반 넘게 인트로, 3분할, 엔딩에 가려지는지. 그 화면의 번호판은 추가 장면을 만들 때 들어갑니다 (autopilot.gather)."""
+  a,b=timeline.cuts(self.win.tl)[self.win.i:self.win.i+2]
+  return sum(max(0,min(b,r['a']+r['n'])-max(a,r['a'])) for r in self.win.tl.get('films',[]) if r['on'] and r['kind']!='scan')*2>b-a
  def change(self,**new):self.win.edit(lambda:self.edited(**new))
  def switch(self):
   """고른 클립(여러 개면 모두)에서 번호판 문구를 끄거나 다시 켭니다."""
@@ -69,13 +74,13 @@ class PlateBox(tk.Frame):
  def place(self):
   """번호판이 없는 차에 번호판을 놓는 창을 엽니다 (plate_spot_ui.py)."""
   w=self.win;s=w.shot;w.stop()
-  def accept(frame,pts,shape):
+  def accept(keys,shape):
    def fn():
-    plate.put(w.tl,s,frame,pts,shape)
-    if pts is not None:
+    plate.put(w.tl,s,keys,shape)
+    if keys:
      s.pop('plate_off',None)   # 놓았으면 이 클립에서 보여야 합니다
      if not plate.active(w.tl,s):self.edited(text='BEATCUT')
-   w.edit(fn)
+   if w.edit(fn) and keys and any(r['kind']=='intro' and r['on'] for r in w.tl.get('films',[])):w.msg.set("첫 화면(인트로)의 차에도 넣으려면 '추가 장면 ▼ → 인트로의 차 · 배경색 바꾸기'에서 다시 만들기를 누르세요.")
   try:plate_spot_ui.Place(w.w,w.tl,s,accept)
   except (ValueError,OSError,cv.error) as ex:w.msg.set(str(ex)[:120])
  def set_scope(self):

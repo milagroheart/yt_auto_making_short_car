@@ -58,16 +58,17 @@ def clean_hand(rows):
         except (KeyError,TypeError,ValueError):pass
     return out
 
-def placed(tl,s):
-    """이 클립에서 가장 가까운, 직접 놓은 자리. 없으면 None."""
-    a,b=s['start'],s['start']+s['frames']-1
-    return min((r for r in tl.get('plate_at') or [] if r['file']==s['file']),key=lambda r:(max(a-r['frame'],r['frame']-b,0),abs(r['frame']-(a+b)/2)),default=None)
+def anchors(tl,s):
+    """이 클립에 쓸, 직접 놓은 자리들. 클립 안에 놓은 것 모두, 없으면 같은 영상에서 가장 가까운 것 하나."""
+    a,b=s['start'],s['start']+s['frames']-1;rows=[r for r in tl.get('plate_at') or [] if r['file']==s['file']]
+    inside=sorted((r for r in rows if a<=r['frame']<=b),key=lambda r:r['frame'])
+    return inside or sorted(rows,key=lambda r:max(a-r['frame'],r['frame']-b))[:1]
 
-def put(tl,s,frame,pts,shape=None):
-    """자리를 놓습니다. 이 클립 안에 전에 놓은 것은 바뀝니다. pts=None이면 이 클립이 쓰던 자리를 지웁니다."""
-    a,b=s['start'],s['start']+s['frames']-1;old=placed(tl,s)
-    rows=[r for r in tl.get('plate_at') or [] if not (r['file']==s['file'] and a<=r['frame']<=b) and not (pts is None and r is old)]
-    if pts is not None:rows.append(dict(file=s['file'],frame=int(frame),pts=np.asarray(pts,np.float32).tolist(),**({'shape':shape} if shape else {})))
+def put(tl,s,keys,shape=None):
+    """이 클립에 놓은 자리를 keys(프레임 번호 -> 네 모서리)로 바꿉니다. 비어 있으면 이 클립이 쓰던 자리를 지웁니다."""
+    gone=anchors(tl,s);a,b=s['start'],s['start']+s['frames']-1
+    rows=[r for r in tl.get('plate_at') or [] if not (r['file']==s['file'] and a<=r['frame']<=b) and not (not keys and any(r is q for q in gone))]
+    rows+=[dict(file=s['file'],frame=int(k),pts=np.asarray(q,np.float32).tolist(),**({'shape':shape} if shape else {})) for k,q in sorted(keys.items())]
     if rows:tl['plate_at']=rows
     else:tl.pop('plate_at',None)
 
@@ -259,45 +260,69 @@ def shift(prev,cur,poly):
     if m is None or good.sum()<max(5,use.sum()*.45) or not .8<np.linalg.norm(m[0,:2])<1.25:return None
     return np.vstack([m,[0,0,1]])
 
+_reels=OrderedDict()   # 방금 읽은 구간의 작은 흑백 장면. 직접 놓기 창에서 고칠 때마다 영상을 다시 읽지 않게 합니다
+def reel(path,low,high,check=lambda:None):
+    """low~high 프레임의 작은 흑백 장면, 장면의 빛, 원본 크기."""
+    key=str(path),Path(path).stat().st_mtime_ns,low,high;old=_reels.get(key)
+    if old:return old
+    cap=cv.VideoCapture(str(path));grays=[];lights=[];W=H=0
+    try:
+        cap.set(cv.CAP_PROP_POS_FRAMES,low);most=960 if high-low<300 else 640
+        for _ in range(low,high+1):
+            check();ok,f=cap.read()
+            if not ok:break
+            H,W=f.shape[:2];r=min(1,most/max(W,H));f=cv.resize(f,(round(W*r),round(H*r)),interpolation=cv.INTER_AREA) if r<1 else f
+            grays.append(cv.cvtColor(f,cv.COLOR_BGR2GRAY));lights.append(daylight(f))
+    finally:cap.release()
+    _reels[key]=out=(grays,lights,W,H)
+    while len(_reels)>2:_reels.popitem(last=False)
+    return out
+
 class Hand(Track):
-    """직접 놓은 자리를 따라갑니다. 번호판 모델을 쓰지 않고, 놓은 장면에서 앞뒤로 차의 무늬를 따라 움직입니다."""
-    def __init__(self,path,start,end,spot,check=lambda:None):
-        self.start=start;self.rows=[None]*(end-start+1);self.found=False;self.hand=True;home=spot['frame'];low,high=min(start,home),max(end,home)
-        cap=cv.VideoCapture(str(path));grays=[];lights=[]
-        try:
-            if max(start-home,home-end)>HAND*(cap.get(cv.CAP_PROP_FPS) or 30):return
-            cap.set(cv.CAP_PROP_POS_FRAMES,low);most=960 if high-low<300 else 640
-            for _ in range(low,high+1):
-                check();ok,f=cap.read()
-                if not ok:break
-                H,W=f.shape[:2];r=min(1,most/max(W,H));f=cv.resize(f,(round(W*r),round(H*r)),interpolation=cv.INTER_AREA) if r<1 else f
-                grays.append(cv.cvtColor(f,cv.COLOR_BGR2GRAY));lights.append(daylight(f))
-        finally:cap.release()
-        if not home-low<len(grays):return
-        size=np.float32(grays[0].shape[::-1]);self.size=np.float32([W,H]);quad=np.float32(spot['pts'])*size;moves={home:np.eye(3)}
-        for way in (1,-1):
-            # 바로 앞 장면에서 어림한 뒤 기준 장면과 다시 맞춰서, 오래 따라가도 조금씩 밀리지 않게 합니다.
-            key=home;k=home+way;stop=end if way>0 else start
-            while 0<=k-low<len(grays) and (k-stop)*way<=0:
-                check();last=moves[k-way];step=fit(grays[k-way-low],grays[k-low],quad,last,last)
-                if step is None:break
-                new=step if key==k-way else fit(grays[key-low],grays[k-low],quad,moves[key],step,True)
-                if new is None:key=k-way;new=step
-                q=cv.perspectiveTransform(quad[None],new)[0]
-                if not cv.isContourConvex(q.astype(np.float32)) or not .02<cv.contourArea(q.astype(np.float32))/cv.contourArea(quad)<50:break
-                moves[k]=new
-                if not .7<math.sqrt(abs(np.linalg.det(new[:2,:2]@np.linalg.inv(moves[key][:2,:2]))))<1.4:key=k
-                k+=way
+    """직접 놓은 자리를 따라갑니다. 번호판 모델을 쓰지 않고, 놓은 장면에서 앞뒤로 차의 무늬를 따라 움직입니다.
+    여러 장면에 놓았으면(spots) 놓은 장면은 그대로 두고, 그 사이는 양쪽에서 따라온 자리를 섞어 잇습니다."""
+    def __init__(self,path,start,end,spots,check=lambda:None):
+        self.start=start;self.rows=[None]*(end-start+1);self.found=self.whole=False;self.hand=True;self.shape=RATIO
+        cap=cv.VideoCapture(str(path));most=HAND*(cap.get(cv.CAP_PROP_FPS) or 30);cap.release()
+        spots=sorted((s for s in spots if max(start-s['frame'],s['frame']-end)<=most),key=lambda s:s['frame'])
+        if not spots:return
+        low,high=min(start,spots[0]['frame']),max(end,spots[-1]['frame']);grays,lights,W,H=reel(path,low,high,check);spots=[s for s in spots if s['frame']-low<len(grays)]
+        if not spots:return
+        size=np.float32(grays[0].shape[::-1]);self.size=np.float32([W,H]);homes=[s['frame'] for s in spots];quads=[np.float32(s['pts'])*size for s in spots]
+        last=low+len(grays)-1;ahead=[self.follow(grays,low,q,h,1,(homes+[max(end,h)])[n+1],check) for n,(h,q) in enumerate(zip(homes,quads))]
+        back=[self.follow(grays,low,q,h,-1,homes[n-1] if n else min(start,h),check) for n,(h,q) in enumerate(zip(homes,quads))]
+        places={**back[0],**ahead[-1]}
+        for n,(h,g) in enumerate(zip(homes,homes[1:])):
+            f,b=ahead[n],back[n+1];x,y=min(b),max(f)   # 양쪽에서 따라온 자리가 겹치는 구간 x~y에서 서서히 넘어갑니다
+            for k in range(h,g+1):
+                if x<=y:v=np.clip((k-x)/max(1,y-x),0,1);places[k]=f[k] if k<x else b[k] if k>y else f[k]*(1-v)+b[k]*v
+                else:v=(k-y)/(x-y);places[k]=f[k] if k<=y else b[k] if k>=x else f[y]*(1-v)+b[x]*v   # 둘 다 놓친 사이는 곧게 잇습니다
+            places[h],places[g]=quads[n],quads[n+1]
         # 가까운 장면끼리 평균을 내어 떨림을 줄입니다.
-        places={k:cv.perspectiveTransform(quad[None],m)[0] for k,m in moves.items()}
-        for k in range(start,end+1):
+        for k in range(start,min(end,last)+1):
             if k not in places:continue
             reach=min(3,k-min(places),max(places)-k);near=range(k-reach,k+reach+1)   # 양쪽을 똑같이 써야 움직이는 차보다 늦지 않습니다
             w=np.array([math.exp(-((j-k)/1.6)**2) for j in near]);w/=w.sum()
             light=np.mean(lights[max(0,k-low-6):k-low+7],0);self.rows[k-start]=[sum(a*places[j] for a,j in zip(w,near))/size,1.,np.concatenate([light*.95,light*.12,light])]
-        self.found=any(self.rows);self.whole=all(self.rows)
+        self.found=any(self.rows);self.whole=all(self.rows);quad=quads[0]
         wide=(np.linalg.norm(quad[1]-quad[0])+np.linalg.norm(quad[2]-quad[3]))/max(1,np.linalg.norm(quad[3]-quad[0])+np.linalg.norm(quad[2]-quad[1]))
-        self.shape=spot.get('shape') or hand_shape(wide);self.wide=[np.ptp(r[0][:,0])*W/min(W,H*9/16) if r else 0 for r in self.rows]
+        self.shape=spots[0].get('shape') or hand_shape(wide);self.wide=[np.ptp(r[0][:,0])*W/min(W,H*9/16) if r else 0 for r in self.rows]
+    @staticmethod
+    def follow(grays,low,quad,home,way,stop,check):
+        """home 장면의 네 모서리를 way(1 또는 -1) 쪽으로 stop까지 따라간 자리들. 놓치면 거기서 멈춥니다."""
+        # 바로 앞 장면에서 어림한 뒤 기준 장면과 다시 맞춰서, 오래 따라가도 조금씩 밀리지 않게 합니다.
+        moves={home:np.eye(3)};places={home:np.float64(quad)};key=home;k=home+way
+        while 0<=k-low<len(grays) and (k-stop)*way<=0:
+            check();last=moves[k-way];step=fit(grays[k-way-low],grays[k-low],quad,last,last)
+            if step is None:break
+            new=step if key==k-way else fit(grays[key-low],grays[k-low],quad,moves[key],step,True)
+            if new is None:key=k-way;new=step
+            q=cv.perspectiveTransform(quad[None],new)[0]
+            if not cv.isContourConvex(q.astype(np.float32)) or not .02<cv.contourArea(q.astype(np.float32))/cv.contourArea(quad)<50:break
+            moves[k]=new;places[k]=np.float64(q)
+            if not .7<math.sqrt(abs(np.linalg.det(new[:2,:2]@np.linalg.inv(moves[key][:2,:2]))))<1.4:key=k
+            k+=way
+        return places
     def at(self,k,least=0):return super().at(k)   # 직접 놓은 번호판은 작아도 나옵니다
 
 def hand_shape(wide):
@@ -313,8 +338,9 @@ def fit(a,b,quad,ma,guess,strict=False):
     """장면 a의 번호판 둘레를 장면 b에서 찾습니다. ma, guess = 놓은 장면에서 a와 b로 가는 3x3 행렬. 못 찾으면 None."""
     q=cv.perspectiveTransform(quad[None],ma)[0];c=q.mean(0);u,v=q[1]-q[0]+q[2]-q[3],q[3]-q[0]+q[2]-q[1];u=u/2;v=v/2   # 가로와 세로 방향
     high=max(np.linalg.norm(v),np.linalg.norm(u)*.2,10);v=v/max(1e-6,np.linalg.norm(v))*high
-    area=np.float32([c-u*.95-v*2.2,c+u*.95-v*2.2,c+u*.95+v*1.2,c-u*.95+v*1.2]);mask=np.zeros_like(a);cv.fillPoly(mask,[np.rint(area).astype(np.int32)],255)   # 아래쪽은 도로라서 덜 봅니다
-    p=cv.goodFeaturesToTrack(a,160,.004,3,mask=mask,blockSize=5)
+    # 번호판이 화면에 크게 보이면 번호판 바로 둘레만 봅니다. 보닛에 비친 나무는 차와 다르게 움직여서 모양을 비틉니다.
+    big=np.linalg.norm(u)>.33*min(a.shape);x,top,low=(.52,.5,.6) if big else (.95,2.2,1.2);area=np.float32([c-u*x-v*top,c+u*x-v*top,c+u*x+v*low,c-u*x+v*low]);mask=np.zeros_like(a);cv.fillPoly(mask,[np.rint(area).astype(np.int32)],255)   # 아래쪽은 도로라서 덜 봅니다
+    p=cv.goodFeaturesToTrack(a,400 if big else 160,.002 if big else .004,4 if big else 3,mask=mask,blockSize=5)
     if p is None or len(p)<8:return None
     # b를 예상한 만큼 되돌려 놓고 남은 차이만 잽니다. 크기가 달라져도 맞출 수 있습니다.
     go=guess@np.linalg.inv(ma);h,w=a.shape;back=cv.warpPerspective(b,go,(w,h),flags=cv.INTER_LINEAR|cv.WARP_INVERSE_MAP)
@@ -322,20 +348,34 @@ def fit(a,b,quad,ma,guess,strict=False):
     use=(ok.ravel()>0)&(ok2.ravel()>0)&(np.abs(e-p).reshape(-1,2).max(1)<.8)&(err.ravel()<30)
     if use.sum()<max(8,len(p)*.3*strict):return None
     p,d=p[use],d[use];full=strict and use.sum()>=25 and np.linalg.norm(u)>60
+    if big and strict and use.sum()>=60:
+        # 가까이 찍은 번호판은 원근까지 맞춥니다.
+        m,good=cv.findHomography(p,d,cv.RANSAC,1.5)
+        if m is not None and good.sum()>=max(40,use.sum()*.5) and np.abs(m[2,:2]).max()*max(a.shape)<.35 and .75<math.sqrt(abs(np.linalg.det(m[:2,:2])))<1.33:return go@m@ma
     m,good=(cv.estimateAffine2D if full else cv.estimateAffinePartial2D)(p,d,ransacReprojThreshold=1.5)
     if m is None or good.sum()<max(7,use.sum()*(.5 if strict else .4)) or not .75<math.sqrt(abs(np.linalg.det(m[:,:2])))<1.33:return None
     return go@np.vstack([m,[0,0,1]])@ma
 
 def find(tl,s,check=lambda:None,wait=True):
     """클립의 번호판 자리. 직접 놓은 자리가 먼저이고, 거기까지 따라갈 수 없으면 모델로 찾습니다."""
-    spot=placed(tl,s)
-    if spot:
-        t=track(s['file'],s['start'],s['frames'],check,wait,spot)
+    spots=anchors(tl,s)
+    if spots:
+        t=track(s['file'],s['start'],s['frames'],check,wait,spots)
         if t is None or t.found:return t
     return track(s['file'],s['start'],s['frames'],check,wait)
 
+def stamp(tl,file,k,f,check=lambda:None,least=None,clip=None):
+    """추가 장면(인트로, 3분할, 엔딩)에 쓸 사진 f에 번호판 문구를 넣습니다. f = 영상의 k번째 프레임(크기는 달라도 됨).
+    clip = 그 장면이 든 클립. 미리보기에서 이미 따라갔으면 그 결과를 써서 빨리 끝납니다.
+    그림과, 번호판이 들어갔는지를 돌려줍니다. 그 영상의 클립에서 모두 껐으면 넣지 않습니다."""
+    s=dict(file=str(file),start=int(k),frames=1);cfg=active(tl,s);own=[q.get('plate_off') for q in tl['shots'] if q['file']==s['file']]
+    if not cfg or own and all(own):return f,False
+    try:t=clip and find(tl,clip,wait=False) or find(tl,s,check);spot=t.at(s['start'],cfg['least'] if least is None else least) if t.found else None
+    except (ValueError,OSError):return f,False   # 모델이 없어도 추가 장면은 만듭니다
+    return (draw(f,(*spot[:3],np.zeros(2)),cfg,t.shape,{},t.hand),True) if spot else (f,False)
+
 def track(path,start,frames,check=lambda:None,wait=True,spot=None):
-    """Track of a clip. wait=False only returns a finished one. spot = 직접 놓은 자리."""
+    """Track of a clip. wait=False only returns a finished one. spot = 직접 놓은 자리들."""
     p=Path(path);key=str(p),p.stat().st_mtime_ns,start,frames,repr(spot)
     if key in _tracks:_tracks.move_to_end(key);return _tracks[key]
     if not wait:return None
