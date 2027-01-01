@@ -4,7 +4,8 @@ import numpy as np
 import effects,timeline
 
 BG='#0b0e11';P='#1b2027';T='#f3f5f7';M='#aab5c1';A='#a6f4a1';B='#2c343e';Y='#ffd84a';F='맑은 고딕'
-ICON=78,46;HIGH=100;SIDE=34,14;TOP=12,14   # free space around the graph: left and right, top and bottom
+ICON=78,46;HIGH=128;SIDE=50,24;TOP=12,42   # free space around the graph: left and right, top and bottom. 아래에는 시간 두 줄이 들어갑니다
+STEPS=.1,.2,.5,1,2,5,10,20,30,60   # 시간 눈금 간격(초)
 SHORT=dict(zip(effects.CURVES,('없음','몽타주','영웅','총알','점프 컷','플래시 인','플래시 아웃')))
 ORDER=['일정',effects.CUSTOM,*list(effects.CURVES)[1:]]
 
@@ -81,6 +82,22 @@ class CurveBox(tk.Frame):
   self.draw()
 
  # ---- drawing
+ def spans(self):
+  """화면에 나오는 시간과 그동안 쓰는 원본 시간(초). 원본을 읽을 수 없으면 원본 시간은 None입니다."""
+  w=self.win;s=w.shot;a,b=timeline.cuts(w.tl)[w.i:w.i+2]
+  try:return (b-a)/w.tl['fps'],s['frames']/w.info(s['file'])[0]
+  except ValueError:return (b-a)/w.tl['fps'],None
+ def ruler(self):
+  """시간 눈금. 윗줄은 화면 시간, 아랫줄은 그때까지 지나간 원본 시간이라 빠른 곳일수록 아랫줄 숫자가 크게 늘어납니다."""
+  g=self.graph;shown,source=self.spans();h=max(2,g.winfo_height());left,_=self.at(0,1);right,_=self.at(1,1);low=h-TOP[1];wide=right-left
+  step=next((q for q in STEPS if q*wide/shown>=46),STEPS[-1]);cfg=self.win.settings()
+  rows=[k*step for k in range(int(shown/step)+1) if (shown-k*step)*wide/shown>=46 or k==0]+[shown]   # 끝 시간과 겹치는 눈금은 뺍니다
+  for y,t,c in ((low+14,'화면',M),(low+30,'원본',Y)):g.create_text(left-18,y,anchor='e',text=t,font=(F,9),fill=c)
+  for q in rows:
+   x=left+q/shown*wide;end=q==shown;g.create_line(x,TOP[0],x,low+5,fill='#2b343d')
+   g.create_text(x,low+14,text=f'{q:.2f}초' if end else f'{q:.1f}',font=(F,9),fill=M)
+   # 완성 영상과 같은 계산(ramp)을 써서 속도 램프 효과까지 반영합니다.
+   g.create_text(x,low+30,text='-' if source is None else f'{effects.ramp(cfg,q/shown)*source:.2f}'+('초' if end else ''),font=(F,9),fill=Y)
  def at(self,x,v):
   w,h=max(2,self.graph.winfo_width()),max(2,self.graph.winfo_height())
   return SIDE[0]+x*(w-sum(SIDE)),TOP[0]+(1-height(v))*(h-sum(TOP))
@@ -94,6 +111,7 @@ class CurveBox(tk.Frame):
   for v,t in ((10,'10x'),(3.1623,''),(1,'1x'),(.31623,''),(.1,'0.1x')):
    a,y=self.at(0,v);b,_=self.at(1,v);g.create_line(a,y,b,y,fill='#5a6672' if v==1 else '#2b343d',dash=() if v in (10,.1) else (4,3))
    if t:g.create_text(a-6,y,anchor='e',text=t,font=(F,9),fill=M)
+  self.ruler();shown=self.spans()[0]
   k=self.box.curve.get();rows=self.points()
   if k=='일정':line=np.full(1001,self.total)
   else:line=effects.speeds(self.key() if k==effects.CUSTOM else k)*self.gain(k)
@@ -103,8 +121,8 @@ class CurveBox(tk.Frame):
    if on:g.create_line(px,TOP[0],px,g.winfo_height()-TOP[1],fill=A)
    g.create_oval(px-5,py-5,px+5,py+5,fill=A if on else T,outline=BG,width=2)
    if on:
-    # Keep the number inside the graph, and off the point.
-    low=py<TOP[0]+18;g.create_text(min(g.winfo_width()-34,max(SIDE[0]+20,px+(26 if n==0 else 0))),py+(14 if low else -13),text=f'{v:.2g}x' if v<10 else '10x',font=(F,10,'bold'),fill=A)
+    # Keep the number inside the graph, and off the point. 속도 옆에 그 점의 화면 시간도 씁니다.
+    low=py<TOP[0]+18;g.create_text(min(g.winfo_width()-50,max(SIDE[0]+42,px)),py+(14 if low else -13),text=(f'{v:.2g}x' if v<10 else '10x')+f' · {x*shown:.2f}초',font=(F,10,'bold'),fill=A)
   self.measure()
  def measure(self):
   """Average speed that really plays. A short source cannot be played as fast as asked."""
