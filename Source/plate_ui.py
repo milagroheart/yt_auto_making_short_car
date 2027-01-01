@@ -1,7 +1,8 @@
 """Settings strip for the text on the licence plate."""
 import tkinter as tk
 from tkinter import ttk
-import plate
+import cv2 as cv
+import plate,plate_spot_ui
 from effect_picker import Slider
 
 BG='#101317';P='#1b2027';T='#f3f5f7';M='#aab5c1';A='#a6f4a1';B='#2c343e';F='맑은 고딕'
@@ -17,7 +18,11 @@ class PlateBox(tk.Frame):
   e.bind('<Return>',lambda ev:win.w.focus_set());self.text.trace_add('write',self.typed)
   self.label(row,'색');self.combo(row,self.style,tuple(plate.STYLES),15,lambda:self.change(style=self.style.get()))
   self.combo(row,self.scope,(ALL,OWN,NONE),19,self.set_scope)
-  row=self.line();self.label(row,'이 크기부터 나오기')
+  row=self.line()
+  # 번호판이 없는 차에 직접 놓기, 고른 클립에서만 끄기
+  self.place_btn=win.btn(row,'직접 놓기',self.place);self.place_btn.config(font=(F,11,'bold'),pady=1);self.place_btn.pack(side='left',padx=(0,6))
+  self.off=tk.BooleanVar();win.check(row,'이 클립에서 끄기',self.off,self.switch).pack(side='left',padx=(0,8))
+  self.label(row,'이 크기부터 나오기')
   Slider(row,self.least,self.on,self.drag,win.drop_music,P,low=plate.LEAST[0],high=plate.LEAST[1]).pack(side='left',fill='x',expand=True,padx=3)
   tk.Label(row,textvariable=self.least,font=(F,10),width=3,bg=P,fg=M).pack(side='left');self.label(row,'%')
   tk.Label(row,textvariable=self.state,font=(F,11),bg=P,fg=A,anchor='e',width=34).pack(side='right')
@@ -40,17 +45,39 @@ class PlateBox(tk.Frame):
   r=self.row or plate.DEFAULT;self.filling=True
   # Leave the entry alone while typing, because the cleaned text can differ by a space.
   if not self.typing or self.text.get()[:plate.LONGEST]!=r['text']:self.text.set(r['text'])
+  self.off.set(bool(self.win.shot.get('plate_off')));self.place_btn.config(text='직접 놓기 ●' if plate.placed(self.win.tl,self.win.shot) else '직접 놓기')
   self.style.set(r['style']);self.least.set(r['least']);self.scope.set(ALL if not r['file'] else OWN if r['text'].strip() else NONE);self.filling=False;self.tell()
  def tell(self):
   """Say what was found in the selected clip."""
-  s=self.win.shot;r=plate.active(self.win.tl,s['file'])
-  if not r:self.state.set('');return
-  try:t=plate.track(s['file'],s['start'],s['frames'],wait=False)
+  s=self.win.shot;r=plate.active(self.win.tl,s)
+  if not r:self.state.set('이 클립에서는 껐습니다' if s.get('plate_off') else '');return
+  try:t=plate.find(self.win.tl,s,wait=False)
   except OSError:self.state.set('');return
   if t is None:self.state.set('이 클립에서 번호판 찾는 중...');return
-  if not t.found:self.state.set('이 클립에는 번호판이 없습니다');return
+  if not t.found:self.state.set('놓은 자리를 따라가지 못했습니다' if plate.placed(self.win.tl,s) else "번호판이 없습니다 · '직접 놓기'");return
+  if t.hand:self.state.set('직접 놓은 번호판이 나옵니다' if t.whole else '일부 장면은 놓침 · 그 장면에 다시 놓기');return
   big=max(t.wide)*100;self.state.set(f"가장 클 때 {big:.0f}%"+(' · 작아서 안 나옵니다' if big<r['least']*.95 else ' · 문구가 나옵니다'))
  def change(self,**new):self.win.edit(lambda:self.edited(**new))
+ def switch(self):
+  """고른 클립(여러 개면 모두)에서 번호판 문구를 끄거나 다시 켭니다."""
+  off=self.off.get()
+  def fn():
+   for s in (self.win.shot,*self.win.others()):
+    if off:s['plate_off']=True
+    else:s.pop('plate_off',None)
+  self.win.edit(fn)
+ def place(self):
+  """번호판이 없는 차에 번호판을 놓는 창을 엽니다 (plate_spot_ui.py)."""
+  w=self.win;s=w.shot;w.stop()
+  def accept(frame,pts):
+   def fn():
+    plate.put(w.tl,s,frame,pts)
+    if pts is not None:
+     s.pop('plate_off',None)   # 놓았으면 이 클립에서 보여야 합니다
+     if not plate.active(w.tl,s):self.edited(text='BEATCUT')
+   w.edit(fn)
+  try:plate_spot_ui.Place(w.w,w.tl,s,accept)
+  except (ValueError,OSError,cv.error) as ex:w.msg.set(str(ex)[:120])
  def set_scope(self):
   """One text for all videos, another one for this video, or none here."""
   new=self.scope.get();old=dict(self.row or plate.DEFAULT)

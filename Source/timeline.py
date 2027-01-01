@@ -10,6 +10,7 @@ spot   : optional. Place of the tail light or wheel drawn by hand, see partcut.p
 sounds : optional. Sound effects, see sfx.py
 gauge  : optional. Place and size of the rpm gauge, see drive.py
 plate  : optional. Text on licence plates, see plate.py
+plate_at : 선택. 직접 놓은 번호판 자리 (plate.py). 클립의 plate_off는 그 클립에서만 번호판 문구를 끕니다
 titles : optional. Animated text, see titles.py
 films  : optional. Extra scenes made with HyperFrames, see hyper.py
 """
@@ -68,11 +69,12 @@ def clean(d):
             if ranges:shots[-1]['ranges']=ranges
             spot=partcut.clean(s.get('spot'))
             if spot:shots[-1]['spot']=spot
+            if s.get('plate_off') is True:shots[-1]['plate_off']=True   # 이 클립에서 번호판 끄기
             if type(s.get('speed'))==int and 10<=s['speed']<=1000 and s['speed']!=100:shots[-1]['speed']=s['speed']
         if sum(s['slots'] for s in shots)!=len(marks)-1:return None
         text=titles.clean(d.get('titles'),marks[-1])
         return dict(version=1,fps=fps,duration=duration,loop=bool(d['loop']),closed=bool(d['closed']),mode=str(d['mode']),begin=max(0.,float(d.get('begin') or 0)),wait=max(0.,float(d.get('wait') or 0)),double=d.get('double') is True,
-                    beats=beats,marks=marks,audio=str(d['audio']),shots=shots,**layers.clean(d,marks[-1]),**{k:v for k,v in (('titles',text),('films',hyper.clean(d.get('films'),marks[-1])),('sounds',sfx.clean(d.get('sounds'),marks[-1])),('gauge',drive.clean(d.get('gauge'))),('plate',plate.clean(d.get('plate')))) if v})
+                    beats=beats,marks=marks,audio=str(d['audio']),shots=shots,**layers.clean(d,marks[-1]),**{k:v for k,v in (('titles',text),('films',hyper.clean(d.get('films'),marks[-1])),('sounds',sfx.clean(d.get('sounds'),marks[-1])),('gauge',drive.clean(d.get('gauge'))),('plate',plate.clean(d.get('plate'))),('plate_at',plate.clean_hand(d.get('plate_at')))) if v})
     except (KeyError,TypeError,ValueError,IndexError,AttributeError):return None
 
 def override(cfg):

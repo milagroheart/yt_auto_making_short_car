@@ -1085,7 +1085,7 @@ class UI:
   old=self.timeline['audio'] if self.timeline else ''
   if not fresh:layers.carry(self.timeline,tl);titles.carry(self.timeline,tl);sfx.carry(self.timeline,tl);hyper.carry(self.timeline,tl)
   # 계기판 위치와 번호판 문구는 다시 배치해도 유지
-  for k in ('gauge','plate'):
+  for k in ('gauge','plate','plate_at'):
    if self.timeline and self.timeline.get(k):tl[k]=self.timeline[k]
   used={r['dir'] for t in (tl,self.timeline) if t for r in t.get('films',())};self.timeline=tl
   # 쓰지 않는 추가 장면 폴더 정리 (직전 것까지는 남김)

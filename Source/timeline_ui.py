@@ -32,7 +32,7 @@ RIGHT=880   # smallest width for the settings and tracks
 LANE_MIN,LANE_BIG,LANE_MAX=27,72,100;THUMB=LANE_MAX-14
 HEAD=dict(width=GUTTER,bg=P,highlightthickness=0)
 
-KEPT=('layers','base','titles','sounds','gauge','plate','films','marks','beats','duration','audio')   # what the timeline holds besides the clips
+KEPT=('layers','base','titles','sounds','gauge','plate','plate_at','films','marks','beats','duration','audio')   # what the timeline holds besides the clips
 
 class Timeline:
  def __init__(self,app):
@@ -265,7 +265,7 @@ class Timeline:
   from intro_ui import Remake
   self.stop();return Remake(self)
  def name_plate(self):
-  on=plate.active(self.tl,self.shot['file'])
+  on=plate.active(self.tl,self.shot)
   self.plate_btn.config(text=f"번호판{' ●' if on else ''}  {'▲' if self.plating else '▼'}",bg=A if self.plating else B,fg=BG if self.plating else T)
  # ---- place of the rpm gauge
  def gauged(self):return self.names[drive.GAUGE].get() or any(r['name']==drive.GAUGE for r in self.shot.get('ranges',[]))
@@ -790,12 +790,12 @@ class Timeline:
   if look:spot=min(self.total-1,self.peek)
   # Car lights need tracking or detection, which is too slow for every slider step. They follow in light_up.
   # The licence plate is also looked for in the background. Once it was found, the text is drawn at once.
-  full=dict(o,strict=True);marked=plate.active(self.tl,self.tl['shots'][timeline.at(self.tl,spot)]['file']);lit=cfg['car'] or timeline.zones(o,self.shot);o.update(quick=True,zones=[],fx=dict(o['fx'],car=[]),fx_rows=[c and dict(c,car=[]) for c in o['fx_rows']])
+  full=dict(o,strict=True);marked=plate.active(self.tl,self.tl['shots'][timeline.at(self.tl,spot)]);lit=cfg['car'] or timeline.zones(o,self.shot);o.update(quick=True,zones=[],fx=dict(o['fx'],car=[]),fx_rows=[c and dict(c,car=[]) for c in o['fx_rows']])
   try:
    art=Composer(o,self.tl,*self.view,spot,spot+1);g=next(art.frames([spot]))
   except (ValueError,OSError,cv.error) as ex:self.image.config(image='',text='미리보기를 만들 수 없습니다.');self.msg.set(str(ex)[:120]);return
   if marked:
-   s=self.tl['shots'][timeline.at(self.tl,spot)];marked=plate.track(s['file'],s['start'],s['frames'],wait=False) is None
+   s=self.tl['shots'][timeline.at(self.tl,spot)];marked=plate.find(self.tl,s,wait=False) is None
   # 바퀴도 뒤에서 찾고, 찾은 다음에 그립니다.
   s=self.tl['shots'][timeline.at(self.tl,spot)];names=self.wheel_names(s);marked=marked or bool(names) and not wheels.ready(s,names)
   if look:
@@ -813,7 +813,7 @@ class Timeline:
   """What each clip's picture depends on, so unchanged clips are not drawn again."""
   c=timeline.cuts(tl);shared=[self.size,[o[k] for k in ('fit','amount','shake','flash','bpm')],o['watermark'],o.get('quality')]
   sig=[repr((shared,quality.source(s['file'],o.get('quality'),min(self.size)),s['start'],s['frames'],a,b,timeline.config(o,s),timeline.zones(o,s))) for s,a,b in zip(tl['shots'],c,c[1:])]
-  sig=[q+repr((s.get('spot'),plate.active(tl,s['file']))) for q,s in zip(sig,tl['shots'])]
+  sig=[q+repr((s.get('spot'),plate.active(tl,s),plate.active(tl,s) and plate.placed(tl,s))) for q,s in zip(sig,tl['shots'])]
   # The gear in the gauge counts the clips.
   sig=[q+(f"gear{n%drive.GEARS}{tl.get('gauge')}" if drive.GAUGE in timeline.config(o,s)['names'] or any(r['name']==drive.GAUGE for r in s.get('ranges',[])) else '') for n,(q,s) in enumerate(zip(sig,tl['shots']))]
   # Whip pans, car zooms and part transitions also change the clip after them, and the last clip has none. All but the whip pan show the next clip too.

@@ -2,6 +2,8 @@
 
 The model comes from ankandrew/open-image-models (MIT licence) and is downloaded once into SharedTools/models.
 Settings: tl['plate'] = list of dict(file, text, style, least). file '' = all videos, a row with its own file goes first.
+번호판이 없는 차는 사용자가 놓은 자리를 씁니다: tl['plate_at'] = list of dict(file, frame, pts). frame = 원본 영상의 프레임, pts = 네 모서리(0~1).
+shot['plate_off'] = True이면 그 클립에는 넣지 않습니다.
 """
 import math,sys,threading
 from collections import OrderedDict
@@ -21,6 +23,8 @@ STYLES={'원래 번호판 색':None,'흰색':((238,240,240),(28,24,22)),'노란�
 DEFAULT=dict(file='',text='',style='원래 번호판 색',least=12)
 LEAST=(4,50)       # smallest plate that gets the text, in % of the visible picture width
 LONGEST=16
+HAND=10            # 놓은 장면에서 이 초 안에 있는 같은 영상의 클립까지 따라갑니다
+RATIO=4.7          # 직접 놓는 번호판의 가로 ÷ 세로
 _session=None;_failed=''
 _lock=threading.Lock();_work=threading.Lock();_tracks=OrderedDict()   # finished tracks, so moving a slider does not search again
 
@@ -38,8 +42,32 @@ def chosen(tl,file):
     """Settings for a video. Its own row goes before the row for all videos."""
     rows=tl.get('plate') or [];return next((r for f in (str(file),'') for r in rows if r['file']==f),None)
 
-def active(tl,file):
-    r=chosen(tl,file);return r if r and r['text'].strip() else None
+def active(tl,s):
+    """이 클립에 쓸 설정. 클립에서 껐거나 문구가 비었으면 None."""
+    r=None if s.get('plate_off') else chosen(tl,s['file']);return r if r and r['text'].strip() else None
+
+def clean_hand(rows):
+    """직접 놓은 자리의 안전한 사본."""
+    out=[]
+    for r in rows if isinstance(rows,list) else []:
+        try:
+            q=np.array(r['pts'],np.float32)
+            if isinstance(r['file'],str) and type(r['frame'])==int and r['frame']>=0 and q.shape==(4,2) and np.isfinite(q).all() and np.abs(q).max()<3 and cv.isContourConvex(q):out.append(dict(file=r['file'],frame=r['frame'],pts=q.tolist()))
+        except (KeyError,TypeError,ValueError):pass
+    return out
+
+def placed(tl,s):
+    """이 클립에서 가장 가까운, 직접 놓은 자리. 없으면 None."""
+    a,b=s['start'],s['start']+s['frames']-1
+    return min((r for r in tl.get('plate_at') or [] if r['file']==s['file']),key=lambda r:(max(a-r['frame'],r['frame']-b,0),abs(r['frame']-(a+b)/2)),default=None)
+
+def put(tl,s,frame,pts):
+    """자리를 놓습니다. 이 클립 안에 전에 놓은 것은 바뀝니다. pts=None이면 이 클립이 쓰던 자리를 지웁니다."""
+    a,b=s['start'],s['start']+s['frames']-1;old=placed(tl,s)
+    rows=[r for r in tl.get('plate_at') or [] if not (r['file']==s['file'] and a<=r['frame']<=b) and not (pts is None and r is old)]
+    if pts is not None:rows.append(dict(file=s['file'],frame=int(frame),pts=np.asarray(pts,float).tolist()))
+    if rows:tl['plate_at']=rows
+    else:tl.pop('plate_at',None)
 
 def session(check=lambda:None):
     """The loaded model. Raises ValueError with the reason when it cannot be used."""
@@ -158,6 +186,7 @@ def paint_of(img,q):
 # ---- following it through a clip
 class Track:
     """Place of the main plate in the source frames start to end. at(k) gives corners (0 to 1), strength and colours, or None."""
+    hand=False   # True = 사용자가 직접 놓은 번호판 (Hand)
     def __init__(self,path,start,end,check=lambda:None):
         model=session(check);self.start=start;self.rows=[];cap=cv.VideoCapture(str(path))
         try:
@@ -228,17 +257,92 @@ def shift(prev,cur,poly):
     if m is None or good.sum()<max(5,use.sum()*.45) or not .8<np.linalg.norm(m[0,:2])<1.25:return None
     return np.vstack([m,[0,0,1]])
 
-def track(path,start,frames,check=lambda:None,wait=True):
-    """Track of a clip. wait=False only returns a finished one."""
-    p=Path(path);key=str(p),p.stat().st_mtime_ns,start,frames
+class Hand(Track):
+    """직접 놓은 자리를 따라갑니다. 번호판 모델을 쓰지 않고, 놓은 장면에서 앞뒤로 차의 무늬를 따라 움직입니다."""
+    def __init__(self,path,start,end,spot,check=lambda:None):
+        self.start=start;self.rows=[None]*(end-start+1);self.found=False;self.hand=True;home=spot['frame'];low,high=min(start,home),max(end,home)
+        cap=cv.VideoCapture(str(path));grays=[];lights=[]
+        try:
+            if max(start-home,home-end)>HAND*(cap.get(cv.CAP_PROP_FPS) or 30):return
+            cap.set(cv.CAP_PROP_POS_FRAMES,low);most=960 if high-low<300 else 640
+            for _ in range(low,high+1):
+                check();ok,f=cap.read()
+                if not ok:break
+                H,W=f.shape[:2];r=min(1,most/max(W,H));f=cv.resize(f,(round(W*r),round(H*r)),interpolation=cv.INTER_AREA) if r<1 else f
+                grays.append(cv.cvtColor(f,cv.COLOR_BGR2GRAY));lights.append(daylight(f))
+        finally:cap.release()
+        if not home-low<len(grays):return
+        size=np.float32(grays[0].shape[::-1]);self.size=np.float32([W,H]);quad=np.float32(spot['pts'])*size;moves={home:np.eye(3)}
+        for way in (1,-1):
+            # 바로 앞 장면에서 어림한 뒤 기준 장면과 다시 맞춰서, 오래 따라가도 조금씩 밀리지 않게 합니다.
+            key=home;k=home+way;stop=end if way>0 else start
+            while 0<=k-low<len(grays) and (k-stop)*way<=0:
+                check();last=moves[k-way];step=fit(grays[k-way-low],grays[k-low],quad,last,last)
+                if step is None:break
+                new=step if key==k-way else fit(grays[key-low],grays[k-low],quad,moves[key],step,True)
+                if new is None:key=k-way;new=step
+                q=cv.perspectiveTransform(quad[None],new)[0]
+                if not cv.isContourConvex(q.astype(np.float32)) or not .02<cv.contourArea(q.astype(np.float32))/cv.contourArea(quad)<50:break
+                moves[k]=new
+                if not .7<math.sqrt(abs(np.linalg.det(new[:2,:2]@np.linalg.inv(moves[key][:2,:2]))))<1.4:key=k
+                k+=way
+        # 가까운 장면끼리 평균을 내어 떨림을 줄입니다.
+        places={k:cv.perspectiveTransform(quad[None],m)[0] for k,m in moves.items()}
+        for k in range(start,end+1):
+            if k not in places:continue
+            reach=min(3,k-min(places),max(places)-k);near=range(k-reach,k+reach+1)   # 양쪽을 똑같이 써야 움직이는 차보다 늦지 않습니다
+            w=np.array([math.exp(-((j-k)/1.6)**2) for j in near]);w/=w.sum()
+            light=np.mean(lights[max(0,k-low-6):k-low+7],0);self.rows[k-start]=[sum(a*places[j] for a,j in zip(w,near))/size,1.,np.concatenate([light*.95,light*.12,light])]
+        self.found=any(self.rows);self.whole=all(self.rows)
+        wide=(np.linalg.norm(quad[1]-quad[0])+np.linalg.norm(quad[2]-quad[3]))/max(1,np.linalg.norm(quad[3]-quad[0])+np.linalg.norm(quad[2]-quad[1]))
+        self.shape=hand_shape(wide);self.wide=[np.ptp(r[0][:,0])*W/min(W,H*9/16) if r else 0 for r in self.rows]
+    def at(self,k,least=0):return super().at(k)   # 직접 놓은 번호판은 작아도 나옵니다
+
+def hand_shape(wide):
+    """비스듬히 놓으면 글자도 함께 좁아지도록 실제 번호판 비율을 씁니다. 짧게 놓으면 미국식 비율입니다."""
+    return RATIO if wide>2.3 else 2.
+
+def daylight(f):
+    """이 장면의 빛을 받은 흰 판의 색(BGR)을 어림합니다."""
+    p=f[::8,::8].reshape(-1,3).astype(np.float32);y=p@np.float32([.114,.587,.299]);v=float(np.clip(np.percentile(y,75)*1.9,45,232))
+    return v*(.85+.15*np.clip(p.mean(0)/max(1,y.mean()),.7,1.3))
+
+def fit(a,b,quad,ma,guess,strict=False):
+    """장면 a의 번호판 둘레를 장면 b에서 찾습니다. ma, guess = 놓은 장면에서 a와 b로 가는 3x3 행렬. 못 찾으면 None."""
+    q=cv.perspectiveTransform(quad[None],ma)[0];c=q.mean(0);u,v=q[1]-q[0]+q[2]-q[3],q[3]-q[0]+q[2]-q[1];u=u/2;v=v/2   # 가로와 세로 방향
+    high=max(np.linalg.norm(v),np.linalg.norm(u)*.2,10);v=v/max(1e-6,np.linalg.norm(v))*high
+    area=np.float32([c-u*.95-v*2.2,c+u*.95-v*2.2,c+u*.95+v*1.2,c-u*.95+v*1.2]);mask=np.zeros_like(a);cv.fillPoly(mask,[np.rint(area).astype(np.int32)],255)   # 아래쪽은 도로라서 덜 봅니다
+    p=cv.goodFeaturesToTrack(a,160,.004,3,mask=mask,blockSize=5)
+    if p is None or len(p)<8:return None
+    # b를 예상한 만큼 되돌려 놓고 남은 차이만 잽니다. 크기가 달라져도 맞출 수 있습니다.
+    go=guess@np.linalg.inv(ma);h,w=a.shape;back=cv.warpPerspective(b,go,(w,h),flags=cv.INTER_LINEAR|cv.WARP_INVERSE_MAP)
+    lk=dict(winSize=(21,21),maxLevel=3);d,ok,err=cv.calcOpticalFlowPyrLK(a,back,p,None,**lk);e,ok2,_=cv.calcOpticalFlowPyrLK(back,a,d,None,**lk)
+    use=(ok.ravel()>0)&(ok2.ravel()>0)&(np.abs(e-p).reshape(-1,2).max(1)<.8)&(err.ravel()<30)
+    if use.sum()<max(8,len(p)*.3*strict):return None
+    p,d=p[use],d[use];full=strict and use.sum()>=25 and np.linalg.norm(u)>60
+    m,good=(cv.estimateAffine2D if full else cv.estimateAffinePartial2D)(p,d,ransacReprojThreshold=1.5)
+    if m is None or good.sum()<max(7,use.sum()*(.5 if strict else .4)) or not .75<math.sqrt(abs(np.linalg.det(m[:,:2])))<1.33:return None
+    return go@np.vstack([m,[0,0,1]])@ma
+
+def find(tl,s,check=lambda:None,wait=True):
+    """클립의 번호판 자리. 직접 놓은 자리가 먼저이고, 거기까지 따라갈 수 없으면 모델로 찾습니다."""
+    spot=placed(tl,s)
+    if spot:
+        t=track(s['file'],s['start'],s['frames'],check,wait,spot)
+        if t is None or t.found:return t
+    return track(s['file'],s['start'],s['frames'],check,wait)
+
+def track(path,start,frames,check=lambda:None,wait=True,spot=None):
+    """Track of a clip. wait=False only returns a finished one. spot = 직접 놓은 자리."""
+    p=Path(path);key=str(p),p.stat().st_mtime_ns,start,frames,repr(spot)
     if key in _tracks:_tracks.move_to_end(key);return _tracks[key]
     if not wait:return None
     # The preview and the player may want the same clip at once. One searches, the other waits.
     while not _work.acquire(timeout=.1):check()
     try:
         if key not in _tracks:
-            _tracks[key]=Track(path,start,start+frames-1,check)
-            while len(_tracks)>60:_tracks.popitem(last=False)
+            _tracks[key]=Hand(path,start,start+frames-1,spot,check) if spot else Track(path,start,start+frames-1,check)
+            while len(_tracks)>400:_tracks.popitem(last=False)
         return _tracks[key]
     finally:_work.release()
 
@@ -256,10 +360,10 @@ def texture(text,shape,back,ink):
     a=Image.new('L',pic.size);ImageDraw.Draw(a).rounded_rectangle((0,0,W*s-1,H*s-1),18*s,fill=255)
     return [np.asarray(k.resize((W,H),Image.LANCZOS)) for k in (pic,a)]
 
-def draw(img,place,cfg,shape,cache):
-    """Put the text on the plate in a source frame."""
+def draw(img,place,cfg,shape,cache,hand=False):
+    """Put the text on the plate in a source frame. hand = 가릴 번호판이 없으므로 놓은 크기 그대로 그리고 옅은 그림자를 더합니다."""
     if place is None:return img
-    q,alpha,tone,go=place;H,W=img.shape[:2];q=(q*[W,H]).astype(np.float32);c=q.mean(0);q=c+(q-c)*np.float32([1.05,1.12])   # hides the old edge
+    q,alpha,tone,go=place;H,W=img.shape[:2];q=(q*[W,H]).astype(np.float32);c=q.mean(0);q=q if hand else c+(q-c)*np.float32([1.05,1.12])   # hides the old edge
     back,ink,white=tone[:3],tone[3:6],tone[6:];style=STYLES[cfg['style']]
     if style:
         # A chosen colour gets the light of the scene, so it is not brighter at night.
@@ -272,7 +376,7 @@ def draw(img,place,cfg,shape,cache):
     pic,mask=cache[key];pic=pic[:,:,::-1]
     tall=max(np.linalg.norm(q[3]-q[0]),np.linalg.norm(q[2]-q[1]));r=min(1,tall*1.5/len(pic))
     if r<1:pic,mask=(cv.resize(k,None,fx=r,fy=r,interpolation=cv.INTER_AREA) for k in (pic,mask))
-    move=go*[W,H]*.4;move*=min(1,.3*float(np.ptp(q[:,0]))/max(1e-6,float(np.hypot(*move))));far=float(np.hypot(*move));pad=int(6+far);u,v=np.maximum(0,np.floor(q.min(0)).astype(int)-pad);U,V=np.minimum([W,H],np.ceil(q.max(0)).astype(int)+pad)
+    move=go*[W,H]*.4;move*=min(1,.3*float(np.ptp(q[:,0]))/max(1e-6,float(np.hypot(*move))));far=float(np.hypot(*move));pad=int(6+far+(tall*.5 if hand else 0));u,v=np.maximum(0,np.floor(q.min(0)).astype(int)-pad);U,V=np.minimum([W,H],np.ceil(q.max(0)).astype(int)+pad)
     if U-u<2 or V-v<2:return img
     h,w=mask.shape;m=cv.getPerspectiveTransform(np.float32([[0,0],[w,0],[w,h],[0,h]]),q-np.float32([u,v]));area=(int(U-u),int(V-v))
     pic=cv.warpPerspective(np.ascontiguousarray(pic),m,area,flags=cv.INTER_LINEAR,borderMode=cv.BORDER_REPLICATE);mask=cv.warpPerspective(np.ascontiguousarray(mask),m,area,flags=cv.INTER_LINEAR)
@@ -280,4 +384,8 @@ def draw(img,place,cfg,shape,cache):
         # The text gets the same motion blur as the car.
         n=int(far)|1;line=np.zeros((n,n),np.float32);d=move/far*(n//2);cv.line(line,tuple(int(round(n//2-t)) for t in d),tuple(int(round(n//2+t)) for t in d),1.);line/=line.sum()
         pic,mask=cv.filter2D(pic,-1,line,borderType=cv.BORDER_REPLICATE),cv.filter2D(mask,-1,line)
-    a=(mask.astype(np.float32)*(alpha/255))[:,:,None];out=img.copy();out[v:V,u:U]=np.rint(out[v:V,u:U]*(1-a)+pic*a).astype(np.uint8);return out
+    a=(mask.astype(np.float32)*(alpha/255))[:,:,None];out=img.copy()
+    if hand:
+        # 차체에 붙은 것처럼 보이게 아래쪽에 옅은 그림자를 넣습니다.
+        dark=cv.GaussianBlur(cv.warpAffine(a,np.float32([[1,0,0],[0,1,tall*.07]]),area),(0,0),max(.6,tall*.07));out[v:V,u:U]=np.rint(out[v:V,u:U]*(1-.5*dark[:,:,None])).astype(np.uint8)
+    out[v:V,u:U]=np.rint(out[v:V,u:U]*(1-a)+pic*a).astype(np.uint8);return out

@@ -155,17 +155,17 @@ class Composer:
   c=self.configs[ci];return aefx.ECHO in c['names'] or any(r['name']==aefx.ECHO for r in c.get('ranges',()))
  def plated(self,s,f,k):
   """Source frame k of a clip with the user's text on the licence plate. o['quick'] = only when the plate was found before."""
-  cfg=plate.active(self.tl,s['file'])
+  cfg=plate.active(self.tl,s)
   if not cfg:return f
   name=Path(s['file']).name
   try:
    if s['file'] not in self.told and not self.o.get('quick'):self.told.add(s['file']);self.log(name+' · 번호판 찾는 중')
-   t=plate.track(s['file'],s['start'],s['frames'],self.check,not self.o.get('quick'))
+   t=plate.find(self.tl,s,self.check,not self.o.get('quick'))   # 직접 놓은 자리가 있으면 그 자리를 씁니다
   except ValueError as ex:
    if self.o.get('strict'):raise
    if 'plate' not in self.told:self.told.add('plate');self.log(str(ex)+' 문구 없이 계속합니다.')
    return f
-  return plate.draw(f,t.at(k,cfg['least']),cfg,t.shape,self.plates) if t and t.found else f
+  return plate.draw(f,t.at(k,cfg['least']),cfg,t.shape,self.plates,t.hand) if t and t.found else f
  def wheeled(self,ci,i,f,k,now):
   """원본 프레임 k에서 바퀴를 박자에 맞춰 돌리거나 꺾은 모습 (v1.2.5, wheels.py). 바퀴를 아직 찾지 않았고 o['quick']이면 그대로 둡니다."""
   if not wheels.used(now):return f
@@ -424,7 +424,7 @@ class Composer:
   """완성 영상의 모든 프레임을 순서대로. 가능하면 여러 코어로 나누어 그립니다."""
   parts=self.parts();count=min(reading.workers(self.w*self.h*3),len(parts))
   # 부품 자동 점등과 번호판 문구는 앞에서 그린 화면을 이어받으므로 한 줄로 그립니다.
-  if count<2 or any(t.auto for t in self.tracks.values()) or any(plate.active(self.tl,s['file']) for s in self.tl['shots']):return self.frames(range(self.n))
+  if count<2 or any(t.auto for t in self.tracks.values()) or any(plate.active(self.tl,s) for s in self.tl['shots']):return self.frames(range(self.n))
   return reading.ordered(lambda p:self.twin().frames(range(*p)),parts,count,self.w*self.h*3)
  def frames(self,positions):
   o=self.o;fps=self.fps;n=self.n;grid=self.grid;w=self.w;h=self.h
