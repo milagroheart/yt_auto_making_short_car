@@ -46,6 +46,7 @@
 | 90초가 넘는 영상(v1.2.4) | 리눅스에서 600초 영상을 240p, 24fps로 끝까지 만들었고 720컷 타임라인 편집과 AI 자동 완성(추가 장면 없이)도 확인했습니다. 1080p 60fps로 걸리는 시간, ElevenLabs와 로컬 AI로 만드는 긴 노래, Windows에서의 창 위치는 확인하지 못했습니다. |
 | 번호판 문구(12월 27일 추가) | `plate.py`(찾기, 따라가기, 그리기), `plate_ui.py`(설정 줄), `engine.py`의 `plated`. 설정은 `tl['plate']`입니다. 모델은 공유 폴더의 `models/plate-yolov9t-640.onnx`(MIT)로 처음 쓸 때 받습니다. 리눅스에서 사진으로 만든 시험 영상만 확인했습니다. |
 | 번호판 직접 놓기, 클립마다 끄기(1월 1일, 버전은 올리지 않음) | 번호판이 없는 차용. 창은 `plate_spot_ui.py`, 따라가기는 `plate.Hand`(모델 없이 무늬로, `HAND`초까지). 자리는 영상 기준으로 `tl['plate_at']`(file, frame, pts)에 저장해 다시 배치해도 남고, 클립 끄기는 `shot['plate_off']`. 번호판 자리는 `plate.track` 대신 `plate.find(tl, shot)`로, 설정은 `plate.active(tl, shot)`로 얻을 것. 리눅스에서 270101_GT3 RS의 P2, P12, P14, P15로 확인했고 Windows 화면은 확인하지 못함 |
+| 전체 보기 속도(1월 1일, 버전은 올리지 않음) | 4K 읽기가 느린 것이 원인. `preview_copy.py`(사본 만들기 `make`, 일꾼 `Maker`, `.cache/preview`). `timeline_ui.frames_for`만 `o['draft']`를 넣고 `engine.Composer.source`가 사본을 고름. 정지 화면과 출력은 원본. 바퀴 · 차량 부위 점등은 원본의 픽셀 위치를 쓰므로 원본을 읽음. 미리 그리기(`warm_up`)는 선택한 클립부터 하고 재생을 멈추면 이어서 함. 재생 시작은 `timeline_player.in_time`이 정함(뒤쪽만 덜 그렸으면 바로 시작). 리눅스에서 창까지 확인, Windows는 확인 필요 |
 | 타임라인 클립 여러 개 선택(12월 27일 추가) | `timeline_ui.py`의 `many`, `share`, `band`. `share`가 바꾼 항목만 다른 클립에 옮깁니다. 리눅스 시험만 통과했습니다. |
 | 영상 목록 두 번 클릭 재생 | `clip_player.py`. 리눅스 시험만 통과했습니다. |
 | 비트 타코미터 끌어서 옮기기, 휠로 크기 바꾸기 | 리눅스 시험만 통과했습니다. |

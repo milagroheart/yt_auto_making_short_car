@@ -6,7 +6,7 @@ from mix_voice import soundtrack
 import timeline
 import equalizer,copy,frames as reading
 from bisect import bisect_right
-import hyper,layers,titles,quality,carzoom,carjump,plate,partcut,reveal,drive,warps,sfx,aefx,spin,cube,orbit,relation,wheels,negative
+import hyper,layers,titles,quality,preview_copy,carzoom,carjump,plate,partcut,reveal,drive,warps,sfx,aefx,spin,cube,orbit,relation,wheels,negative
 from music import *
 def read_info(path):
  v=cv.VideoCapture(str(path))
@@ -25,14 +25,16 @@ def fit(f,w,h,mode,large=cv.INTER_LINEAR):
  fg=scale(min(w/iw,h/ih));bg=cv.resize(cv.GaussianBlur(cv.resize(cover(),(72,100)),(17,17),6),(w,h))//2
  y=(h-len(fg))//2;x=(w-fg.shape[1])//2;bg[y:y+len(fg),x:x+fg.shape[1]]=fg
  return bg
-def corrected(f,w,h,o,ai):
- """Fit a picture into the frame with the chosen quality correction. AI copies are already clean."""
+def corrected(f,w,h,o,ai,small=False):
+ """Fit a picture into the frame with the chosen quality correction. AI copies are already clean.
+ small = 미리보기용 작은 사본의 그림. 4K 원본을 줄였을 때와 같은 보정을 합니다."""
  level=quality.LEVEL.get(o.get('quality'));ih,iw=f.shape[:2];ratio=(max if o['fit']=='중앙 크롭' else min)(w/iw,h/ih)
+ if small:ratio=min(1,ratio)
  if level is None or ai:
   # 4K 출력에서 원본이 작으면 화질 보정을 꺼 두어도 더 나은 방식으로 키우고 살짝 선명하게 합니다. 1080 이하는 예전 그대로입니다.
   if min(w,h)>1080 and ratio>1.05:return quality.crisp(fit(f,w,h,o['fit'],cv.INTER_CUBIC),ratio,.5)
   return fit(f,w,h,o['fit'])
- if iw*ih<2.3e6:f=quality.soften(f,level)   # large videos lose their noise when they are made smaller
+ if iw*ih<2.3e6 and not small:f=quality.soften(f,level)   # large videos lose their noise when they are made smaller
  return quality.crisp(fit(f,w,h,o['fit'],cv.INTER_CUBIC),ratio,level)
 def motion(g,cfg,beat,dt,o,ctx=None):
      if cfg.get('color'):g=effects.grade(g,cfg['color'])
@@ -114,7 +116,8 @@ def finish_audio(o,tl,x):
 
 class Composer:
  """Draw output frames. The final render and the timeline preview both use this."""
- def __init__(self,o,tl,w,h,a=0,b=None,check=lambda:None,log=lambda s:None):
+ def __init__(self,o,tl,w,h,a=0,b=None,check=lambda:None,log=lambda s:None,only=None):
+  """only = 그릴 클립의 번호들. 다시 그리지 않을 클립의 차량 부위까지 추적하지 않게 합니다."""
   self.o=o;self.tl=tl;self.w=w;self.h=h;self.check=check;self.log=log;self.first=None;self.next=None;self.car=None;self.plates={};self.pairs={};self.past=None;self.told=set();self.rolling={};self.landed=self.below=self.round=None
   self.fps=tl['fps'];self.n=self.fps*tl['duration'];b=self.n if b is None else b
   self.cuts=timeline.cuts(tl);self.grid=timeline.pulses(tl,self.fps,self.n)   # 줌과 박자 효과가 뛰는 자리
@@ -123,8 +126,8 @@ class Composer:
   self.configs=[timeline.config(o,s) for s in tl['shots']]
   self.tracks={};self.names={}
   need={}
-  for s,c,p,q in zip(tl['shots'],self.configs,self.cuts,self.cuts[1:]):
-   if q<=a or p>=b:continue
+  for n,(s,c,p,q) in enumerate(zip(tl['shots'],self.configs,self.cuts,self.cuts[1:])):
+   if q<=a or p>=b or only is not None and n not in only:continue
    z=timeline.zones(o,s);key=self.key(s)
    if z or c['car']:need[key]=(z,c,max(s['start']+s['frames']-1,need[key][2] if key in need else 0))
   if any(c['car'] for _,c,_ in need.values()):
@@ -135,6 +138,16 @@ class Composer:
    self.tracks[key]=parts.Track(key[0],z,end,check,c)
    if self.tracks[key].lost:log(self.names[key]+' · 추적이 끊긴 포인트는 이후 숨깁니다.')
  def key(self,shot):return shot['file'],timeline.row_of(self.o['files'],shot)
+ def source(self,ci):
+  """클립 ci를 읽을 파일, AI 사본인지, 미리보기용 작은 사본인지. 완성 영상은 o['draft']가 없어 항상 원본을 씁니다.
+  바퀴와 차량 부위는 원본의 픽셀 위치로 찾으므로 그 효과가 있는 클립도 원본을 씁니다."""
+  s=self.tl['shots'][ci];file,ai=quality.source(s['file'],self.o.get('quality'),min(self.w,self.h))
+  if self.o.get('draft') and not ai and self.key(s) not in self.tracks:
+   c=self.configs[ci]
+   if not any(k in wheels.NAMES for k in (*c['names'],*(r['name'] for r in c.get('ranges',())))):
+    small=preview_copy.ready(file,self.o['draft'])
+    if small:return small,False,True
+  return file,ai,False
  def with_lead_in(self,positions):
   """Motion blur and echoes need earlier frames. When drawing starts inside such a clip, draw a few first."""
   current=None
@@ -390,21 +403,21 @@ class Composer:
   Also the same picture before a change of colour, or with part the place of the car part as a mask. last = the last picture of the clip instead."""
   s=self.tl['shots'][ci];i=self.cuts[ci];k=s['start']
   if last:size=self.cuts[ci+1]-i;i+=size-1;k+=int((size-1)*s['frames']/size)
-  file,ai=quality.source(s['file'],self.o.get('quality'),min(self.w,self.h));cap=cv.VideoCapture(file)
+  file,ai,small=self.source(ci);cap=cv.VideoCapture(file)
   try:
    cap.set(cv.CAP_PROP_POS_FRAMES,k);ok,f=cap.read()
   finally:cap.release()
   if not ok:raise ValueError('프레임을 읽을 수 없습니다. '+Path(s['file']).name)
   f=self.wheeled(ci,i,self.plated(s,f,k),k,self.now(ci,i))   # 전환에 보이는 첫 장면과 끝 장면의 바퀴도 이어지게
   beat=max(0,int(np.searchsorted(self.grid,i,side='right'))-1)
-  g=corrected(f,self.w,self.h,self.o,ai);cfg=self.configs[ci];keep=[k for k in cfg['names'] if k==effects.night.NAME];plain=dict(cfg,names=keep);dt=(i-self.grid[beat])/self.fps
+  g=corrected(f,self.w,self.h,self.o,ai,small);cfg=self.configs[ci];keep=[k for k in cfg['names'] if k==effects.night.NAME];plain=dict(cfg,names=keep);dt=(i-self.grid[beat])/self.fps
   first=[k for k in reveal.NAMES if k in cfg['names']];clear=motion(g,plain,beat,dt,self.o)
   new=motion(g,dict(plain,names=keep+first),beat,dt,self.o,self.age(ci,i)) if first else clear
   if not part:return new,clear
   # Move the mask with the same zoom and tilt as the picture.
   # 전환에 보이는 다음 장면도 밤으로 보이게 밤 분위기(keep)는 남기고, 마스크에는 쓰지 않습니다.
   def shape(m):return motion(m,dict(plain,names=[],color={}),beat,dt,self.o)
-  p,how=partcut.outline(s,part,None if ai else f);m=shape(partcut.place(p,f.shape[1],f.shape[0],self.w,self.h,self.o['fit'])) if how else None
+  p,how=partcut.outline(s,part,None if ai or small else f);m=shape(partcut.place(p,f.shape[1],f.shape[0],self.w,self.h,self.o['fit'])) if how else None
   if m is None or not partcut.usable(m):
    m=partcut.middle(part,self.w,self.h);self.log(f'클립 {ci+1} · {part}의 위치를 찾지 못해 화면 가운데를 사용합니다. 타임라인 편집의 위치 지정으로 정할 수 있습니다.')
   return new,clear,m[:,:,0].astype(np.float32)/255
@@ -437,9 +450,10 @@ class Composer:
     if ci!=current:
      shot=self.tl['shots'][ci];cfg=self.configs[ci];key=self.key(shot);current=ci;trail=None;echo=aefx.Echo() if self.echoing(ci) else None
      a,b=self.cuts[ci],self.cuts[ci+1];start,span=shot['start'],shot['frames']
-     if key!=source:
+     file,ai,small=self.source(ci)   # 같은 영상이라도 클립에 따라 원본이나 작은 사본을 씁니다
+     if (key,file)!=source:
       if cap is not None:cap.release()
-      file,ai=quality.source(shot['file'],o.get('quality'),min(w,h));cap=cv.VideoCapture(file);source=key;last=-1
+      cap=cv.VideoCapture(file);source=key,file;last=-1
      if start<last or start>last+max(1,cap.get(cv.CAP_PROP_FPS))*2:
       cap.set(cv.CAP_PROP_POS_FRAMES,start);last=start-1
     held=a+effects.hold(cfg,i-a,fps,b-a);now=self.now(ci,i)
@@ -450,7 +464,7 @@ class Composer:
      ok,f=cap.read()
      if not ok:raise ValueError('프레임을 읽을 수 없습니다. '+Path(shot['file']).name)
      f=self.plated(shot,f,k)
-     frame=None if key in self.tracks else corrected(f,w,h,o,ai);last=k
+     frame=None if key in self.tracks else corrected(f,w,h,o,ai,small);last=k
     g=frame
     beat=max(0,int(np.searchsorted(grid,i,side='right'))-1)
     dt=(i-grid[beat])/fps

@@ -6,7 +6,7 @@ from tkinter import ttk,messagebox as mb
 from pathlib import Path
 import cv2 as cv,numpy as np
 from PIL import Image,ImageTk
-import aefx,carjump,carzoom,cube,drive,effects,hyper,negative,orbit,part_ui,partcut,plate,quality,relation,scenes,sfx,soundmeter,spin,spot_ui,timeline,titles,warps,wheels
+import aefx,carjump,carzoom,cube,drive,effects,hyper,negative,orbit,part_ui,partcut,plate,preview_copy,quality,relation,scenes,sfx,soundmeter,spin,spot_ui,timeline,titles,warps,wheels
 from effect_picker import Board,Slider
 from range_ui import RangeBox
 from strip_ui import Strip
@@ -38,8 +38,8 @@ class Timeline:
  def __init__(self,app):
   self.many={0}   # numbers of all selected clips. self.i is the main one, shown in the panel
   self.app=app;self.i=0;self.undo=[];self.info_cache={};self.thumbs={};self.thumb_pics={}
-  self.cache=Store();self.warm=None;self.warm_job=None;self.warm_sig=None;self.audio=self.levels=None;self.later=None;self.drag=None;self.scale_px=None;self.lane=52;self.refit=self.glow=None;self.closed=self.started=self.filling=False
-  self.peek=None   # frame of the title shown in the preview instead of the clip
+  self.cache=Store();self.copies=preview_copy.Maker(lambda:self.player.event is not None);self.sound=None;self.warm=None;self.warm_job=None;self.warm_sig=None;self.audio=self.levels=None;self.later=None;self.drag=None;self.scale_px=None;self.lane=52;self.refit=self.glow=None;self.closed=self.started=self.filling=False
+  self.told='';self.peek=None   # frame of the title shown in the preview instead of the clip
   self.moving_gauge=None;self.speaker=Speaker();self.asked=None;self.results=queue.Queue();self.wanted=queue.Queue()
   w=self.w=tk.Toplevel(app.r);w.withdraw();w.title('BeatCut   /   타임라인 편집');w.configure(bg=BG,padx=14,pady=10)
   width=min(1480,w.winfo_screenwidth()-60);height=min(960,w.winfo_screenheight()-110)
@@ -689,7 +689,7 @@ class Timeline:
  def export(self):
   self.close();self.app.start('timeline')
  def close(self):
-  self.closed=True;self.strip.close();self.wanted.put(None);self.stop()
+  self.closed=True;self.copies.close();self.strip.close();self.wanted.put(None);self.stop()
   self.cool()
   for job in (self.later,self.refit,self.warm_job):
    if job:self.w.after_cancel(job)
@@ -753,7 +753,9 @@ class Timeline:
    rate,count=self.info(s['file']);self.where.set(f"{s['start']/rate:.1f}~{(s['start']+s['frames'])/rate:.1f} / {count/rate:.1f}초")
   except ValueError:self.where.set('읽을 수 없음')
  def stop(self):
-  if self.player.event:self.msg.set('')
+  if self.player.event:
+   self.msg.set('')
+   if not self.closed:self.warm_soon()   # 재생을 멈춘 뒤에도 남은 화면을 이어서 미리 그립니다
   self.player.stop();self.speaker.stop();self.unlight()
   for c in (self.lanes,self.music,self.ruler,self.heads,self.noises):c.delete('play')
  def still_soon(self):
@@ -827,8 +829,9 @@ class Timeline:
   sig=[q+repr((text[n],joins[n-1] if n else 0,n==len(sig)-1)) for n,q in enumerate(sig)]
   if tl['loop'] and not tl['closed']:sig[-1]+=sig[0]
   return sig
- def frames_for(self,what):
-  """Frames of a clip, onward (from this clip to the end) or all, and how to draw the missing ones."""
+ def frames_for(self,what,warm=False):
+  """Frames of a clip, onward (from this clip to the end) or all, and how to draw the missing ones.
+  warm = 쉬는 동안 미리 그리기. 선택한 클립부터 그리고, 미리보기용 작은 사본이 다 만들어진 다음에 그 클립을 그립니다."""
   o=self.job()
   tl=copy.deepcopy(self.tl);fps=tl['fps'];a,b=timeline.cuts(tl)[self.i:self.i+2]
   if isinstance(what,tuple):a,b=what
@@ -841,11 +844,22 @@ class Timeline:
    hit=cache.get(j);return hit[1] if hit and hit[0]==key[j] else None
   todo=[j for j in steps if cache.key(j)!=key[j]]
   def sound():
-   return finish_audio(o,tl,self.mixed(tl))[steps[0]*RATE//FPS:(steps[-1]+1)*RATE//FPS]
+   x=self.mixed(tl);made=self.audio[0]+repr([o.get(k) for k in ('eq','volume','breakend')]+[tl['beats'],tl['duration']]);now=self.sound
+   if now is None or now[0]!=made:now=self.sound=made,finish_audio(o,tl,x)   # 소리 설정이 그대로면 다시 계산하지 않습니다
+   return now[1][steps[0]*RATE//FPS:(steps[-1]+1)*RATE//FPS]
+  clip=lambda j:max(0,min(len(sig)-1,bisect_right(cuts,spot(j))-1))
+  size=self.size;small=dict(o,draft=preview_copy.need(size));here=next((n for n,j in enumerate(todo) if spot(j)>=cuts[self.i]),0) if warm else 0
   def render(check):
-   art=Composer(o,tl,*self.size,spot(todo[0]),spot(todo[-1])+1,check)
-   for j,g in zip(todo,art.frames([spot(j) for j in todo])):cache[j]=(key[j],pack(g));yield
-  return steps,frame,len(todo),sound,render,sig
+   def order(rows):
+    last=None
+    for j in rows:
+     if warm and clip(j)!=last:last=clip(j);self.copies.wait(tl['shots'][last]['file'],check)
+     yield spot(j)
+   for rows in (todo[here:],todo[:here]):
+    if not rows:continue
+    art=Composer(small,tl,*size,spot(rows[0]),spot(rows[-1])+1,check,only={clip(j) for j in rows})
+    for j,g in zip(rows,art.frames(order(rows))):cache[j]=(key[j],pack(g));yield
+  return steps,frame,[j-steps[0] for j in todo],sound,render,sig
  def mixed(self,tl):
   """All music and sounds together, before the equalizer and volume. Mixed again only after the music changed."""
   music=repr([tl.get(k) for k in ('audio','layers','base','sounds')]);now=self.audio
@@ -883,8 +897,11 @@ class Timeline:
   # 긴 영상은 선택한 클립부터 90초만 미리 그립니다. 전체를 재생하면 나머지는 그때 그립니다.
   what='all';most=90*self.tl['fps']
   if self.total>most:a=max(0,min(timeline.cuts(self.tl)[self.i],self.total-most));what=(a,a+most)
-  try:_,_,missing,_,render,sig=self.frames_for(what)
+  try:_,_,missing,_,render,sig=self.frames_for(what,True)
   except ValueError:return
+  # 4K 원본은 읽는 데 오래 걸려 작은 사본을 만들어 둡니다. 선택한 클립의 영상부터 차례로 만듭니다.
+  shots=self.tl['shots'];level=self.app.var['quality'].get()
+  self.copies.want([f for f,ai in (quality.source(s['file'],level,min(self.size)) for s in shots[self.i:]+shots[:self.i]) if not ai],preview_copy.need(self.size))
   sig=what,sig
   if not missing or self.warm and sig==self.warm_sig:return
   self.cool();ev=self.warm=threading.Event();self.warm_sig=sig
@@ -997,6 +1014,11 @@ class Timeline:
     if data==self.asked:self.spot_btn.config(text='못 찾음 · 위치 지정',bg='#ffe27a',fg=BG)
    else:self.thumbs[key]=data;fresh=True
   if fresh and not self.drag:self.draw()
+  # 작은 사본을 만드는 동안에는 몇 개 남았는지 알려 줍니다. 재생 중인 글은 가리지 않습니다.
+  text=self.copies.text
+  if not self.player.event and text!=self.told:
+   if text or self.msg.get()==self.told:self.msg.set(text)
+   self.told=text
   if self.plating:self.plates.tell()   # the plate may have been found by the player in the meantime
   self.polling=self.w.after(200,self.poll)
  def zoom(self,k):
