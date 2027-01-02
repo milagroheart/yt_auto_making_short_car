@@ -5,7 +5,7 @@
 """
 import tkinter as tk
 from tkinter import font as tkfont,ttk
-import aefx,autopilot,carzoom,cube,drive,effects,impact,negative,night,orbit,relation,spin,warps
+import aefx,angel,autopilot,carzoom,cube,drive,effects,impact,negative,night,orbit,relation,spin,warps
 from library_ui import center
 from main_ui import BG,P,T,M,A,F,Choice,small
 
@@ -47,6 +47,8 @@ DOES={
  warps.JUMP:(4,'장면이 빛줄기 속으로 빨려 들어가고 다음 장면이 거기서 나옵니다.','앞뒤로 움직이는 장면 뒤, 밝기가 많이 다를 때'),
  aefx.SLICE:(4,'다음 장면을 세로 조각으로 나눠 위아래에서 차례로 밀어 넣습니다.','두 장면이 많이 다르고 다음 음악이 셀 때'),
  aefx.PAGE:(4,'지금 장면을 종이처럼 오른쪽 아래부터 넘기면 다음 장면이 나옵니다.','두 장면이 많이 다를 때'),
+ angel.WOMAN:(4,'차가 워프 속에서 검은 치마와 날개의 여성 다크엔젤로 변했다가 다음 장면의 차로 돌아옵니다.','AI가 고르지 않음. 클립에 직접 켬'),
+ angel.MAN:(4,'차가 워프 속에서 대검을 든 남성 다크엔젤로 변했다가 다음 장면의 차로 돌아옵니다.','AI가 고르지 않음. 클립에 직접 켬'),
  '모션 블러':(4,'앞선 프레임을 겹쳐 움직이는 방향으로 부드럽게 번지게 합니다.','화면이 빠르게 움직일 때'),
  negative.BURST:(4,'장면이 옆으로 번지며 꺼지고, 다음 장면이 하얀 빛에서 터져 나옵니다.','음악이 커지는 컷'),
  negative.MELT:(4,'두 장면을 번지게 겹치고, 다음 장면이 커지며 또렷해집니다.','두 장면이 비슷할 때'),

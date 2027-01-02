@@ -57,7 +57,7 @@ SIZES={'9:16':(9,16),'16:9':(16,9),'1:1':(1,1),'4:5':(4,5)}
 def dims(r,s):
  a,b=SIZES[r];return tuple(round(x*s/min(a,b)/2)*2 for x in [a,b])
 def defaults():
- return dict(files=[],music='',mode=MODES[0],style=STYLES[0],duration=20,bpm=144,ratio='9:16',resolution=1080,fps=60,step=2,amount=75,shake=True,flash=True,loop=True,fit='중앙 크롭',quality='끔',begin='0',wait='없음',out=str(APP.parent/'Exports'))
+ return dict(files=[],music='',mode=MODES[0],style=STYLES[0],duration=20,bpm=144,ratio='9:16',resolution=1080,fps=60,step=2,amount=75,shake=True,flash=True,loop=True,fit='중앙 크롭',quality='끔',nograin=True,deepzoom=True,lightpack=True,begin='0',wait='없음',out=str(APP.parent/'Exports'))
 def writeaudio(p,x):
  with wave.open(str(p),'wb') as w:
   w.setparams((2,2,RATE,0,'NONE',''));w.writeframes((np.clip(x,-.99,.99)*32767).astype('<i2').tobytes())

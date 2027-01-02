@@ -4,9 +4,9 @@ from watermark import Mark
 from sequence import arrange
 from mix_voice import soundtrack
 import timeline
-import equalizer,copy,frames as reading
+import equalizer,copy,functools,frames as reading
 from bisect import bisect_right
-import hyper,layers,titles,quality,preview_copy,carzoom,carjump,plate,partcut,reveal,drive,warps,sfx,aefx,spin,cube,orbit,relation,wheels,negative
+import hyper,layers,titles,quality,preview_copy,angel,carzoom,carjump,plate,partcut,reveal,drive,warps,sfx,aefx,spin,cube,orbit,relation,wheels,negative
 from music import *
 def read_info(path):
  v=cv.VideoCapture(str(path))
@@ -36,7 +36,22 @@ def corrected(f,w,h,o,ai,small=False):
   return fit(f,w,h,o['fit'])
  if iw*ih<2.3e6 and not small:f=quality.soften(f,level)   # large videos lose their noise when they are made smaller
  return quality.crisp(fit(f,w,h,o['fit'],cv.INTER_CUBIC),ratio,level)
+GRAIN='필름 그레인'
+WIDE=1.5     # '원본에서 줌'이 줌 전에 준비하는 그림의 크기(출력의 배수). 줌은 대개 1.15배를 넘지 않아 이 정도면 충분합니다
+PACK=17,12   # 저장 압축(crf): 보통, '저장 압축 줄이기'. 작을수록 선명하고 파일이 큽니다
+def clean(cfg,o):
+ """'필름 그레인 빼기'가 켜져 있으면 그릴 때만 그레인을 뺍니다. 클립에 저장된 효과는 그대로 둡니다."""
+ if not o.get('nograin'):return cfg
+ cfg=dict(cfg,names=[k for k in cfg['names'] if k!=GRAIN])
+ if cfg.get('ranges'):cfg['ranges']=[r for r in cfg['ranges'] if r['name']!=GRAIN]
+ return cfg
+def wide(f,w,h,o,ai,small=False):
+ """'원본에서 줌'에 쓸 출력보다 큰 그림을 만드는 함수. 처음 필요할 때 한 번만 만들고, 원본이 크지 않으면 None을 돌려줍니다."""
+ if not o.get('deepzoom') or small:return None
+ ih,iw=f.shape[:2];k=min(WIDE,1/(max if o['fit']=='중앙 크롭' else min)(w/iw,h/ih))
+ return functools.cache(lambda:corrected(f,round(w*k),round(h*k),o,ai)) if k>1.05 else None
 def motion(g,cfg,beat,dt,o,ctx=None):
+     big=(ctx or {}).get('big') if not any(k in cfg['names'] for k in reveal.NAMES) else None   # 색이 서서히 바뀌는 효과는 출력 크기로 그립니다
      if cfg.get('color'):g=effects.grade(g,cfg['color'])
      g=reveal.apply(g,cfg,effects.strong,ctx or {})
      h,w=g.shape[:2];amount=o['amount']/100;zoom,shake=cfg.get('zoom'),cfg.get('shake')
@@ -49,7 +64,12 @@ def motion(g,cfg,beat,dt,o,ctx=None):
      if scale>1.0001:
       m=cv.getRotationMatrix2D((w/2,h/2),tilt,scale)
       if shake:m[:,2]+=[tilt*w*.009,math.sin(56*dt)*env*shake*h*.018]
-      g=cv.warpAffine(g,m,(w,h),borderMode=cv.BORDER_REFLECT_101)
+      if big:
+       # 작게 줄인 그림을 다시 키우지 않고, 원본에서 만든 큰 그림(big)에서 바로 가져옵니다.
+       b=big();kx,ky=w/b.shape[1],h/b.shape[0]
+       if cfg.get('color'):b=effects.grade(b,cfg['color'])
+       g=cv.warpAffine(b,m@np.array([[kx,0,kx/2-.5],[0,ky,ky/2-.5],[0,0,1]]),(w,h),flags=cv.INTER_LINEAR,borderMode=cv.BORDER_REFLECT_101)
+      else:g=cv.warpAffine(g,m,(w,h),flags=cv.INTER_CUBIC if o.get('deepzoom') else cv.INTER_LINEAR,borderMode=cv.BORDER_REFLECT_101)   # 원본이 크지 않으면 더 선명한 방식으로만
       if ctx and ctx.get('swap',(None,))[0] is not None:ctx['swap']=cv.warpAffine(ctx['swap'][0],m,(w,h)),*ctx['swap'][1:]   # 차의 마스크도 줌을 따라갑니다
      g=effects.apply(g,cfg,beat,dt,ctx)
      return g
@@ -123,7 +143,7 @@ class Composer:
   self.cuts=timeline.cuts(tl);self.grid=timeline.pulses(tl,self.fps,self.n)   # 줌과 박자 효과가 뛰는 자리
   used=timeline.beat_grid(tl['beats'],self.fps,self.n);used=used[used<self.n-.19*self.fps];self.lastbeat=used[-1] if len(used) else self.n-1
   self.mark=Mark(o['watermark'],w,h) if o.get('watermark',{}).get('enabled') else None
-  self.configs=[timeline.config(o,s) for s in tl['shots']]
+  self.configs=[clean(timeline.config(o,s),o) for s in tl['shots']]
   self.tracks={};self.names={}
   need={}
   for n,(s,c,p,q) in enumerate(zip(tl['shots'],self.configs,self.cuts,self.cuts[1:])):
@@ -283,11 +303,34 @@ class Composer:
   return g
  def jump(self,g,ci,i):
   """Warp jump. It belongs to the clip before the cut and also moves the next clip in."""
-  g=self.replay(self.melt(self.burst(self.fall(g,ci,i),ci,i),ci,i),ci,i);a,b=self.cuts[ci],self.cuts[ci+1];half=(b-a)//2;name=warps.JUMP
+  g=self.replay(self.melt(self.burst(self.fall(self.angelic(g,ci,i),ci,i),ci,i),ci,i),ci,i);a,b=self.cuts[ci],self.cuts[ci+1];half=(b-a)//2;name=warps.JUMP
   edge=min(round(warps.OUT*self.fps),half)
   if edge and ci+1<len(self.configs) and name in self.configs[ci]['names'] and i>=b-edge:return warps.jump(g,(i-(b-edge)+1)/edge,effects.strong(self.configs[ci],name)*.01,False)
   edge=min(round(warps.INN*self.fps),half)
   if edge and ci and name in self.configs[ci-1]['names'] and i<a+edge:return warps.jump(g,1-(i-a)/edge,effects.strong(self.configs[ci-1],name)*.01,True)
+  return g
+ def angelic(self,g,ci,i):
+  """다크엔젤 전환 (angel.py). 컷 앞의 클립에 저장되고, 차가 천사로 변했다가 다음 클립의 차로 돌아옵니다."""
+  a,b=self.cuts[ci],self.cuts[ci+1]
+  def chosen(n):return next((k for k in angel.NAMES if k in self.configs[n]['names']),None)
+  def car():
+   mask,found=self.car_mask(g,ci,i);return mask if found else None
+  def missing():
+   if 'angel' not in self.told:self.told.add('angel');self.log('천사 그림 파일(dark_angel.zip)이 없어 다크엔젤 전환 없이 계속합니다.')
+  if ci+1<len(self.configs) and (name:=chosen(ci)):
+   edge=max(1,min(round(angel.OUT*self.fps),round((b-a)*.8)))
+   if i>=b-edge:
+    if not angel.ready():missing();return g
+    p=angel.CUT*(i-(b-edge)+1)/(edge+1);new=None
+    if p>angel.CUT-.11:   # 컷 바로 앞에서 배경이 다음 장면으로 미리 넘어갑니다
+     if self.next is None or self.next[0]!=(ci+1,name):self.next=(ci+1,name),self.opening(ci+1)[0]
+     new=self.next[1]
+    return angel.draw(g,car(),p,name,effects.strong(self.configs[ci],name)*.01,new)
+  if ci and (name:=chosen(ci-1)):
+   edge=max(1,min(round(angel.INN*self.fps),round((b-a)*.7)))
+   if i<a+edge:
+    if not angel.ready():missing();return g
+    return angel.draw(g,car(),angel.CUT+(1-angel.CUT)*(i-a)/edge,name,effects.strong(self.configs[ci-1],name)*.01)
   return g
  def fall(self,g,ci,i):
   """블랙홀 전환 (warps.collapse). 컷 앞의 클립에 저장되고, 다음 클립은 가운데 점이 커지며 시작합니다."""
@@ -424,8 +467,8 @@ class Composer:
   if not ok:raise ValueError('프레임을 읽을 수 없습니다. '+Path(s['file']).name)
   f=self.wheeled(ci,i,self.plated(s,f,k),k,self.now(ci,i))   # 전환에 보이는 첫 장면과 끝 장면의 바퀴도 이어지게
   beat=max(0,int(np.searchsorted(self.grid,i,side='right'))-1)
-  g=corrected(f,self.w,self.h,self.o,ai,small);cfg=self.configs[ci];keep=[k for k in cfg['names'] if k==effects.night.NAME];plain=dict(cfg,names=keep);dt=(i-self.grid[beat])/self.fps
-  first=[k for k in reveal.NAMES if k in cfg['names']];clear=motion(g,plain,beat,dt,self.o)
+  g=corrected(f,self.w,self.h,self.o,ai,small);big=dict(big=wide(f,self.w,self.h,self.o,ai,small));cfg=self.configs[ci];keep=[k for k in cfg['names'] if k==effects.night.NAME];plain=dict(cfg,names=keep);dt=(i-self.grid[beat])/self.fps
+  first=[k for k in reveal.NAMES if k in cfg['names']];clear=motion(g,plain,beat,dt,self.o,big)
   new=motion(g,dict(plain,names=keep+first),beat,dt,self.o,self.age(ci,i)) if first else clear
   if not part:return new,clear
   # Move the mask with the same zoom and tilt as the picture.
@@ -455,7 +498,7 @@ class Composer:
   return reading.ordered(lambda p:self.twin().frames(range(*p)),parts,count,self.w*self.h*3)
  def frames(self,positions):
   o=self.o;fps=self.fps;n=self.n;grid=self.grid;w=self.w;h=self.h
-  cap=None;source=None;current=-1;last=-1;f=frame=None
+  cap=None;source=None;current=-1;last=-1;f=frame=big=None
   trail=None;before=0;echo=None
   try:
    for i,emit in self.with_lead_in(positions):
@@ -478,18 +521,19 @@ class Composer:
      ok,f=cap.read()
      if not ok:raise ValueError('프레임을 읽을 수 없습니다. '+Path(shot['file']).name)
      f=self.plated(shot,f,k)
-     frame=None if key in self.tracks else corrected(f,w,h,o,ai,small);last=k
-    g=frame
+     frame=None if key in self.tracks else corrected(f,w,h,o,ai,small);last=k;big=wide(f,w,h,o,ai,small)
+    g=frame;deep=big   # deep = 이 프레임의 줌에 쓸 큰 그림
     beat=max(0,int(np.searchsorted(grid,i,side='right'))-1)
     dt=(i-grid[beat])/fps
     if key in self.tracks:
      period=(grid[beat+1]-grid[beat])/fps if beat+1<len(grid) else 60/o['bpm']
-     g=corrected(self.wheeled(ci,i,self.tracks[key].light(f,k,cfg,beat,dt,period),k,now),w,h,o,ai)
-    elif wheels.used(now):g=corrected(self.wheeled(ci,i,f,k,now),w,h,o,ai)
+     lit=self.wheeled(ci,i,self.tracks[key].light(f,k,cfg,beat,dt,period),k,now);g=corrected(lit,w,h,o,ai);deep=wide(lit,w,h,o,ai)
+    elif wheels.used(now):lit=self.wheeled(ci,i,f,k,now);g=corrected(lit,w,h,o,ai);deep=wide(lit,w,h,o,ai)
     gap=(grid[beat+1]-grid[beat])/fps if beat+1<len(grid) else 60/o['bpm']
     flip=self.swapped(g,now,ci,i,beat,dt,gap)   # 배경이 번지기 전의 그림에서 차를 찾습니다
-    g=self.rushing(g,now,ci,i,beat,dt)
-    g=motion(g,now,beat,dt,o,dict(i=i,t=i/fps,fps=fps,period=gap,**flip,**self.whip(ci,i),**self.age(ci,i)))
+    still=g;g=self.rushing(g,now,ci,i,beat,dt)
+    if g is not still:deep=None   # 배경 질주를 그린 화면은 큰 그림에 없습니다
+    g=motion(g,now,beat,dt,o,dict(i=i,t=i/fps,fps=fps,period=gap,big=deep,**flip,**self.whip(ci,i),**self.age(ci,i)))
     if effects.trail(now):
      if trail is None:trail=g.astype(np.float32)
      else:cv.accumulateWeighted(g,trail,1-math.exp(-(i-before)/fps/effects.trail(now)))
@@ -547,7 +591,7 @@ def run(o,log=print,progress=lambda p:None,cancel=lambda:False,planned=lambda tl
   shots=[dict(index=s['index'],file=Path(s['file']).name,start=s['start'],frames=s['frames'],effects=c) for s,c in zip(tl['shots'],art.configs)]
   # style: 업로드 문구 추천(posting.py)이 읽는 장르. 내 음악이나 원래 소리이면 비워 둡니다.
   (tmp/'beats.json').write_text(json.dumps(dict(style=o.get('style','') if o['mode'] in (MODES[0],MODES[3]) else '',zones=o.get('zones',[]),order=o.get('order','순차'),shots=shots,estimated_bpm=tempo,beats=tl['beats'],cuts=cuts,fps=fps),indent=2))
-  args=[FF,'-loglevel','error','-nostdin','-y','-f','rawvideo','-pix_fmt','bgr24','-s',f'{w}x{h}','-r',str(fps),'-i','pipe:0','-i',str(wav),'-map','0:v:0','-map','1:a:0','-vf','scale=out_color_matrix=bt709:out_range=tv,format=yuv420p','-c:v','libx264','-preset','veryfast','-threads','5','-crf','17','-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709','-c:a','aac','-b:a','192k','-movflags','+faststart',str(mp4)]
+  args=[FF,'-loglevel','error','-nostdin','-y','-f','rawvideo','-pix_fmt','bgr24','-s',f'{w}x{h}','-r',str(fps),'-i','pipe:0','-i',str(wav),'-map','0:v:0','-map','1:a:0','-vf','scale=out_color_matrix=bt709:out_range=tv,format=yuv420p','-c:v','libx264','-preset','veryfast','-threads','5','-crf',str(PACK[bool(o.get('lightpack'))]),'-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709','-c:a','aac','-b:a','192k','-movflags','+faststart',str(mp4)]
   proc=sp.Popen(args,stdin=sp.PIPE,stderr=sp.PIPE,creationflags=HIDE);drawn=art.all_frames()
   try:
    for i,g in enumerate(drawn):

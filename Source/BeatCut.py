@@ -235,6 +235,10 @@ class UI:
   flags=tk.Frame(self.detail.box,bg=P);flags.pack(fill='x',pady=(4,0))
   for label,k in [('흔들림','shake'),('엔딩 플래시','flash'),('반복 연결','loop')]:
    tk.Checkbutton(flags,text=label,variable=self.var[k],font=('맑은 고딕',13),bg=P,fg=T,selectcolor=BG,activebackground=P,activeforeground=A,bd=0).pack(side='left',padx=(0,14))
+  # 화질 옵션 세 가지. 처음에는 모두 켜져 있습니다 (engine.py의 clean, wide, PACK)
+  flags=tk.Frame(self.detail.box,bg=P);flags.pack(fill='x',pady=(4,0))
+  for label,k in [('필름 그레인 빼기','nograin'),('원본에서 줌','deepzoom'),('저장 압축 줄이기','lightpack')]:
+   tk.Checkbutton(flags,text=label,variable=self.var[k],font=('맑은 고딕',13),bg=P,fg=T,selectcolor=BG,activebackground=P,activeforeground=A,bd=0).pack(side='left',padx=(0,14))
   self.bpm_auto=tk.StringVar(value='자동');self.asked={}   # asked = 박자를 못 찾은 음악에 사용자가 넣은 BPM
   self.var['mode'].trace_add('write',self.mode);self.mode();self.var['bpm'].trace_add('write',self.lock_bpm)
   self.var['style'].trace_add('write',self.mode)

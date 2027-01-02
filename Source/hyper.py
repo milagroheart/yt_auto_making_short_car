@@ -20,7 +20,7 @@ WORK=quality.WORK   # pages while they are drawn, the log and the list of recent
 VERSION='0.10.79'
 NODE='https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip'
 NODE_HASH='4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366'
-KINDS=dict(intro='인트로',trio='3분할 장면',scan='조준 그래픽',outro='엔딩')
+KINDS=dict(intro='인트로',trio='3분할 장면',scan='조준 그래픽',outro='엔딩',visual='비주얼라이저')   # visual은 HyperFrames가 아니라 visualizer.py가 그립니다
 PROBE=('win32-x64','5.1.0') if os.name=='nt' else ('linux-x64','5.2.0')
 ERRORS=WORK/'scene-last-error.txt'   # what went wrong the last time, for repairs
 MOST=12

@@ -37,9 +37,10 @@ def restore(a,d):
     a.mark=normalize(d.get('watermark'));a.mark_label.set('워터마크  ON' if a.mark['enabled'] else '워터마크  OFF')
     edit=d['edit'];audio=d['audio']
     a.var['quality'].set('끔')   # older projects do not have this setting
+    for k in ('nograin','deepzoom','lightpack'):a.var[k].set(True)   # 화질 옵션. 예전 프로젝트에는 없어 처음 값(켬)을 씁니다
     for k,v in edit.items():
         if k in CHOICES and v in CHOICES[k]:a.var[k].set(v)
-        elif k in ('shake','flash','loop') and type(v)==bool:a.var[k].set(v)
+        elif k in ('shake','flash','loop','nograin','deepzoom','lightpack') and type(v)==bool:a.var[k].set(v)
         elif k in ('out','music') and isinstance(v,str) :a.var[k].set(v)
         elif k in ('duration','bpm') and isinstance(v,str) and v.isdecimal() and len(v)<4:
             lo,hi=(SHORTEST,LONGEST) if k=='duration' else (70,200)

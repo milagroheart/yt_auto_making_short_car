@@ -71,6 +71,7 @@ def remake(o,tl,pick,log=lambda s:None,check=lambda:None,progress=lambda v:None)
     specs=[];at=[]
     for n,r in enumerate(rows):
         kind=r['kind']
+        if kind=='visual':continue   # 비주얼라이저는 차나 색과 상관없어 그대로 둡니다
         if kind!='intro' and not pick['all']:continue
         d=read(r);a,b=r['a'],r['a']+r['n'];s=dict(kind=kind,a=a,n=r['n'],beats=[round((m-a)/fps,3) for m in tl['marks'] if a<m<b],seed=d.get('seed',random.randrange(9999)))
         if kind=='intro':s.update(more,title=pick['title'],small=pick['small'])

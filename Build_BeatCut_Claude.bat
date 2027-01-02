@@ -20,7 +20,7 @@ set "PYINSTALLER_CONFIG_DIR=%WORK%\pyi"
 if not exist "%TEMP%" mkdir "%TEMP%"
 if not exist "%TEMP%" goto fail
 echo [1/3] Checking dependencies
-for %%F in ("%PY%" "%FF%" "%PYTHONPATH%\PyInstaller\__main__.py" "%SRC%\BeatCut.py" "%SRC%\music.py" "%SRC%\engine.py" "%SRC%\recommend.py" "%SRC%\BeatCut.ico") do (
+for %%F in ("%PY%" "%FF%" "%PYTHONPATH%\PyInstaller\__main__.py" "%SRC%\BeatCut.py" "%SRC%\music.py" "%SRC%\engine.py" "%SRC%\recommend.py" "%SRC%\BeatCut.ico" "%SRC%\dark_angel.zip") do (
  if not exist "%%~F" (
   echo Missing file "%%~F"
   goto fail
@@ -29,12 +29,14 @@ for %%F in ("%PY%" "%FF%" "%PYTHONPATH%\PyInstaller\__main__.py" "%SRC%\BeatCut.
 "%PY%" -c "import cv2,numpy,tkinter,PyInstaller,PIL.ImageFont" || goto fail
 REM BeatCut이 켜져 있으면 PyInstaller가 이전 파일을 일부만 지우고 멈춰 실행 파일이 망가지므로, 지우기 전에 확인하고 중단 (safety check).
 "%PY%" -c "import os;[open(p,'ab').close() for p in (r'dist\BeatCut\BeatCut.exe',r'dist\BeatCut\_internal\cv2\cv2.pyd') if os.path.exists(p)]" 2>nul || goto running
+REM 다크엔젤 전환의 천사 그림(dark_angel.zip)도 함께 넣음 (angel frames)
 REM 프로그램 아이콘(자동차와 음악 막대): Source\make_icon.py로 만든 BeatCut.ico를 EXE와 창에 넣음 (program icon)
 echo [2/3] Building BeatCut.exe
 "%PY%" -m PyInstaller --noconfirm --onedir --windowed --noupx --log-level WARN ^
  --add-data "%PYTHONPATH%\cv2\config.py:cv2" --add-data "%PYTHONPATH%\cv2\config-3.py:cv2" ^
  --add-data "%PEM%:." ^
  --icon "%SRC%\BeatCut.ico" --add-data "%SRC%\BeatCut.ico:." ^
+ --add-data "%SRC%\dark_angel.zip:." ^
  --name BeatCut --paths "%PYTHONPATH%" --distpath "%CD%\dist" ^
  --workpath "%WORK%\work" --specpath "%WORK%" ^
  --exclude-module scipy --exclude-module matplotlib --exclude-module pandas ^

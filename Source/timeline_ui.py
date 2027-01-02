@@ -6,7 +6,7 @@ from tkinter import ttk,messagebox as mb
 from pathlib import Path
 import cv2 as cv,numpy as np
 from PIL import Image,ImageTk
-import aefx,carjump,carzoom,cube,drive,effects,hyper,negative,orbit,part_ui,partcut,plate,preview_copy,quality,relation,scenes,sfx,soundmeter,spin,spot_ui,steps,timeline,titles,warps,wheels
+import aefx,angel,carjump,carzoom,cube,drive,effects,hyper,negative,orbit,part_ui,partcut,plate,preview_copy,quality,relation,scenes,sfx,soundmeter,spin,spot_ui,steps,timeline,titles,warps,wheels
 from effect_picker import Board,Slider
 from range_ui import RangeBox
 from strip_ui import Strip
@@ -20,7 +20,7 @@ from main_ui import SideBar
 from library_ui import place
 from ends_ui import Ends
 from timeline_player import Player,Store,FPS,pack,photo
-from engine import Composer,read_info,dims,finish_audio,load_audio
+from engine import GRAIN,Composer,read_info,dims,finish_audio,load_audio
 from music import RATE
 
 BG='#101317';P='#1b2027';T='#f3f5f7';M='#aab5c1';A='#a6f4a1';B='#2c343e'
@@ -237,7 +237,7 @@ class Timeline:
   m.tk_popup(self.turn_btn.winfo_rootx(),self.turn_btn.winfo_rooty()+self.turn_btn.winfo_height())
  def set_turn(self,name,shots):
   """Give clips this turn, or none. It takes the place of other transitions, because two at once would only be a muddle."""
-  o=self.job();gone={*relation.TURNS,*(('휩 팬',carzoom.NAME,carjump.NAME,*partcut.NAMES,warps.JUMP,warps.FALL,negative.BURST,negative.MELT,negative.REPLAY,*aefx.OUT) if name else ())};rows=[]
+  o=self.job();gone={*relation.TURNS,*(('휩 팬',carzoom.NAME,carjump.NAME,*partcut.NAMES,warps.JUMP,warps.FALL,negative.BURST,negative.MELT,negative.REPLAY,*angel.NAMES,*aefx.OUT) if name else ())};rows=[]
   for s in shots:
    c=timeline.config(o,s);names=[k for k in c['names'] if k not in gone]+([name] if name else [])
    if set(names)!=set(c['names']):rows.append((s,timeline.override({**c,'names':names,'powers':{**c['powers'],**({name:c['powers'].get(name,80)} if name else {})}})))
@@ -250,17 +250,21 @@ class Timeline:
   # Play one second on each side of the cut.
   if name and not alone and self.auto.get() and self.i+1<len(self.tl['shots']):b=timeline.cuts(self.tl)[self.i+1];fps=self.tl['fps'];self.play((max(0,b-fps),min(self.total,b+fps)))
  def film_menu(self):
-  """Switch the extra scenes of the AI on and off, or remove them."""
-  rows=self.tl.get('films',[])
-  if not rows:self.msg.set("추가 장면이 없습니다. 메인 화면의 'AI 자동 완성'이 만들어 넣습니다.");return
+  """Switch the extra scenes on and off, add the visualizer, or remove them."""
+  rows=self.tl.get('films',[])   # 장면이 없어도 비주얼라이저를 넣을 수 있게 메뉴를 엽니다
   m=self.popup=tk.Menu(self.w,tearoff=0,bg=B,fg=T,activebackground=A,activeforeground=BG,selectcolor=A,font=(F,11));fps=self.tl['fps'];self.film_on=[]
   def flip(n):self.edit(lambda:self.tl['films'][n].update(on=not self.tl['films'][n]['on']))
   for n,r in enumerate(rows):
    v=tk.BooleanVar(value=r['on']);self.film_on.append(v);m.add_checkbutton(label=f"{hyper.KINDS[r['kind']]}   {r['a']/fps:.1f}~{(r['a']+r['n'])/fps:.1f}초",variable=v,command=lambda n=n:flip(n))
-  m.add_separator()
+  if rows:m.add_separator()
+  m.add_command(label='비주얼라이저 넣기…',command=self.add_visual)
   if any(r['kind']=='intro' for r in rows):m.add_command(label='인트로의 차 · 배경색 바꾸기…',command=self.remake_intro)
-  m.add_command(label='추가 장면 모두 빼기',command=lambda:self.edit(lambda:self.tl.pop('films') and None))
+  if rows:m.add_command(label='추가 장면 모두 빼기',command=lambda:self.edit(lambda:self.tl.pop('films') and None))
   m.tk_popup(self.film_btn.winfo_rootx(),self.film_btn.winfo_rooty()+self.film_btn.winfo_height())
+ def add_visual(self):
+  """음악에 맞춰 움직이는 프랙탈 장면을 맨 앞이나 맨 뒤에 넣습니다 (visual_ui.py)."""
+  from visual_ui import Visual
+  self.stop();return Visual(self)
  def remake_intro(self):
   """컷과 효과는 두고 인트로만 다른 차나 배경색으로 다시 만듭니다 (intro_ui.py)."""
   from intro_ui import Remake
@@ -831,19 +835,20 @@ class Timeline:
   self.show(g)
   if marked or lit and (k is not None or self.ranged):self.light_up(full,spot)
   if (lit or effects.on_beat(cfg['names'])) and k is None:self.msg.set(f"이 클립에는 {cfg['interval']}박 간격에 맞는 박자가 없어 효과가 나오지 않습니다. 간격을 줄이세요.")
+  elif o.get('nograin') and GRAIN in (*cfg['names'],*(r['name'] for r in cfg.get('ranges',()))):self.msg.set("메인 화면의 '필름 그레인 빼기'가 켜져 있어 필름 그레인은 나오지 않습니다.")
  def guide(self,g):
   """Thin frame around the area that YouTube and TikTok buttons do not cover. Only in the preview."""
   if self.app.var['ratio'].get()!='9:16':return g
   h,w=g.shape[:2];l,t,r,b=titles.SAFE;g=g.copy();cv.rectangle(g,(round(l*w),round(t*h)),(round(r*w),round(b*h)),(122,226,255),max(1,w//400));return g
  def signatures(self,o,tl):
   """What each clip's picture depends on, so unchanged clips are not drawn again."""
-  c=timeline.cuts(tl);shared=[self.size,[o[k] for k in ('fit','amount','shake','flash','bpm')],o['watermark'],o.get('quality')]
+  c=timeline.cuts(tl);shared=[self.size,[o[k] for k in ('fit','amount','shake','flash','bpm')],o['watermark'],o.get('quality'),o.get('nograin'),o.get('deepzoom')]
   sig=[repr((shared,quality.source(s['file'],o.get('quality'),min(self.size)),s['start'],s['frames'],a,b,timeline.config(o,s),timeline.zones(o,s))) for s,a,b in zip(tl['shots'],c,c[1:])]
   sig=[q+repr((s.get('spot'),plate.active(tl,s),plate.active(tl,s) and plate.anchors(tl,s))) for q,s in zip(sig,tl['shots'])]
   # The gear in the gauge counts the clips.
   sig=[q+(f"gear{n%drive.GEARS}{tl.get('gauge')}" if drive.GAUGE in timeline.config(o,s)['names'] or any(r['name']==drive.GAUGE for r in s.get('ranges',[])) else '') for n,(q,s) in enumerate(zip(sig,tl['shots']))]
   # Whip pans, car zooms and part transitions also change the clip after them, and the last clip has none. All but the whip pan show the next clip too.
-  joins=[[effects.power(c,k) if k in c['names'] else 0 for k in ('휩 팬',carzoom.NAME,carjump.NAME,*partcut.NAMES,warps.JUMP,warps.FALL,negative.BURST,negative.MELT,negative.REPLAY,spin.NAME,orbit.NAME,*cube.NAMES,*aefx.OUT)] for c in (timeline.config(o,s) for s in tl['shots'])]
+  joins=[[effects.power(c,k) if k in c['names'] else 0 for k in ('휩 팬',carzoom.NAME,carjump.NAME,*partcut.NAMES,warps.JUMP,warps.FALL,negative.BURST,negative.MELT,negative.REPLAY,*angel.NAMES,spin.NAME,orbit.NAME,*cube.NAMES,*aefx.OUT)] for c in (timeline.config(o,s) for s in tl['shots'])]
   own=sig;sig=[q+(sig[n+1] if any(joins[n][1:]) and n+1<len(sig) else '') for n,q in enumerate(sig)]
   # Turns are finished in the clip after them, so that clip also depends on the one before and on the direction.
   setup=[timeline.config(o,s) for s in tl['shots']];turns=[cube.way(setup,n) or spin.NAME in c['names'] or orbit.NAME in c['names'] for n,c in enumerate(setup)]
@@ -900,9 +905,9 @@ class Timeline:
  def play(self,what='clip'):
   self.stop();self.cool();last=False
   try:
-   long=next(((k,t) for k,t in ((warps.FALL,warps.FALL_INN),(negative.BURST,negative.INN),(negative.MELT,negative.MELT_INN),(negative.REPLAY,0)) if what=='clip' and k in timeline.config(self.job(),self.shot)['names']),None)
+   long=next(((k,t) for k,t in ((warps.FALL,warps.FALL_INN),(negative.BURST,negative.INN),(negative.MELT,negative.MELT_INN),(negative.REPLAY,0),*((k,angel.INN) for k in angel.NAMES)) if what=='clip' and k in timeline.config(self.job(),self.shot)['names']),None)
    if long:
-    # 블랙홀 전환, 빛 폭발 전환, 흐림 겹침 전환, 등장 반복은 컷을 넘어가야 끝나므로, 다음 장면이 다 나올 때까지 이어서 보여 줍니다.
+    # 블랙홀 전환, 빛 폭발 전환, 흐림 겹침 전환, 등장 반복, 다크엔젤 전환은 컷을 넘어가야 끝나므로, 다음 장면이 다 나올 때까지 이어서 보여 줍니다.
     c=timeline.cuts(self.tl);last=self.i+1==len(self.tl['shots'])
     if not last:what=(c[self.i],min(c[self.i+2],c[self.i+1]+round((long[1]+.3)*self.tl['fps'])))
    steps,frame,missing,sound,render,_=self.frames_for(what)
